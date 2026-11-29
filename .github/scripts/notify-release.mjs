@@ -1,6 +1,8 @@
-import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
+import { escapeHtml, notesRoot, parseNotes, readNotes as readLocaleNotes } from './release-notes.mjs';
+
+export { escapeHtml, parseNotes };
 
 const SITE_URL = 'https://alexey-seleznev.pro/acpgram/';
 const DOCS_URL = 'https://alexey-seleznev.pro/acpgram/docs';
@@ -31,28 +33,6 @@ const LOCALES = {
     docs: 'Документація'
   }
 };
-
-export function escapeHtml(value) {
-  return String(value)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
-
-function inline(value) {
-  return escapeHtml(value)
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
-}
-
-export function parseNotes(raw) {
-  return String(raw)
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith('- ') && line.length > 2)
-    .map((line) => `• ${inline(line.slice(2))}`);
-}
 
 export function buildMessage(locale, version, bullets) {
   const text = LOCALES[locale];
@@ -98,8 +78,7 @@ export function buildFacebookMessage(locale, version, bullets) {
 }
 
 async function readNotes(locale) {
-  const path = fileURLToPath(new URL(`../release-notes/${locale}.md`, import.meta.url));
-  const bullets = parseNotes(await readFile(path, 'utf8'));
+  const bullets = await readLocaleNotes(notesRoot, locale);
   if (!bullets.length) throw new Error(`No bullets in .github/release-notes/${locale}.md`);
   return bullets;
 }
@@ -127,11 +106,18 @@ async function send(payload, locale, chatId, token, dryRun) {
   console.log(`${locale}: sent to ${chatId}`);
 }
 
-async function sendFacebook(locale, version, bullets, dryRun) {
+async function sendFacebook(locale, version, bullets, dryRun, requireFacebook) {
   const text = LOCALES[locale];
   const pageId = text.fbPageIdEnv ? process.env[text.fbPageIdEnv] : '';
   const fbToken = text.fbTokenEnv ? process.env[text.fbTokenEnv] : '';
-  if (!pageId || !fbToken) return;
+  const missing = [];
+  if (!pageId) missing.push(text.fbPageIdEnv);
+  if (!fbToken) missing.push(text.fbTokenEnv);
+  if (missing.length) {
+    if (requireFacebook && !dryRun) throw new Error(`${locale}: Facebook announcements require ${missing.join(' and ')}`);
+    console.log(`${locale}: Facebook skipped (${missing.join(', ')} not set)`);
+    return;
+  }
   const message = buildFacebookMessage(locale, version, bullets);
   if (dryRun) {
     console.log(`[dry-run] ${locale} facebook → ${pageId}`);
@@ -164,12 +150,13 @@ export async function main() {
   const locales = target === 'all' ? Object.keys(LOCALES) : [target];
   if (locales.some((locale) => !LOCALES[locale])) throw new Error(`Unknown target chat: ${target}`);
   const dryRun = process.env.DRY_RUN === 'true';
+  const requireFacebook = process.env.REQUIRE_FACEBOOK === 'true';
   for (const locale of locales) {
     const chatId = process.env[LOCALES[locale].chatEnv];
     if (!chatId) throw new Error(`${LOCALES[locale].chatEnv} is not set`);
     const bullets = await readNotes(locale);
     await send(buildPayload(locale, version, bullets, chatId), locale, chatId, token, dryRun);
-    await sendFacebook(locale, version, bullets, dryRun);
+    await sendFacebook(locale, version, bullets, dryRun, requireFacebook);
   }
 }
 

@@ -26,6 +26,11 @@ on:
           - en
           - ru
           - ua
+      delete_messages:
+        description: 'Comma-separated chat:message targets to delete before sending'
+        required: false
+        type: string
+        default: ''
   workflow_call:
     inputs:
       version:
@@ -44,6 +49,14 @@ on:
         description: 'Channel to announce to'
         type: string
         default: all
+      clear_notes:
+        description: 'Clear accumulated release notes after all announcements succeed'
+        type: boolean
+        default: false
+      delete_messages:
+        description: 'Comma-separated chat:message targets to delete before sending'
+        type: string
+        default: ''
     secrets:
       BOT_TOKEN:
         required: true
@@ -53,7 +66,7 @@ on:
         required: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   notify:
@@ -83,6 +96,13 @@ jobs:
           echo "internal=$internal" >> "$GITHUB_OUTPUT"
           [ "$internal" = "true" ] && echo "Internal release: skipping Telegram announcement" || true
 
+      - name: Delete stale messages
+        if: ${{ steps.internal.outputs.internal != 'true' && (inputs.delete_messages || vars.DELETE_MESSAGES) != '' }}
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          DELETE_MESSAGES: ${{ inputs.delete_messages || vars.DELETE_MESSAGES }}
+        run: node .github/scripts/delete-telegram-messages.mjs
+
       - name: Send rich messages
         if: steps.internal.outputs.internal != 'true'
         env:
@@ -97,4 +117,14 @@ jobs:
           RELEASE_VERSION: ${{ github.event.release.tag_name || inputs.version }}
           DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.dry_run }}
           TARGET_CHAT: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.chat || 'all' }}
+          REQUIRE_FACEBOOK: ${{ github.event_name == 'release' && 'true' || 'false' }}
         run: node .github/scripts/notify-release.mjs
+
+      - name: Clear accumulated release notes
+        if: ${{ steps.internal.outputs.internal != 'true' && inputs.clear_notes }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_VERSION: ${{ github.event.release.tag_name || inputs.version }}
+          NOTES_BRANCH: main
+        run: node .github/scripts/clear-release-notes.mjs --remote

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { parseTargets } from '../.github/scripts/delete-telegram-messages.mjs';
 import { buildFacebookMessage, buildMessage, buildPayload, escapeHtml, parseNotes } from '../.github/scripts/notify-release.mjs';
 
 test('release notify: escaping and inline markup', () => {
@@ -36,4 +37,26 @@ test('release notify: facebook plain-text message', () => {
   assert.match(text, /• Main — fix/);
   assert.doesNotMatch(text, /<b>|<code>/);
   assert.match(text, /https:\/\/alexey-seleznev\.pro\/acpgram\//);
+});
+
+test('release notes: priority markers and skip', () => {
+  assert.deepEqual(parseNotes([
+    '- [low] minor polish',
+    '- [skip] internal only',
+    '- [high] **Main** feature',
+    '- normal change'
+  ].join('\n')), [
+    '• <b>Main</b> feature',
+    '• normal change',
+    '• minor polish'
+  ]);
+});
+
+test('delete stale messages: parse targets', () => {
+  assert.deepEqual(parseTargets(' @acpgram:12, @acpgram_ru:8 , -1005735853140:12 '), [
+    { chatId: '@acpgram', messageId: '12' },
+    { chatId: '@acpgram_ru', messageId: '8' },
+    { chatId: '-1005735853140', messageId: '12' }
+  ]);
+  assert.throws(() => parseTargets('@acpgram'), /Invalid DELETE_MESSAGES target/);
 });

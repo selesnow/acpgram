@@ -117,6 +117,7 @@ jobs:
     with:
       version: ${{ github.ref_name }}
       internal: ${{ github.event.head_commit.message != null && contains(github.event.head_commit.message, 'acpgram-internal-release') }}
+      clear_notes: true
     secrets:
       BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
       FB_PAGE_EN_TOKEN: ${{ secrets.FB_PAGE_EN_TOKEN }}
