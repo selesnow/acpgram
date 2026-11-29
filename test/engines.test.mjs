@@ -743,6 +743,7 @@ test('publish-public: xAI-ключ ловится проверкой секре�
   assert.ok(EXCLUDE.some((r) => r.test('QWEN_AUDIT.md')));
   assert.ok(EXCLUDE.some((r) => r.test('QWEN_AUDIT_2.md')));
   assert.ok(EXCLUDE.some((r) => r.test('GROK_AUDIT.md')));
+  assert.ok(EXCLUDE.some((r) => r.test('test/syncGithub.test.mjs')));
 });
 
 test('publish-public: белый список сохраняет публичные пути и блокирует новые внутренние', async (t) => {
