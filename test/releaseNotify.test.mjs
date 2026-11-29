@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseTargets } from '../.github/scripts/delete-telegram-messages.mjs';
-import { buildFacebookMessage, buildMessage, buildPayload, escapeHtml, parseNotes, resolveTargets } from '../.github/scripts/notify-release.mjs';
+import { buildFacebookMessage, buildMessage, buildPayload, escapeHtml, facebookEnabled, parseNotes, resolveTargets } from '../.github/scripts/notify-release.mjs';
 
 test('release notify: escaping and inline markup', () => {
   assert.equal(escapeHtml('<b>&"'), '&lt;b&gt;&amp;&quot;');
@@ -37,6 +37,13 @@ test('release notify: facebook plain-text message', () => {
   assert.match(text, /• Main — fix/);
   assert.doesNotMatch(text, /<b>|<code>/);
   assert.match(text, /https:\/\/alexey-seleznev\.pro\/acpgram\//);
+});
+
+test('release notify: facebook is configured only for en and ru', () => {
+  assert.equal(facebookEnabled('en'), true);
+  assert.equal(facebookEnabled('ru'), true);
+  assert.equal(facebookEnabled('ua'), false);
+  assert.throws(() => facebookEnabled('de'), /Unknown locale/);
 });
 
 test('release notify: none target skips Telegram', () => {

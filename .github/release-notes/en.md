@@ -5,3 +5,4 @@
 - [normal] Qwen Code auto-update is disabled, so the tested ACP behavior stays stable until you update the bot.
 - [normal] Importing Qwen settings no longer copies custom API endpoints, credentials or image/voice-only routes; safe generation settings and the selected model are preserved.
 - [low] Documentation clarifies the OpenAI-compatible API limits for Qwen Code and the `QWEN_SETTINGS_FILE` option.
+- [skip] Internal release fix: public announcements no longer require a Facebook page for locales that do not have one.

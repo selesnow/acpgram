@@ -77,6 +77,12 @@ export function buildFacebookMessage(locale, version, bullets) {
   ].join('\n');
 }
 
+export function facebookEnabled(locale) {
+  const text = LOCALES[locale];
+  if (!text) throw new Error(`Unknown locale: ${locale}`);
+  return Boolean(text.fbPageIdEnv && text.fbTokenEnv);
+}
+
 export function resolveTargets(target) {
   if (target === 'none') return { locales: ['en', 'ru'], telegram: false };
   if (target === 'all') return { locales: Object.keys(LOCALES), telegram: true };
@@ -115,8 +121,12 @@ async function send(payload, locale, chatId, token, dryRun) {
 
 async function sendFacebook(locale, version, bullets, dryRun, requireFacebook) {
   const text = LOCALES[locale];
-  const pageId = text.fbPageIdEnv ? process.env[text.fbPageIdEnv] : '';
-  const fbToken = text.fbTokenEnv ? process.env[text.fbTokenEnv] : '';
+  if (!facebookEnabled(locale)) {
+    console.log(`${locale}: Facebook skipped (not configured)`);
+    return;
+  }
+  const pageId = process.env[text.fbPageIdEnv] || '';
+  const fbToken = process.env[text.fbTokenEnv] || '';
   const missing = [];
   if (!pageId) missing.push(text.fbPageIdEnv);
   if (!fbToken) missing.push(text.fbTokenEnv);
