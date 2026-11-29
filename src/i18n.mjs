@@ -238,6 +238,7 @@ const M = {
   'final.work': { en: 'Work log · {n}', ru: 'Ход работы · {n}', uk: 'Хід роботи · {n}' },
   'final.more': { en: '… and {n} more', ru: '… и ещё {n}', uk: '… ще {n}' },
   'final.tokens': { en: '🔢 {n} tok.', ru: '🔢 {n} ток.', uk: '🔢 {n} ток.' },
+  'final.context': { en: '🧠 {n}% context', ru: '🧠 {n}% контекста', uk: '🧠 {n}% контексту' },
   'final.grokAuth': { en: '🔑 login setup: {kind}', ru: '🔑 настройка входа: {kind}', uk: '🔑 налаштування входу: {kind}' },
   'final.grokAuth.apiKey': { en: 'API key configured', ru: 'ключ API задан', uk: 'ключ API задано' },
   'final.grokAuth.local': { en: 'local grok.com login found', ru: 'найден локальный вход grok.com', uk: 'знайдено локальний вхід grok.com' },

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { AcpAgent } from '../src/acp.mjs';
+import { AcpAgent, availableCommandNames } from '../src/acp.mjs';
 import { ENGINES } from '../src/engines.mjs';
 
 const PROTOCOL = fileURLToPath(new URL('./fixtures/protocol-agent.mjs', import.meta.url));
@@ -97,6 +97,34 @@ async function waitStable(path, stableMs = 700, timeoutMs = 5000) {
 
 after(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+test('availableCommandNames: команды из session/new и session/update нормализуются', () => {
+  assert.deepEqual([...availableCommandNames({ availableCommands: ['/Compact', { name: 'Model' }] })], ['compact', 'model']);
+  assert.deepEqual([...availableCommandNames({ params: { availableCommands: [{ name: '//Review' }] } })], ['review']);
+  assert.deepEqual([...availableCommandNames({ sessionUpdate: 'available_commands_update', availableCommands: [] })], []);
+  assert.equal(availableCommandNames({}), null);
+});
+
+test('AcpAgent: availableCommands из session/new доступны сразу после запуска', async () => {
+  const { agent } = makeAgent({ scenario: 'commands' });
+  try {
+    await agent.init('default');
+    assert.deepEqual([...agent.commands].sort(), ['compact', 'model']);
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: availableCommands из session/load доступны сразу после возобновления', async () => {
+  const { agent } = makeAgent({ scenario: 'commands' });
+  try {
+    await agent.init('default', { resume: 's1' });
+    assert.equal(agent.resumeFailed, false);
+    assert.deepEqual([...agent.commands].sort(), ['compact', 'model']);
+  } finally {
+    await closeAgent(agent);
+  }
 });
 
 test('AcpAgent: authenticate между initialize и session/new, clientCapabilities Grok', async () => {

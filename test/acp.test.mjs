@@ -47,6 +47,23 @@ test('AcpAgent: обмен JSON-RPC и завершение всего дере�
   assert.equal(agent.closed, true);
 });
 
+test('AcpAgent: синхронная ошибка записи отклоняет запрос и не оставляет pending', async () => {
+  const agent = new AcpAgent({ cwd: process.cwd(), command: process.execPath, args: [FAKE] });
+  const exited = new Promise((r) => (agent.onExit = r));
+  await agent.init();
+  const write = agent.proc.stdin.write.bind(agent.proc.stdin);
+  agent.proc.stdin.write = () => {
+    throw new Error('sync write failure');
+  };
+  await assert.rejects(agent.prompt('до'), /sync write failure/);
+  assert.equal(agent.pending.size, 0);
+  agent.proc.stdin.write = write;
+  const res = await agent.prompt('после');
+  assert.equal(res.stopReason, 'end_turn');
+  agent.close();
+  await exited;
+});
+
 test('AcpAgent: несуществующая команда не роняет процесс, ожидающие запросы отклоняются', async () => {
   const agent = new AcpAgent({ cwd: process.cwd(), command: 'no-such-gemini-command-xyz', args: ['--acp'] });
   await assert.rejects(agent.init());

@@ -19,6 +19,11 @@ const reverseFallback = () => ({ outcome: 'cancelled' });
 
 export const isAlreadyAuthenticatedError = (error) => ALREADY_AUTHENTICATED.test(String(error?.message ?? error ?? ''));
 export const isAuthRequiredError = (error) => AUTH_REQUIRED.test(String(error?.message ?? error ?? ''));
+export const availableCommandNames = (payload) => {
+  const list = payload?.availableCommands ?? payload?.params?.availableCommands;
+  if (!Array.isArray(list)) return null;
+  return new Set(list.map((c) => String(typeof c === 'string' ? c : c?.name ?? '').replace(/^\/+/, '').toLowerCase()).filter(Boolean));
+};
 
 /** Запуск команды с учётом ОС. На Windows .cmd запускается только через оболочку. */
 export function spawnCommand(command, args, opts = {}) {
@@ -345,6 +350,8 @@ export class AcpAgent {
       opened = { loaded: false, res: await this.request('session/new', this.#sessionParams(mode)) };
     }
     const { loaded, res } = opened;
+    const commands = availableCommandNames(res);
+    if (commands) this.commands = commands;
     this.resumeFailed = Boolean(resume && !loaded);
     this.sessionId = loaded && resume ? resume : res.sessionId;
     if (loaded) await this.#settle();
@@ -374,7 +381,12 @@ export class AcpAgent {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.#write({ jsonrpc: '2.0', id, method, params });
+      try {
+        this.#write({ jsonrpc: '2.0', id, method, params });
+      } catch (e) {
+        this.pending.delete(id);
+        reject(e);
+      }
     });
   }
 

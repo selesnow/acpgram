@@ -165,7 +165,7 @@ const GOOGLE_KEYS = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_A
 export const PROVIDER_KEYS = new Set([...GOOGLE_KEYS, 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'DEEPSEEK_API_KEY', 'MISTRAL_API_KEY', 'XAI_API_KEY']);
 
 /** Переменные самого бота: процессу агента не нужны, а токен даёт полный контроль над ботом. */
-const BOT_ONLY_ENV = new Set(['TELEGRAM_BOT_TOKEN', 'ALLOWED_USER_ID', 'ALLOWED_USERNAME']);
+const BOT_ONLY_ENV = new Set(['TELEGRAM_BOT_TOKEN', 'ALLOWED_USER_ID', 'ALLOWED_USERNAME', 'QWEN_SETTINGS_FILE']);
 const SECRET_ENV = /(?:^|_)(TOKEN|SECRET|PASSWORD|PWD|PAT|KEY)$/i;
 const envList = (value) => new Set(String(value ?? '').split(/[,\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean));
 
@@ -665,6 +665,9 @@ export function parseUsage(res, usageUpdate) {
   const usageModels = res?._meta?.quota?.model_usage;
   // у Claude Code в model_usage бывают и модели субагентов — основная модель сессии в _claude/model
   const model = actualModelFromUpdate(usageUpdate) || (Array.isArray(usageModels) && usageModels[0]?.model) || null;
+  const used = num(usageUpdate?.used);
+  const size = num(usageUpdate?.size);
+  const contextPct = used !== null && used >= 0 && size > 0 ? Math.min(100, Math.round((used / size) * 100)) : null;
   return {
     model,
     input: num(u.inputTokens),
@@ -672,6 +675,7 @@ export function parseUsage(res, usageUpdate) {
     cachedRead: num(u.cachedReadTokens),
     thought: num(u.thoughtTokens),
     total: num(u.totalTokens),
+    contextPct,
   };
 }
 

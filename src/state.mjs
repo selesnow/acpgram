@@ -1,6 +1,7 @@
 // Состояние по пользователям: у каждого свой процесс агента, движок, проект, флаг «занят» и разрешения.
 import { ADMIN_ID, IDLE_MINUTES, IDLE_MS, LEVEL_KEYS, MAX_AGENTS, db, langOf, levelName, log, pending, say } from './ctx.mjs';
 import { positiveEnv } from './app.mjs';
+import { availableCommandNames } from './acp.mjs';
 import { grokError, t } from './i18n.mjs';
 import { canUseEngine, modelAllowed, parseJson } from './access.mjs';
 import { actualModelFromUpdate, DEFAULT_ENGINE, ENGINES, createAgent, engineCommand, engineMode, getEngine, modeAllowed, resolveEngine } from './engines.mjs';
@@ -36,6 +37,10 @@ const states = new Map(); // userId -> состояние
  * Без ограничения зависший агент (например, ждёт входа в аккаунт) держал бы пользователя в «агент занят» до /close.
  */
 const START_TIMEOUT_MS = positiveEnv('AGENT_START_TIMEOUT', 120) * 1000;
+
+export function canApprovePlan(who) {
+  return Boolean(who?.admin) || (LEVEL_KEYS.includes(who?.level) && who.level !== 'read');
+}
 
 export const ADMIN_SANDBOX = process.env.ADMIN_SANDBOX === '1';
 
@@ -425,9 +430,8 @@ async function startAgent(st, { resume } = {}) {
     onUpdate: (u) => {
       // собственные команды агента («/compact» у Claude Code) — приходят и во время запуска; по ним бот отличает
       // команду агента от опечатки в команде бота
-      if (u.sessionUpdate === 'available_commands_update' && Array.isArray(u.availableCommands)) {
-        a.commands = new Set(u.availableCommands.map((c) => String(c?.name ?? '').replace(/^\//, '').toLowerCase()).filter(Boolean));
-      }
+      const commands = availableCommandNames(u);
+      if (commands) a.commands = commands;
       // пока агент запускается, он может «проигрывать» историю возобновлённой сессии — в текущий ответ она не идёт
       if (!a.ready) return;
       // Агент сменил режим сам (например, выход из плана у Claude Code). Основная защита — фильтр вариантов в askPermission;
@@ -458,7 +462,7 @@ async function startAgent(st, { resume } = {}) {
     },
     onPermission: (p) => permissionHandler(st, p),
     onQuestion: (p) => (questionHandler ? questionHandler(st, p) : { outcome: 'cancelled' }),
-    onPlan: (p) => (planHandler ? planHandler(st, p) : { outcome: 'cancelled' }),
+    onPlan: (p) => (planHandler && canApprovePlan(a.who) ? planHandler(st, p) : { outcome: 'cancelled' }),
     onExit: (code) => {
       log(`${engine.label} завершился, код`, code, 'пользователь', st.userId);
       db.endSession(a.dbSessionId, `exit ${code}`);

@@ -227,7 +227,7 @@ export const fmtCost = (usd) => (Number.isFinite(usd) ? (usd < 0.01 ? usd.toFixe
 /**
  * Дополнение к итоговому ответу: свёрнутый ход работы и подвал: движок, модель, расход, проект, время.
  * @param {{steps: object[], elapsedMs: number, project?: string, engine?: string,
- *   usage?: {model?: string|null, effort?: string|null, total?: number|null, cost?: number|null}|null, lang?: string}} o
+ *   usage?: {model?: string|null, effort?: string|null, total?: number|null, contextPct?: number|null, cost?: number|null}|null, lang?: string}} o
  */
 export function finalExtras({ steps = [], elapsedMs = 0, project, engine, auth, usage, lang = DEFAULT_LANG }) {
   const parts = [];
@@ -241,6 +241,7 @@ export function finalExtras({ steps = [], elapsedMs = 0, project, engine, auth, 
     who ? `🤖 ${who}` : null,
     auth ? t('final.grokAuth', lang, { kind: auth }) : null,
     Number.isFinite(usage?.total) ? t('final.tokens', lang, { n: fmtTokens(usage.total) }) : null,
+    Number.isFinite(usage?.contextPct) ? t('final.context', lang, { n: usage.contextPct }) : null,
     Number.isFinite(usage?.cost) ? `💲${fmtCost(usage.cost)}` : null,
     project ? `📁 ${escHtml(project)}` : null,
     `⏱ ${fmtDuration(elapsedMs, lang)}`,

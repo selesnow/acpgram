@@ -228,6 +228,13 @@ test('agentEnv: XAI_API_KEY — ключ Grok, чужим движкам он н
   assert.equal(agentEnv(ENGINES.opencode, env).XAI_API_KEY, 'x-key');
 });
 
+test('agentEnv: QWEN_SETTINGS_FILE не передаётся агенту', () => {
+  const env = { QWEN_SETTINGS_FILE: 'C:\\bot\\qwen\\settings.json', OPENAI_API_KEY: 'k' };
+  const out = agentEnv(ENGINES.qwen, env);
+  assert.equal(out.QWEN_SETTINGS_FILE, undefined);
+  assert.equal(out.OPENAI_API_KEY, 'k');
+});
+
 test('checkEngines: доступный и недоступный движок проверяются параллельно', async () => {
   const ok = { id: 'ok', label: 'OK', envVar: 'TEST_OK_CMD', defaultCommand: process.execPath, versionArgs: ['--version'] };
   const bad = { id: 'bad', label: 'Bad', envVar: 'TEST_BAD_CMD', defaultCommand: 'no-such-agent-command-xyz', versionArgs: ['--version'] };
@@ -736,4 +743,32 @@ test('publish-public: xAI-ключ ловится проверкой секре�
   assert.ok(EXCLUDE.some((r) => r.test('QWEN_AUDIT.md')));
   assert.ok(EXCLUDE.some((r) => r.test('QWEN_AUDIT_2.md')));
   assert.ok(EXCLUDE.some((r) => r.test('GROK_AUDIT.md')));
+});
+
+test('publish-public: белый список сохраняет публичные пути и блокирует новые внутренние', async (t) => {
+  const url = new URL('../scripts/publish-public.mjs', import.meta.url);
+  if (!existsSync(fileURLToPath(url))) return t.skip('internal-only script');
+  const { INCLUDE } = await import(url.href);
+  const publicPaths = [
+    '.dockerignore', '.env.example', '.gitattributes', '.gitignore', 'CONTRIBUTING.md', 'Dockerfile', 'LICENSE',
+    'README.md', 'README.en.md', 'SECURITY.md', 'docker-compose.yml', 'eslint.config.mjs', 'install.ps1',
+    'install.sh', 'package.json', 'package-lock.json', '.github/dependabot.yml', '.github/release-notes/en.md',
+    '.github/scripts/clear-release-notes.mjs', '.github/workflows/ci.yml', 'docs/images/npm-provenance.png',
+    'logo/acpgram-logo-dark.svg', 'src/bot.mjs', 'test/turn.test.mjs', 'test/fixtures/fake-agent.mjs',
+    'test/fixtures/live/grok-cheap-model.live.json',
+  ];
+  const internalPaths = [
+    'secrets.md', 'ops/keys.txt', 'src/internal-notes.txt', 'scripts/publish-public.mjs', 'AGENTS.md', '.gitlab-ci.yml',
+  ];
+  for (const p of publicPaths) assert.ok(INCLUDE.some((r) => r.test(p)), `должен быть публичным: ${p}`);
+  for (const p of internalPaths) assert.ok(!INCLUDE.some((r) => r.test(p)), `должен быть закрыт: ${p}`);
+});
+
+test('publish-public: дополнительные шаблоны секретов ловятся', async (t) => {
+  const url = new URL('../scripts/publish-public.mjs', import.meta.url);
+  if (!existsSync(fileURLToPath(url))) return t.skip('internal-only script');
+  const { checkText } = await import(url.href);
+  assert.ok(checkText('notes', `ASIA${'A'.repeat(16)}`).length, 'AWS temporary key');
+  assert.ok(checkText('notes', `GOCSPX-${'a'.repeat(25)}`).length, 'Google OAuth secret');
+  assert.ok(checkText('notes', `SG.${'a'.repeat(22)}.${'b'.repeat(43)}`).length, 'SendGrid key');
 });

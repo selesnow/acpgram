@@ -39,30 +39,34 @@ export async function runTurn(st, text, { files = [], quote = null } = {}) {
   st.onUpdate = stream.onUpdate;
 
   let outcome;
+  let shouldDrain;
   try {
-    outcome = await callAgent({ st, text, files, quote, lang, naming, stream, beginRequest, getRequestId });
+    try {
+      outcome = await callAgent({ st, text, files, quote, lang, naming, stream, beginRequest, getRequestId });
+    } finally {
+      stream.stop();
+      clearStopTimer(st);
+      st.turnId = null;
+      st.onUpdate = null;
+      dropPermissions(st);
+      dropXRequests(st);
+      st.requestId = null;
+    }
+
+    await stream.waitDraft();
+
+    const titled = extractTitle(neutralizeTgTags(clean(stream.answer)));
+    const topical = extractTopicMarks(titled.text);
+    const gitted = extractGitMarks(topical.text);
+    const asked = extractAsks(gitted.text);
+    const sent = extractSendMarks(asked.text, { placeholders: true });
+    const answerText = sent.text.replace(FILE_PLACEHOLDER, '').replace(ASK_PLACEHOLDER, '').trim();
+    shouldDrain = await deliverTurn({ st, to, text, dbText, lang, engine, naming, ...outcome, startedAt, steps: stream.steps, sent, asked, gitted, titled, topical, answerText, truncated: stream.truncated, requestId });
   } finally {
-    stream.stop();
-    clearStopTimer(st);
-    st.turnId = null;
-    st.onUpdate = null;
-    dropPermissions(st);
-    dropXRequests(st);
-    st.requestId = null;
     st.busy = false;
     st.lastActive = Date.now();
   }
-
-  await stream.waitDraft();
-
-  const titled = extractTitle(neutralizeTgTags(clean(stream.answer)));
-  const topical = extractTopicMarks(titled.text);
-  const gitted = extractGitMarks(topical.text);
-  const asked = extractAsks(gitted.text);
-  const sent = extractSendMarks(asked.text, { placeholders: true });
-  const answerText = sent.text.replace(FILE_PLACEHOLDER, '').replace(ASK_PLACEHOLDER, '').trim();
-  const delivered = await deliverTurn({ st, to, text, dbText, lang, engine, naming, ...outcome, startedAt, steps: stream.steps, sent, asked, gitted, titled, topical, answerText, truncated: stream.truncated, requestId });
-  if (!delivered) return;
+  if (!shouldDrain) return;
   return drainQueue(st);
 }
 

@@ -40,6 +40,13 @@ test('STATE_FIELDS: Covers newly created state', () => {
   assert.deepEqual(Object.keys(st).filter((field) => !S.STATE_FIELDS.includes(field)), []);
 });
 
+test('canApprovePlan: read и неизвестный уровень не одобряют план Grok', () => {
+  assert.equal(S.canApprovePlan({ admin: false, level: 'read' }), false);
+  assert.equal(S.canApprovePlan({ admin: false, level: null }), false);
+  assert.equal(S.canApprovePlan({ admin: false, level: 'normal' }), true);
+  assert.equal(S.canApprovePlan({ admin: true, level: 'read' }), true);
+});
+
 test('AGENT_FIELDS: Contains every agent field used in the source', () => {
   const methods = new Set(['start', 'init', 'close', 'request', 'prompt', 'cancel']);
   const filesWithAgents = ['acp.mjs', 'access.mjs', 'engines.mjs', 'state.mjs', 'turn.mjs'];

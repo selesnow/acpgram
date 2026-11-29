@@ -4,6 +4,7 @@ import readline from 'node:readline';
 const scenario = process.env.FAKE_PROTOCOL ?? '';
 const logPath = process.env.FAKE_LOG;
 const send = (obj) => process.stdout.write(`${JSON.stringify(obj)}\n`);
+const commands = scenario === 'commands' ? { availableCommands: [{ name: '/compact' }, { name: 'Model' }] } : {};
 const log = (msg) => {
   if (logPath) appendFileSync(logPath, `${JSON.stringify({ at: Date.now(), msg })}\n`);
 };
@@ -48,7 +49,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       return send({ jsonrpc: '2.0', id: msg.id, result: {} });
     case 'session/new':
       if (scenario === 'lazy_required' && !authenticated) return send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Authentication required' } });
-      return send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 's1', modes: { currentModeId: 'default' } } });
+      return send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 's1', modes: { currentModeId: 'default' }, ...commands } });
     case 'session/load': {
       if (scenario === 'lazy_resume_required' && !authenticated) return send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Authentication required' } });
       if (scenario === 'load_fail') return send({ jsonrpc: '2.0', id: msg.id, error: { code: -73, message: 'session not found' } });
@@ -58,7 +59,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         params: { sessionId: msg.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } },
       });
       send(update('старая история'));
-      send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: msg.params.sessionId, modes: { currentModeId: 'default' } } });
+      send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: msg.params.sessionId, modes: { currentModeId: 'default' }, ...commands } });
       setTimeout(() => send(update('конец истории')), 20);
       return;
     }

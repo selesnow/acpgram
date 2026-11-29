@@ -152,6 +152,28 @@ test('runTurn: черновик, события ACP, метки и смена м
   }
 });
 
+test('runTurn: сессия остаётся занятой до доставки финального ответа', async () => {
+  const st = state(null);
+  let busyAtDelivery = null;
+  const tg = telegram({
+    sendRichMessage: ({ body }) => {
+      if (body.rich_message) busyAtDelivery = st.busy;
+    },
+  });
+  const a = agent(st, 's-busy-delivery', async (_a, _blocks, st) => {
+    st.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Готово' } });
+    return { stopReason: 'end_turn' };
+  });
+  try {
+    await runTurn(st, 'ответь');
+    assert.equal(busyAtDelivery, true, 'второй prompt не должен стартовать во время доставки');
+    assert.equal(st.busy, false);
+  } finally {
+    a.close();
+    tg.restore();
+  }
+});
+
 test('runTurn: метка topic создаёт тему ботом и даёт ссылку', async () => {
   const st = state(null);
   const tg = telegram({ createForumTopic: ({ result }) => (result.message_thread_id = 555) });
