@@ -74,6 +74,7 @@ test('кнопки от агента после обезвреживания т�
   const out = placeAsks({}, text, asks);
     assert.ok([...out.matchAll(/<tg-button [^>]*data="([^"]+)"/g)].every((m) => /^ask:[\w-]+:\d+$/.test(m[1])), out);
   assert.match(ASK_NOTE, /\[\[ask: Option A \| Option B\]\]/);
+  assert.match(ASK_NOTE, /outside backticks and code blocks/);
 });
 
 // ---------- дифф ----------

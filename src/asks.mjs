@@ -32,6 +32,7 @@ export function setAskStore(next) {
 /** Подсказка агенту (служебный текст — на английском), уходит вместе с подсказкой об отправке файлов. */
 export const ASK_NOTE =
   '[AcpGram] To offer the user quick-reply buttons, put [[ask: Option A | Option B]] on its own line in your reply ' +
+  '(outside backticks and code blocks; inside code it stays plain text and no buttons are built) ' +
   `(2-${MAX_OPTIONS} short options, in the language of the conversation). A tap sends the option text as the user's next message. ` +
   'Use it when you ask the user to choose or confirm something; do not add it to every reply.';
 
