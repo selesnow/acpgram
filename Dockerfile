@@ -2,7 +2,7 @@
 # Агент видит только смонтированную папку проектов (/projects) — в отличие от установки напрямую,
 # где он работает с правами учётной записи во всей системе.
 # Базовый образ закреплён по digest (воспроизводимая сборка); новый digest предлагает Dependabot.
-FROM node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
+FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
 
 # Какие движки ставить в образ (через пробел): gemini claude codex agy opencode qwen grok.
 # Облегчить образ: docker compose build --build-arg ENGINES="gemini claude"
