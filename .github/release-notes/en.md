@@ -1,3 +1,2 @@
-- Fixed a release problem that prevented the previous update from reaching npm.
-- Re-checked Grok on its cheapest model and saved an anonymized protocol sample.
-- Corrected the release status and audit notes for the Grok fixes.
+- Maintenance release: no user-facing changes.
+- Workflow checks now recognize the secrets used for release announcements.

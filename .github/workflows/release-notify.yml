@@ -47,6 +47,10 @@ on:
     secrets:
       BOT_TOKEN:
         required: true
+      FB_PAGE_EN_TOKEN:
+        required: false
+      FB_PAGE_RU_TOKEN:
+        required: false
 
 permissions:
   contents: read

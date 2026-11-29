@@ -119,6 +119,8 @@ jobs:
       internal: ${{ github.event.head_commit.message != null && contains(github.event.head_commit.message, 'acpgram-internal-release') }}
     secrets:
       BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      FB_PAGE_EN_TOKEN: ${{ secrets.FB_PAGE_EN_TOKEN }}
+      FB_PAGE_RU_TOKEN: ${{ secrets.FB_PAGE_RU_TOKEN }}
 
   installers:
     name: Installer (${{ matrix.os }})
