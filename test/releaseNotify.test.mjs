@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseTargets } from '../.github/scripts/delete-telegram-messages.mjs';
-import { buildFacebookMessage, buildMessage, buildPayload, escapeHtml, parseNotes } from '../.github/scripts/notify-release.mjs';
+import { buildFacebookMessage, buildMessage, buildPayload, escapeHtml, parseNotes, resolveTargets } from '../.github/scripts/notify-release.mjs';
 
 test('release notify: escaping and inline markup', () => {
   assert.equal(escapeHtml('<b>&"'), '&lt;b&gt;&amp;&quot;');
@@ -28,6 +28,12 @@ test('release notify: localized rich payload', () => {
 
 test('release notify: unknown locale', () => {
   assert.throws(() => buildMessage('de', 'v1', []), /Unknown locale/);
+});
+
+test('release notify: none target skips Telegram', () => {
+  assert.deepEqual(resolveTargets('none'), { locales: ['en', 'ru'], telegram: false });
+  assert.deepEqual(resolveTargets('all'), { locales: ['en', 'ru', 'ua'], telegram: true });
+  assert.throws(() => resolveTargets('unknown'), /Unknown target chat/);
 });
 
 test('release notify: facebook plain-text message', () => {

@@ -77,6 +77,13 @@ export function buildFacebookMessage(locale, version, bullets) {
   ].join('\n');
 }
 
+export function resolveTargets(target) {
+  if (target === 'none') return { locales: ['en', 'ru'], telegram: false };
+  if (target === 'all') return { locales: Object.keys(LOCALES), telegram: true };
+  if (!LOCALES[target]) throw new Error(`Unknown target chat: ${target}`);
+  return { locales: [target], telegram: true };
+}
+
 async function readNotes(locale) {
   const bullets = await readLocaleNotes(notesRoot, locale);
   if (!bullets.length) throw new Error(`No bullets in .github/release-notes/${locale}.md`);
@@ -147,15 +154,16 @@ export async function main() {
   const version = process.env.RELEASE_VERSION;
   if (!version) throw new Error('RELEASE_VERSION is not set');
   const target = process.env.TARGET_CHAT || 'all';
-  const locales = target === 'all' ? Object.keys(LOCALES) : [target];
-  if (locales.some((locale) => !LOCALES[locale])) throw new Error(`Unknown target chat: ${target}`);
+  const { locales, telegram } = resolveTargets(target);
   const dryRun = process.env.DRY_RUN === 'true';
   const requireFacebook = process.env.REQUIRE_FACEBOOK === 'true';
   for (const locale of locales) {
-    const chatId = process.env[LOCALES[locale].chatEnv];
-    if (!chatId) throw new Error(`${LOCALES[locale].chatEnv} is not set`);
     const bullets = await readNotes(locale);
-    await send(buildPayload(locale, version, bullets, chatId), locale, chatId, token, dryRun);
+    if (telegram) {
+      const chatId = process.env[LOCALES[locale].chatEnv];
+      if (!chatId) throw new Error(`${LOCALES[locale].chatEnv} is not set`);
+      await send(buildPayload(locale, version, bullets, chatId), locale, chatId, token, dryRun);
+    }
     await sendFacebook(locale, version, bullets, dryRun, requireFacebook);
   }
 }

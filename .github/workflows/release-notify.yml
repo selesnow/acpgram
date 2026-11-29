@@ -18,7 +18,7 @@ on:
         type: boolean
         default: true
       chat:
-        description: 'Channel for the manual run'
+        description: 'Channel for the manual run (none = Facebook only)'
         type: choice
         default: all
         options:
@@ -26,6 +26,7 @@ on:
           - en
           - ru
           - ua
+          - none
       delete_messages:
         description: 'Comma-separated chat:message targets to delete before sending'
         required: false
@@ -117,7 +118,7 @@ jobs:
           RELEASE_VERSION: ${{ github.event.release.tag_name || inputs.version }}
           DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.dry_run }}
           TARGET_CHAT: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.chat || 'all' }}
-          REQUIRE_FACEBOOK: ${{ github.event_name == 'release' && 'true' || 'false' }}
+          REQUIRE_FACEBOOK: ${{ github.event_name == 'release' || inputs.dry_run == false || inputs.dry_run == 'false' }}
         run: node .github/scripts/notify-release.mjs
 
       - name: Clear accumulated release notes
