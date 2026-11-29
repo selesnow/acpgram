@@ -1,4 +1,3 @@
-- Grok now signs in only when the agent actually asks for it, and retries session creation once after a successful sign-in.
-- Grok session folders are kept private to each user, and unknown Grok CLI versions no longer pass the startup check.
-- The model catalog probe for Grok starts with read-only tools and a temporary home, so it cannot touch real chats.
-- Documentation no longer promises reasoning-effort control for Grok.
+- Fixed a release problem that prevented the previous update from reaching npm.
+- Re-checked Grok on its cheapest model and saved an anonymized protocol sample.
+- Corrected the release status and audit notes for the Grok fixes.

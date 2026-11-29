@@ -637,17 +637,20 @@ test('parseTool: Grok разбирает имена инструментов и�
 
 test('Grok конфиг: установка и Docker закреплены на одной версии, общего GROK_HOME нет', () => {
   const read = (name) => readFileSync(fileURLToPath(new URL(`../${name}`, import.meta.url)), 'utf8');
+  const docs = ['README.md', 'README.en.md', 'README.ru.md']
+    .map((name) => new URL(`../${name}`, import.meta.url))
+    .filter((url) => existsSync(fileURLToPath(url)))
+    .map((url) => readFileSync(url, 'utf8'));
   const docker = read('Dockerfile');
   const compose = read('docker-compose.yml');
   const env = read('.env.example');
-  const ru = read('README.md');
-  const en = read('README.en.md');
+  assert.ok(docs.length >= 2);
   assert.match(docker, /ARG GROK_VERSION=1\.0\.92/);
   assert.match(docker, /@xai-official\/grok@\$\{GROK_VERSION\}/);
   assert.match(ENGINES.grok.install, /@xai-official\/grok@1\.0\.92$/);
   assert.equal(ENGINES.grok.auth.ignoreAlreadyAuthenticated, true);
-  for (const text of [env, ru, en]) assert.match(text, /@xai-official\/grok@1\.0\.92/);
-  for (const text of [env, ru, en]) assert.match(text, /homes\/<id>\/\.grok/);
+  for (const text of [env, ...docs]) assert.match(text, /@xai-official\/grok@1\.0\.92/);
+  for (const text of [env, ...docs]) assert.match(text, /homes\/<id>\/\.grok/);
   assert.doesNotMatch(compose, /GROK_HOME/);
   assert.doesNotMatch(compose, /grok-home/);
   assert.match(compose, /homes\/<id>\/\.grok/);
@@ -689,8 +692,10 @@ test('grokAuthSource: конфигурация бота — API-ключ важ�
   }
 });
 
-test('publish-public: xAI-ключ ловится проверкой секретов', async () => {
-  const { checkText } = await import('../scripts/publish-public.mjs');
+test('publish-public: xAI-ключ ловится проверкой секретов', async (t) => {
+  const url = new URL('../scripts/publish-public.mjs', import.meta.url);
+  if (!existsSync(fileURLToPath(url))) return t.skip('internal-only script');
+  const { checkText } = await import(url.href);
   const problems = checkText('.env', `XAI_API_KEY=xai-${'a'.repeat(40)}`);
   assert.equal(problems.length, 1);
   assert.match(problems[0], /xai-/);

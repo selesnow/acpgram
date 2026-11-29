@@ -1,0 +1,165 @@
+{
+  "date": "2026-11-29",
+  "agent": "grok 1.0.92 (b06756fd6256)",
+  "model": "grok-4.20-0309-non-reasoning",
+  "evidenceType": "live-log",
+  "scenario": "lazy-auth-cheapest-model",
+  "protocolVersion": 1,
+  "authMethods": [
+    "xai.api_key",
+    "grok.com"
+  ],
+  "sent": [
+    {
+      "method": "initialize",
+      "params": "{\"protocolVersion\":1,\"clientCapabilities\":{\"fs\":{\"readTextFile\":false,\"writeTextFile\":false}}}"
+    },
+    {
+      "method": "session/new",
+      "params": "{\"cwd\":\"<tmp>\",\"mcpServers\":[]}"
+    },
+    {
+      "method": "session/set_model",
+      "params": "{\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\",\"modelId\":\"grok-4.20-0309-non-reasoning\"}"
+    },
+    {
+      "method": "session/prompt",
+      "params": "{\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\",\"prompt\":[{\"type\":\"text\",\"text\":\"Reply with exactly OK and nothing else.\"}]}"
+    }
+  ],
+  "received": [
+    {
+      "method": "_x.ai/session/setup",
+      "params": "{\"method\":\"session/new\",\"phase\":\"auth\",\"sessionId\":null}"
+    },
+    {
+      "method": "_x.ai/session/setup",
+      "params": "{\"method\":\"session/new\",\"phase\":\"resolve_workspace\",\"sessionId\":null}"
+    },
+    {
+      "method": "_x.ai/session/setup",
+      "params": "{\"method\":\"session/new\",\"phase\":\"folder_trust\",\"sessionId\":null}"
+    },
+    {
+      "method": "_x.ai/session/setup",
+      "params": "{\"method\":\"session/new\",\"phase\":\"plugin_registry\",\"sessionId\":null}"
+    },
+    {
+      "method": "_x.ai/session/setup",
+      "params": "{\"method\":\"session/new\",\"phase\":\"mcp_merge\",\"sessionId\":null}"
+    },
+    {
+      "method": "_x.ai/mcp/servers_updated",
+      "params": "{\"mcpServers\":[]}"
+    },
+    {
+      "method": "_x.ai/session/setup",
+      "params": "{\"method\":\"session/new\",\"phase\":\"persistence_init\",\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\"}"
+    },
+    {
+      "method": "_x.ai/session/setup",
+      "params": "{\"method\":\"session/new\",\"phase\":\"spawn_session_actor\",\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\"}"
+    },
+    {
+      "method": "_x.ai/session/setup",
+      "params": "{\"method\":\"session/new\",\"phase\":\"agent_build\",\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\"}"
+    },
+    {
+      "method": "_x.ai/session/setup",
+      "params": "{\"method\":\"session/new\",\"phase\":\"git_discovery\",\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\"}"
+    },
+    {
+      "method": "_x.ai/session/setup",
+      "params": "{\"method\":\"session/new\",\"phase\":\"finalize_response\",\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\"}"
+    },
+    {
+      "method": "_x.ai/session/setup",
+      "params": "{\"method\":\"session/new\",\"phase\":\"tool_overrides\",\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\"}"
+    },
+    {
+      "method": "_x.ai/session/setup",
+      "params": "{\"method\":\"session/new\",\"phase\":\"response_ready\",\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\"}"
+    },
+    {
+      "method": "_x.ai/mcp_initialized",
+      "params": "{\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\",\"mcpToolCount\":0,\"elapsedMs\":0}"
+    },
+    {
+      "method": "_x.ai/session_notification",
+      "params": "{\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\",\"update\":{\"sessionUpdate\":\"model_changed\",\"model_id\":\"grok-4.20-0309-non-reasoning\"}}"
+    },
+    {
+      "method": "_x.ai/sessions/changed",
+      "params": "{\"upserted\":[{\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\",\"title\":null,\"cwd\":\"<tmp>\",\"isWorktree\":false,\"modelId\":\"grok-4.20-0309-non-reasoning\",\"yolo\":false,\"activity\":\"working\",\"resident\":true,\"lastChangeUnixMs\":1795954800512,\"origin\":{\"kind\":\"local\"}}],\"removed\":[]}"
+    },
+    {
+      "method": "_x.ai/queue/changed",
+      "params": "{\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\",\"entries\":[{\"id\":\"dddc1734-c881-48e9-8624-00b482c680d3\",\"version\":0,\"kind\":\"prompt\",\"text\":\"Reply with exactly OK and nothing else.\",\"position\":0}]}"
+    },
+    {
+      "method": "_x.ai/queue/changed",
+      "params": "{\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\",\"entries\":[],\"runningPromptId\":\"dddc1734-c881-48e9-8624-00b482c680d3\",\"runningText\":\"Reply with exactly OK and nothing else.\",\"runningKind\":\"prompt\"}"
+    },
+    {
+      "method": "_x.ai/session_notification",
+      "params": "{\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\",\"update\":{\"sessionUpdate\":\"response_completed\",\"usage\":{\"input_tokens\":24049,\"output_tokens\":1,\"cache_read_input_tokens\":640,\"cache_creation_input_tokens\":0,\"reasoning_tokens\":0}}}"
+    },
+    {
+      "method": "_x.ai/queue/changed",
+      "params": "{\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\",\"entries\":[]}"
+    },
+    {
+      "method": "_x.ai/session_notification",
+      "params": "{\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\",\"update\":{\"sessionUpdate\":\"turn_completed\",\"prompt_id\":\"dddc1734-c881-48e9-8624-00b482c680d3\",\"stop_reason\":\"end_turn\",\"usage\":{\"inputTokens\":24689,\"outputTokens\":1,\"totalTokens\":24690,\"cachedReadTokens\":640,\"cacheCreationTokens\":0,\"reasoningTokens\":0,\"modelCalls\":1,\"apiDurationMs\":866,\"costUsdTicks\":301917500,\"modelUsage\":{\"grok-4.20-0309-non-re…"
+    },
+    {
+      "method": "_x.ai/session/prompt_complete",
+      "params": "{\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\",\"promptId\":\"dddc1734-c881-48e9-8624-00b482c680d3\",\"stopReason\":\"end_turn\",\"agentResult\":null}"
+    },
+    {
+      "method": "_x.ai/sessions/changed",
+      "params": "{\"upserted\":[{\"sessionId\":\"01a2273f-7552-7a11-a7e1-4bd0303d0093\",\"title\":null,\"cwd\":\"<tmp>\",\"isWorktree\":false,\"modelId\":\"grok-4.20-0309-non-reasoning\",\"yolo\":false,\"activity\":\"idle\",\"resident\":true,\"lastChangeUnixMs\":1795954801609,\"origin\":{\"kind\":\"local\"}}],\"removed\":[]}"
+    }
+  ],
+  "updates": [
+    {
+      "sessionUpdate": "available_commands_update",
+      "tool": null
+    },
+    {
+      "sessionUpdate": "available_commands_update",
+      "tool": null
+    },
+    {
+      "sessionUpdate": "config_option_update",
+      "tool": null
+    },
+    {
+      "sessionUpdate": "agent_message_chunk",
+      "tool": null
+    },
+    {
+      "sessionUpdate": "available_commands_update",
+      "tool": null
+    }
+  ],
+  "results": {
+    "initialize": {
+      "ok": true
+    },
+    "sessionNew": {
+      "ok": true,
+      "sessionId": "01a2273f-7552-7a11-a7e1-4bd0303d0093",
+      "modelCount": 12
+    },
+    "sessionSetModel": {
+      "ok": true,
+      "modelId": "grok-4.20-0309-non-reasoning"
+    },
+    "sessionPrompt": {
+      "ok": true,
+      "stopReason": "end_turn"
+    }
+  },
+  "authenticateSent": false
+}
