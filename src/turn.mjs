@@ -1,8 +1,9 @@
-import { askChoice, ASK_PLACEHOLDER, extractAsks } from './asks.mjs';
+import { askChoice, askRecord, ASK_PLACEHOLDER, extractAsks } from './asks.mjs';
 import { db, langOf, log, say } from './ctx.mjs';
 import { FILE_PLACEHOLDER, extractSendMarks } from './files.mjs';
 import { clearStopTimer } from './forceStop.mjs';
 import { extractGitMarks } from './gitMarks.mjs';
+import { onGrokRequestCallback } from './grokRequests.mjs';
 import { t } from './i18n.mjs';
 import { onPermissionCallback } from './permission.mjs';
 import { dest, tg } from './telegram.mjs';
@@ -12,9 +13,9 @@ import { deliverTurn } from './turnDelivery.mjs';
 import { createTurnStream } from './turnStream.mjs';
 import { neutralizeTgTags } from './ui.mjs';
 import { cbCtx } from './uiActions.mjs';
-import { dropPermissions, engineOf } from './state.mjs';
+import { dropPermissions, dropXRequests, engineOf, findState, getState, statesOf } from './state.mjs';
 
-export { onPermissionCallback };
+export { onGrokRequestCallback, onPermissionCallback };
 
 export async function runTurn(st, text, { files = [], quote = null } = {}) {
   const to = st.to;
@@ -46,6 +47,7 @@ export async function runTurn(st, text, { files = [], quote = null } = {}) {
     st.turnId = null;
     st.onUpdate = null;
     dropPermissions(st);
+    dropXRequests(st);
     st.requestId = null;
     st.busy = false;
     st.lastActive = Date.now();
@@ -107,15 +109,34 @@ export async function onQueueCallback(st, cb) {
   if (!st.busy) return drainQueue(st);
   st.agent?.cancel();
   dropPermissions(st);
+  dropXRequests(st);
+}
+
+function resolveAsk(st, data) {
+  const text = askChoice(st, data);
+  if (text) return { st, text, restored: false };
+  const record = askRecord(data);
+  if (!record || (record.userId != null && record.userId !== st.userId)) return null;
+  const saved = record.options[record.index] ?? null;
+  if (!saved) return null;
+  const inState = statesOf(st.userId).find((state) => askChoice(state, data));
+  if (inState) return { st: inState, text: saved, restored: true };
+  const target = (record.topic && findState(st.userId, record.topic)) ||
+    getState(st.userId, record.chatId ?? st.chatId, record.topic ?? null);
+  return { st: target, text: saved, restored: true };
 }
 
 export async function onAskCallback(st, cb) {
   const lang = langOf(st.userId);
   const { ack } = cbCtx(st, cb);
-  const text = askChoice(st, cb.data);
-  if (!text) return ack(t('ask.stale', lang));
+  const found = resolveAsk(st, cb.data);
+  if (!found) {
+    log('кнопка устарела', st.userId, cb.data);
+    return ack(t('ask.stale', lang));
+  }
+  if (found.restored) log('кнопка восстановлена по сохранённому id', st.userId, '| диалог', found.st.topic);
   await ack();
-  await say(st.to, t('ask.chosen', lang, { text }));
-  log('кнопка ответа агенту', st.userId, JSON.stringify(text));
-  return st.busy ? enqueue(st, text) : runTurn(st, text);
+  await say(found.st.to, t('ask.chosen', lang, { text: found.text }));
+  log('кнопка ответа агенту', found.st.userId, JSON.stringify(found.text));
+  return found.st.busy ? enqueue(found.st, found.text) : runTurn(found.st, found.text);
 }

@@ -229,6 +229,31 @@ test('callAgent: обычная ошибка добавляется в отве�
   assert.equal(result.usage, null);
 });
 
+test('callAgent: ошибка входа Grok показывается отдельной подсказкой', async () => {
+  const stream = fakeStream();
+  const a = fakeAgent({
+    engine: getEngine('grok'),
+    prompt: async () => {
+      throw new Error('XAI_API_KEY is not set');
+    },
+  });
+  const result = await invoke(a, { stream });
+
+  assert.equal(result.limited, false);
+  assert.match(stream.answer, /set XAI_API_KEY in the bot \.env/);
+  assert.doesNotMatch(stream.answer, /XAI_API_KEY is not set/);
+});
+
+test('callAgent: Grok получает подсказку копировать сгенерированные файлы в outbox', async () => {
+  const a = fakeAgent({ engine: getEngine('grok') });
+  await invoke(a);
+
+  const note = a.prompts[0].at(-1).text;
+  assert.match(note, /generate an image|generated/i);
+  assert.match(note, /outbox/);
+  assert.match(note, /\[\[send:/);
+});
+
 test('callAgent: подавленный ход не запускает агента', async () => {
   const stream = fakeStream();
   const a = fakeAgent();

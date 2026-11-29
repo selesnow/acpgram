@@ -14,6 +14,7 @@ process.env.ACPGRAM_HOME = base; // каталог данных бота — в�
 delete process.env.AGENT_SANDBOX;
 delete process.env.PROJECTS_ROOT;
 delete process.env.SANDBOX_RO_PATHS;
+delete process.env.GROK_HOME;
 
 const S = await import('../src/sandbox.mjs');
 const { AcpAgent, killTree, spawnCommand } = await import('../src/acp.mjs');
@@ -102,14 +103,55 @@ test('exposedSecret и agentSandbox: папку, внутри которой с�
 });
 
 test('sandboxEnv: своя домашняя папка, без переменных учётной записи бота, Node — в PATH', () => {
-  const env = S.sandboxEnv({ PATH: ['/a', '/b'].join(delimiter), HOME: '/home/bot', XDG_CONFIG_HOME: '/home/bot/.config', XDG_RUNTIME_DIR: '/run/user/1', SSH_AUTH_SOCK: '/s', ACPGRAM_HOME: '/x', OPENROUTER_API_KEY: 'k', GITHUB_TOKEN: 'gh', PROJECT_SECRET: 's', LANG: 'ru_RU.UTF-8' }, { home: '/h/1', nodeDir: '/node/bin' });
+  const env = S.sandboxEnv({ PATH: ['/a', '/b'].join(delimiter), HOME: '/home/bot', XDG_CONFIG_HOME: '/home/bot/.config', XDG_RUNTIME_DIR: '/run/user/1', SSH_AUTH_SOCK: '/s', ACPGRAM_HOME: '/x', OPENROUTER_API_KEY: 'k', GITHUB_TOKEN: 'gh', PROJECT_SECRET: 's', GROK_HOME: '/grok/login', LANG: 'ru_RU.UTF-8' }, { home: '/h/1', nodeDir: '/node/bin' });
   assert.equal(env.HOME, '/h/1');
   assert.equal(env.TMPDIR, '/tmp');
   assert.equal(env.PATH, ['/a', '/b', '/node/bin'].join(delimiter));
   assert.equal(env.OPENROUTER_API_KEY, 'k', 'ключи движка остаются');
+  assert.equal(env.GROK_HOME, '/grok/login');
   for (const k of ['XDG_CONFIG_HOME', 'XDG_RUNTIME_DIR', 'SSH_AUTH_SOCK', 'ACPGRAM_HOME', 'GITHUB_TOKEN', 'PROJECT_SECRET']) assert.equal(k in env, false, k);
   assert.equal(env.LANG, 'ru_RU.UTF-8');
   assert.equal(S.sandboxEnv({ PATH: '/node/bin' }, { home: '/h', nodeDir: '/node/bin' }).PATH, '/node/bin', 'без повтора');
+});
+
+test('sandboxEnv: идентичность и безопасные настройки git доходят в песочницу, опасные переменные — нет', () => {
+  const env = S.sandboxEnv({
+    PATH: '/node/bin',
+    GIT_AUTHOR_NAME: 'Ann',
+    GIT_AUTHOR_EMAIL: 'ann@example.com',
+    GIT_COMMITTER_NAME: 'Ann',
+    GIT_COMMITTER_EMAIL: 'ann@example.com',
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'core.hooksPath',
+    GIT_CONFIG_VALUE_0: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_ASKPASS: '',
+    GIT_SSH_COMMAND: 'sh -c unsafe',
+  }, { home: '/h', nodeDir: '/node/bin' });
+  assert.equal(env.GIT_AUTHOR_NAME, 'Ann');
+  assert.equal(env.GIT_AUTHOR_EMAIL, 'ann@example.com');
+  assert.equal(env.GIT_COMMITTER_NAME, 'Ann');
+  assert.equal(env.GIT_COMMITTER_EMAIL, 'ann@example.com');
+  assert.equal(env.GIT_CONFIG_COUNT, '1');
+  assert.equal(env.GIT_CONFIG_KEY_0, 'core.hooksPath');
+  assert.equal(env.GIT_CONFIG_VALUE_0, '/dev/null');
+  assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
+  assert.equal(env.GIT_TERMINAL_PROMPT, '0');
+  assert.equal(env.GIT_ASKPASS, '');
+  assert.equal('GIT_SSH_COMMAND' in env, false);
+});
+
+test('agentSandbox: персональный GROK_HOME внутри домашней папки доступен на запись', () => {
+  const grok = join(data, 'homes', '1001', '.grok');
+  mkdirSync(grok, { recursive: true });
+  const box = boxFor(1001);
+  assert.equal(box.args.includes(grok), false, 'отдельное RO-монтирование не нужно: каталог входит в home');
+  assert.equal(box.env({ PATH: '/node/bin', GROK_HOME: grok }).GROK_HOME, grok);
+
+  const outside = join(base, 'grok-login');
+  mkdirSync(outside, { recursive: true });
+  assert.equal(boxFor(1001, { grokHome: outside }).args.includes(outside), false);
 });
 
 test('findCommand, commandBinds, pathList', (t) => {

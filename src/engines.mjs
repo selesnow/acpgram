@@ -12,8 +12,31 @@
 //
 // Окружение процесса агента (agentEnv) — окружение бота без токена бота и без ключей API чужих провайдеров
 // (apiKeys движка); движок может добавить свои переменные (processEnv) — например, конфиг прав OpenCode по уровню доступа.
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { AcpAgent, checkCommand } from './acp.mjs';
+import { DATA_DIR } from './app.mjs';
 import { qwenProcessEnv } from './qwen.mjs';
+
+export const grokHome = (userId, base = DATA_DIR) => join(base, 'homes', String(userId ?? 0), '.grok');
+
+export function grokAuthSource(userId, base = DATA_DIR, env = process.env) {
+  if (env.XAI_API_KEY) return 'apiKey';
+  if (existsSync(join(grokHome(userId, base), 'auth.json'))) return 'local';
+  return 'unknown';
+}
+
+export function grokProcessEnv(who = {}, base = DATA_DIR) {
+  const home = grokHome(who?.userId ?? 0, base);
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  try {
+    chmodSync(home, 0o700);
+  } catch (error) {
+    if (process.platform !== 'win32') throw error;
+  }
+  return { GROK_DISABLE_AUTOUPDATER: '1', GROK_HOME: home };
+}
 
 /** Служебная строка Gemini «[MODE_UPDATE] <режим>» приходит как текст ответа — убираем её из начала. */
 const stripGeminiModeUpdate = (s) => s.replace(/^\s*\[MODE_UPDATE\]\s*(?:default|autoEdit|auto_edit|yolo|plan)/, '');
@@ -42,6 +65,11 @@ const stripGeminiModeUpdate = (s) => s.replace(/^\s*\[MODE_UPDATE\]\s*(?:default
 
 /** Имя инструмента по умолчанию: метаданные Claude Code, имя или вид действия. */
 const genericToolName = (u) => u._meta?.claudeCode?.toolName || u.name || u.kind || u.toolCallId || 'tool';
+
+const grokToolName = (u) => {
+  const raw = u.rawInput?.tool || u._meta?.['x.ai/tool']?.name || u.name || u._meta?.toolName || (u.sessionUpdate === 'tool_call' && u.title) || u.kind || u.toolCallId || 'tool';
+  return String(raw).replace(/^(?:functions|tools|grok)\./i, '');
+};
 
 // Варианты разрешений Claude Code (мост claude-agent-acp, permissions/options/shared.js)
 /** Постоянные правила: мост записывает их в .claude/settings.local.json проекта — для всех будущих сессий и всех сотрудников. */
@@ -121,7 +149,7 @@ export function parseOpencodeModels(text) {
 const GOOGLE_KEYS = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'];
 
 /** Ключи API провайдеров моделей. Процесс агента получает из них только ключи своего движка (Engine.apiKeys). */
-export const PROVIDER_KEYS = new Set([...GOOGLE_KEYS, 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'DEEPSEEK_API_KEY', 'MISTRAL_API_KEY']);
+export const PROVIDER_KEYS = new Set([...GOOGLE_KEYS, 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'DEEPSEEK_API_KEY', 'MISTRAL_API_KEY', 'XAI_API_KEY']);
 
 /** Переменные самого бота: процессу агента не нужны, а токен даёт полный контроль над ботом. */
 const BOT_ONLY_ENV = new Set(['TELEGRAM_BOT_TOKEN', 'ALLOWED_USER_ID', 'ALLOWED_USERNAME']);
@@ -287,6 +315,68 @@ export const ENGINES = Object.assign(Object.create(null), {
     // Qwen предупреждает о неподдерживаемой версии Node и о непонятном шаблоне в Windows — к работе не относится
     quietStderr: /^(?:Warning: Node\.js|INFO: Could not find files)/,
   },
+  grok: {
+    id: 'grok',
+    label: 'Grok Build CLI',
+    short: 'Grok',
+    envVar: 'GROK_COMMAND',
+    apiKeys: ['XAI_API_KEY'],
+    defaultCommand: 'grok',
+    // Флаги режима — у подкоманды agent (до transport). Корневой --permission-mode stdio не переключает.
+    args: ['agent', 'stdio'],
+    agentCommands: ['compact', 'plan'],
+    versionArgs: ['version'],
+    install: 'npm i -g @xai-official/grok@1.0.92',
+    installKey: 'install.grok',
+    minVersion: '1.0.92',
+    strictVersion: true,
+    update: 'npm i -g @xai-official/grok@1.0.92',
+    // Живой initialize 1.0.92 объявляет xai.api_key и grok.com. cached_token в ответе нет.
+    // grok.com открывает браузер — в боте его не выбираем. Вход из auth.json агент берёт сам, без authenticate.
+      auth: {
+        prefer: ['xai.api_key'],
+        env: { 'xai.api_key': 'XAI_API_KEY' },
+        fallback: 'xai.api_key',
+        meta: { headless: true },
+        ignoreAlreadyAuthenticated: true,
+      },
+    lazyAuth: true,
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+    // ACP session/set_mode plan не запрещает команды. «Чтение» режем списком инструментов.
+    // У 1.0.92 --tools и --permission-mode принимаются только до подкоманды agent.
+    // --always-approve подкоманда agent принимает. «Полный» дублирует это _meta.yoloMode.
+    modes: { read: 'plan', normal: 'default', full: 'default' },
+    modeRank: ['plan', 'default'],
+    denyPermissionsInModes: ['plan'],
+    processArgs: (who) => {
+      // Пробник каталога приходит с level read и получает те же флаги, что и сотрудник на чтение.
+      if (!who || (!who.admin && !who.level)) return { before: [], after: [] };
+      if (who.admin || who.level === 'full') return { before: [], after: ['--always-approve'] };
+      if (who.level === 'read') return { before: ['--tools', 'read_file,grep,list_dir', '--permission-mode', 'dontAsk'], after: [] };
+      return { before: [], after: [] };
+    },
+    // Постоянные правила Grok пишутся в проект и переживают сессию — из чата не даём.
+    permanentOption: (o) => o.kind === 'allow_always' || /always|remember|save/i.test(String(o.optionId ?? '')),
+    adminMode: 'default',
+    // модели — в models.availableModels и дублем в configOptions; смена — session/set_model
+    modelSource: 'models',
+    autoModel: null,
+    modelFilter: (m) => {
+      const id = String(m?.raw?.modelId ?? m?.id ?? '');
+      const caps = [m?.raw?.capabilities, m?.raw?.modelCapabilities, m?.raw?.outputModalities, m?.raw?.inputModalities, m?.raw?.modalities, m?.raw?.tags].map((v) => JSON.stringify(v ?? '')).join(' ');
+      return !/^grok-imagine-(image|video)/i.test(id) && !/\b(image|video|imagen)\b/i.test(caps) && !/multi-agent/i.test(id);
+    },
+    effortConfig: null,
+    autoEffort: null,
+    // Не слать session/set_mode: у живого агента список режимов пуст, plan не равен «только чтение».
+    skipSessionMode: true,
+    // always-approve на сессии. Флага процесса недостаточно: load после рестарта leader снова спрашивает.
+    sessionParams: (_mode, who) => (who?.admin || who?.level === 'full' ? { _meta: { yoloMode: true } } : {}),
+    processEnv: (who) => grokProcessEnv(who),
+    cleanText: (s) => s,
+    toolName: grokToolName,
+    toolDescription: (u) => u.rawInput?.description || '',
+  },
   opencode: {
     id: 'opencode',
     label: 'OpenCode',
@@ -320,8 +410,9 @@ export const ENGINES = Object.assign(Object.create(null), {
 });
 Object.freeze(ENGINES);
 
-/** Движок по умолчанию: DEFAULT_ENGINE из .env (gemini | claude | agy | codex | opencode | qwen), иначе Gemini. */
-export const DEFAULT_ENGINE = ENGINES[process.env.DEFAULT_ENGINE?.trim().toLowerCase()] ? process.env.DEFAULT_ENGINE.trim().toLowerCase() : 'gemini';
+/** Движок по умолчанию: DEFAULT_ENGINE из .env (gemini | claude | agy | codex | opencode | qwen), иначе Gemini. Grok выдаётся только через /engine. */
+const configuredDefault = process.env.DEFAULT_ENGINE?.trim().toLowerCase();
+export const DEFAULT_ENGINE = configuredDefault && configuredDefault !== 'grok' && ENGINES[configuredDefault] ? configuredDefault : 'gemini';
 
 /** Движок по умолчанию обязателен: без него бот не запускается. Остальные — по возможности. */
 export const isRequired = (engine) => engine.id === DEFAULT_ENGINE;
@@ -384,6 +475,34 @@ export const resolveEngine = (preferred) => (preferred && isAvailable(preferred)
 /** Команда запуска движка: из переменной окружения или по умолчанию. */
 export const engineCommand = (engine) => process.env[engine.envVar] || engine.defaultCommand;
 
+const grokLaunchCache = new Map();
+
+function resolveGrokLaunch(command, { platform = process.platform, execPath = process.execPath, env = process.env, existsFile = existsSync, run = execFileSync } = {}) {
+  if (platform !== 'win32') return null;
+  const npmCli = env?.npm_execpath && existsFile(env.npm_execpath) ? env.npm_execpath : join(dirname(execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  if (!existsFile(npmCli)) return null;
+  let root;
+  try {
+    root = run(execPath, [npmCli, 'root', '-g'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000, windowsHide: true }).trim();
+  } catch {
+    return null;
+  }
+  if (!root) return null;
+  const win = (p) => String(p ?? '').replace(/\//g, '\\').toLowerCase();
+  if (win(command) !== 'grok' && !win(command).startsWith(win(dirname(root)))) return null;
+  const bin = join(root, '@xai-official', 'grok', 'bin', 'grok');
+  if (!existsFile(bin)) return null;
+  return { command: execPath, args: [bin], noShell: true };
+}
+
+export function grokLaunch(command, deps = {}) {
+  const injected = Object.keys(deps).length > 0;
+  if (!injected && grokLaunchCache.has(command)) return grokLaunchCache.get(command);
+  const result = resolveGrokLaunch(command, deps);
+  if (!injected) grokLaunchCache.set(command, result);
+  return result;
+}
+
 /** Режим сессии для уровня доступа. Администратор — adminMode; неизвестный уровень — самый безопасный (чтение). */
 export function engineMode(engine, { admin = false, level } = {}) {
   if (admin) return engine.adminMode;
@@ -411,6 +530,7 @@ export function modeAllowed(engine, mode, allowed) {
  * @param {string} allowed режим, разрешённый пользователю (engineMode)
  */
 export function permissionOptions(engine, options, allowed) {
+  if (engine.denyPermissionsInModes?.includes(allowed)) return [];
   return options.filter((o) => {
     if (engine.permanentOption?.(o)) return false;
     const target = engine.optionMode?.(o);
@@ -479,17 +599,21 @@ export function parseCatalog(engine, res, meta = null) {
   let models;
   let defaultModel;
   if (engine.modelSource === 'models') {
-    models = (res?.models?.availableModels ?? []).map((m) => ({ id: String(m.modelId), name: m.name || String(m.modelId) }));
-    defaultModel = res?.models?.currentModelId ?? null;
+    models = (res?.models?.availableModels ?? []).map((m) => ({ id: String(m.modelId), name: m.name || String(m.modelId), raw: m }));
+    // Grok кладёт текущую модель в configOptions, currentModelId может отсутствовать.
+    defaultModel = res?.models?.currentModelId ?? cfg('model')?.currentValue ?? null;
   } else {
     models = configValues(cfg('model'));
     defaultModel = cfg('model')?.currentValue ?? null;
   }
   const effort = engine.effortConfig ? cfg(engine.effortConfig) : null;
   models = models.filter((m) => m.id !== engine.autoModel);
+  if (engine.modelFilter) models = models.filter(engine.modelFilter);
+  models = models.map(({ raw: _raw, ...m }) => m);
+  const efforts = configValues(effort).filter((e) => e.id !== engine.autoEffort);
   return {
     models: engine.modelGroups ? groupModels(models, meta) : models,
-    efforts: configValues(effort).filter((e) => e.id !== engine.autoEffort),
+    efforts: efforts.length ? efforts : (engine.efforts ?? []),
     defaultModel: defaultModel == null ? null : String(defaultModel),
     defaultEffort: effort?.currentValue == null ? null : String(effort.currentValue),
   };
@@ -544,13 +668,34 @@ export function parseUsage(res, usageUpdate) {
  *   wrap — запуск через программу-обёртку (песочница, sandbox.agentSandbox): {command, args, env}; её аргументы уже
  *   заканчиваются командой движка, аргументы движка добавляются следом, а окружение проходит через wrap.env.
  */
-export function createAgent(engine, { who, wrap = null, extraEnv = null, ...opts }) {
+export function createAgent(engine, { who, wrap = null, extraEnv = null, launch, ...opts }) {
   // extraEnv — переменные пользователя сверх общих (автор коммитов и вход git, gitAccess.agentGitEnv)
   const base = { ...agentEnv(engine), ...(who && engine.processEnv ? engine.processEnv(who) : {}), ...(extraEnv ?? {}) };
   const env = wrap ? wrap.env(base) : base;
-  const command = wrap ? wrap.command : engineCommand(engine);
-  const args = wrap ? [...wrap.args, ...engine.args] : engine.args;
-  const agent = new AcpAgent({ ...opts, env, command, args, name: engine.label, quietStderr: engine.quietStderr ?? null, quietStderrBlock: engine.quietStderrBlock ?? null });
+  let command = wrap ? wrap.command : engineCommand(engine);
+  // Флаги доступа Grok: before — до подкоманды agent (--tools, --permission-mode),
+  // after — сразу после agent (--always-approve). Внутри bwrap оба остаются аргументами grok, после `--`.
+  const access = engine.processArgs ? engine.processArgs(who ?? null) : null;
+  const before = Array.isArray(access) ? [] : (access?.before ?? []);
+  const after = Array.isArray(access) ? access : (access?.after ?? []);
+  const withAccess = (argv) => {
+    if (!before.length && !after.length) return argv;
+    const at = argv.indexOf('agent');
+    if (at < 0) return [...before, ...after, ...argv];
+    return [...before, ...argv.slice(0, at + 1), ...after, ...argv.slice(at + 1)];
+  };
+  let args;
+  if (wrap) {
+    const sep = wrap.args.lastIndexOf('--');
+    const tail = withAccess(engine.args);
+    args = sep >= 0 ? [...wrap.args.slice(0, sep + 1), ...wrap.args.slice(sep + 1), ...tail] : [...wrap.args, ...tail];
+  } else args = withAccess(engine.args);
+  const direct = launch === false ? null : (launch ?? (engine.id === 'grok' && !wrap ? grokLaunch(command) : null));
+  if (direct) {
+    command = direct.command;
+    args = [...direct.args, ...args];
+  }
+  const agent = new AcpAgent({ ...opts, who: who ?? null, env, command, args, noShell: Boolean(direct?.noShell), name: engine.label, quietStderr: engine.quietStderr ?? null, quietStderrBlock: engine.quietStderrBlock ?? null });
   agent.engine = engine;
   return agent;
 }
@@ -561,11 +706,11 @@ export function parseVersion(text) {
   return m ? [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)] : null;
 }
 
-/** a >= b для версий x.y.z (строки или массивы). Неизвестная версия считается подходящей — не мешаем запуску. */
-export function versionAtLeast(a, b) {
+/** a >= b для версий x.y.z (строки или массивы). Неизвестная версия подходит, кроме strict-движков. */
+export function versionAtLeast(a, b, strict = false) {
   const x = Array.isArray(a) ? a : parseVersion(a);
   const y = Array.isArray(b) ? b : parseVersion(b);
-  if (!x || !y) return true;
+  if (!x || !y) return !strict;
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
   return true;
 }
@@ -573,6 +718,7 @@ export function versionAtLeast(a, b) {
 /**
  * Проверяет при старте, какие движки запускаются (`<команда> --version`), параллельно.
  * Движок с версией ниже minVersion — недоступен (ok: false, tooOld: true): он запускается, но по ACP работать не может.
+ * При strictVersion недоступен и ответ без разбираемой версии.
  * @returns {Promise<Array<{engine: Engine, command: string, tooOld?: boolean} & Awaited<ReturnType<typeof checkCommand>>>>}
  */
 export function checkEngines(engines = Object.values(ENGINES), timeoutMs) {
@@ -580,7 +726,7 @@ export function checkEngines(engines = Object.values(ENGINES), timeoutMs) {
     engines.map(async (engine) => {
       const command = engineCommand(engine);
       const r = { engine, command, ...(await checkCommand(command, engine.versionArgs, timeoutMs, agentEnv(engine))) };
-      if (r.ok && engine.minVersion && !versionAtLeast(r.version, engine.minVersion)) {
+      if (r.ok && engine.minVersion && !versionAtLeast(r.version, engine.minVersion, Boolean(engine.strictVersion))) {
         const errorI18n = engine.update
           ? { key: 'err.engineOld.update', vars: { version: r.version, min: engine.minVersion, update: engine.update } }
           : { key: 'err.engineOld.noUpdate', vars: { version: r.version, min: engine.minVersion } };

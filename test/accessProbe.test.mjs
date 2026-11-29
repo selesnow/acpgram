@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const PROBE = fileURLToPath(new URL('./fixtures/probe-agent.mjs', import.meta.url));
 const home = mkdtempSync(join(tmpdir(), 'acpgram-access-probe-'));
+let grokProbeWho = null;
 process.env.ACPGRAM_HOME = home;
 process.env.ALLOWED_USER_ID = '42';
 process.env.ACPGRAM_TEST_PROBE_CMD = process.execPath;
@@ -22,6 +23,10 @@ function fakeEngine(id) {
     envVar: 'ACPGRAM_TEST_PROBE_CMD',
     defaultCommand: process.execPath,
     args: [PROBE],
+    processArgs: id === 'grok' ? (who) => {
+      grokProbeWho = who;
+      return { before: [], after: [] };
+    } : base.processArgs,
     modelMeta: base.modelMeta ? { ...base.modelMeta, args: [PROBE, 'meta'] } : base.modelMeta,
   };
 }
@@ -49,7 +54,7 @@ async function waitFor(fn, ms = 3000) {
 after(() => {
   killProbes();
   setAvailability([]);
-  for (const id of ['opencode', 'gemini', 'codex', 'agy']) setNeedsLogin(id, false);
+  for (const id of ['opencode', 'gemini', 'codex', 'agy', 'grok']) setNeedsLogin(id, false);
   db.close();
   rmSync(home, { recursive: true, force: true });
 });
@@ -69,6 +74,19 @@ test('probeCatalog: параллельные вызовы используют �
   assert.equal(needsLogin('opencode'), false);
   assert.equal(messages(logPath).filter((m) => m.method === 'initialize').length, 1);
   assert.deepEqual(JSON.parse(db.getSetting('catalog:opencode')).models.map((m) => m.id), ['opencode/zen']);
+});
+
+test('probeCatalog: зонд Grok использует отдельный временный GROK_HOME', async () => {
+  const engine = fakeEngine('grok');
+  const logPath = setScenario('ok', 'grok-probe');
+  setNeedsLogin('grok', false);
+  await probeCatalog(engine);
+  const envLog = messages(logPath).find((m) => m.grokHome !== undefined);
+  assert.match(envLog?.grokHome ?? '', /acpgram-grok-probe-/);
+  assert.deepEqual(grokProbeWho, { level: 'read' });
+  assert.deepEqual(ENGINES.grok.processArgs({ level: 'read' }).before, ['--tools', 'read_file,grep,list_dir', '--permission-mode', 'dontAsk']);
+  assert.equal(existsSync(join(home, 'homes', '0', '.grok', 'session_search.sqlite')), false);
+  setNeedsLogin('grok', false);
 });
 
 test('probeCatalog: сбой modelMeta не роняет каталог и оставляет модели без пометок', async () => {

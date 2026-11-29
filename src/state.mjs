@@ -1,7 +1,7 @@
 // Состояние по пользователям: у каждого свой процесс агента, движок, проект, флаг «занят» и разрешения.
 import { ADMIN_ID, IDLE_MINUTES, IDLE_MS, LEVEL_KEYS, MAX_AGENTS, db, langOf, levelName, log, pending, say } from './ctx.mjs';
 import { positiveEnv } from './app.mjs';
-import { t } from './i18n.mjs';
+import { grokError, t } from './i18n.mjs';
 import { canUseEngine, modelAllowed, parseJson } from './access.mjs';
 import { actualModelFromUpdate, DEFAULT_ENGINE, ENGINES, createAgent, engineCommand, engineMode, getEngine, modeAllowed, resolveEngine } from './engines.mjs';
 import { HOME, ROOT, USER_WORKSPACES, insideRoot, isPersonalRoot, isWithin, pushRecent, samePath, showPath, userRoot } from './projects.mjs';
@@ -14,19 +14,19 @@ export const STATE_FIELDS = Object.freeze([
   'agent', 'engine', 'project', 'resumeId', 'requestId',
   'busy', 'lastActive', 'queued', 'receiving', 'rawCommand',
   'pendingInput', 'stopTimer', 'turnId', 'uploadGroup', 'swallowUntil',
-  'onUpdate', 'perms', 'suppress', 'gitBusy',
+  'onUpdate', 'perms', 'xreqs', 'suppress', 'gitBusy',
   'asks', 'replaces', 'gitKeys',
   'gitDevice', 'gitMr', 'gitPublish', 'gitRepos',
 ]);
 
 export const AGENT_FIELDS = Object.freeze([
   'quietStderr', 'quietStderrBlock', 'cwd', 'name', 'command',
-  'args', 'env', 'onPermission', 'onUpdate', 'onExit',
+  'args', 'env', 'who', 'onPermission', 'onQuestion', 'onPlan', 'onUpdate', 'onExit',
   'nextId', 'pending', 'sessionId', 'proc', 'closed',
   'caps', '#finished', 'mode', 'lastUpdateAt', 'engine',
   'startedAt', 'ready', 'commands', 'lastCostTotal', 'lastModel',
   'applied', 'costBaseUnknown', 'dbSessionId', 'sessionRules', 'costSoFar',
-  'promptCount',
+  'resumeFailed', 'promptCount', 'noShell',
 ]);
 
 const states = new Map(); // userId -> состояние
@@ -81,8 +81,16 @@ export class ClosedError extends Error {
 
 /** Обработчик запросов разрешений подключает turn.mjs (так нет циклического импорта). */
 let permissionHandler = null;
+let questionHandler = null;
+let planHandler = null;
 export const setPermissionHandler = (fn) => {
   permissionHandler = fn;
+};
+export const setQuestionHandler = (fn) => {
+  questionHandler = fn;
+};
+export const setPlanHandler = (fn) => {
+  planHandler = fn;
 };
 
 /**
@@ -165,6 +173,7 @@ export function getState(userId, chatId, threadId = null) {
       requestId: null,
       onUpdate: null, // обработчик событий текущего запроса
       perms: new Map(), // ожидающие запросы разрешений
+      xreqs: new Map(),
       suppress: false, // администратор прервал запрос — итоговый ответ не отправляем
       queued: null, // сообщение, пришедшее во время запроса: уйдёт агенту следующим (turn.mjs)
       lastActive: Date.now(),
@@ -234,6 +243,16 @@ export function dropPermissions(st, outcome = { outcome: 'cancelled' }) {
   }
 }
 
+export function dropXRequests(st, outcome = { outcome: 'cancelled' }) {
+  if (!st.xreqs) return;
+  for (const [seq, p] of st.xreqs) {
+    st.xreqs.delete(seq);
+    if (p.timer) clearTimeout(p.timer);
+    p.resolve?.(outcome);
+    p.onDrop?.();
+  }
+}
+
 // После каких закрытий сессия диалога продолжится при следующем запросе: в теме — после простоя, /close, выгрузки
 // и перезапуска бота; в обычном диалоге — только после выгрузки ради места (раньше там всегда начиналась новая).
 // После смены проекта, движка, уровня доступа, нарушения режима и /new — всегда новая сессия.
@@ -257,6 +276,7 @@ export function stopUser(st, reason) {
   }
   st.queued = null; // сообщение, ждавшее своей очереди, в закрытую сессию не отправляем
   dropPermissions(st);
+  dropXRequests(st);
   endAgent(st, reason);
 }
 
@@ -321,13 +341,18 @@ export function reserveSlot(st) {
 export async function ensureAgent(st, { resume } = {}) {
   if (st.agent && !st.agent.closed) return st.agent;
   const auto = resume ? null : st.resumeId;
+  const reportHistoryLost = () => say(st.to, t('ses.historyLost', langOf(st.userId)));
   try {
-    return await startAgent(st, { resume: resume ?? auto ?? undefined });
+    const agent = await startAgent(st, { resume: resume ?? auto ?? undefined });
+    if (agent.resumeFailed && !resume) reportHistoryLost();
+    return agent;
   } catch (e) {
     if (!auto || e instanceof ClosedError || e instanceof LimitError || e instanceof ProjectError) throw e;
     log(`сессию ${auto} не удалось возобновить (${e.message}) — начинаю новую | пользователь`, st.userId);
     st.resumeId = null;
-    return startAgent(st, {});
+    const agent = await startAgent(st, {});
+    reportHistoryLost();
+    return agent;
   }
 }
 
@@ -432,6 +457,8 @@ async function startAgent(st, { resume } = {}) {
       st.onUpdate?.(u);
     },
     onPermission: (p) => permissionHandler(st, p),
+    onQuestion: (p) => (questionHandler ? questionHandler(st, p) : { outcome: 'cancelled' }),
+    onPlan: (p) => (planHandler ? planHandler(st, p) : { outcome: 'cancelled' }),
     onExit: (code) => {
       log(`${engine.label} завершился, код`, code, 'пользователь', st.userId);
       db.endSession(a.dbSessionId, `exit ${code}`);
@@ -451,7 +478,7 @@ async function startAgent(st, { resume } = {}) {
       log(`⚠️ ${engine.label} не запустился за ${START_TIMEOUT_MS / 1000} с — процесс завершён | пользователь`, st.userId);
       throw new Error(t('state.startTimeout', langOf(st.userId), { engine: engine.label, sec: START_TIMEOUT_MS / 1000 }), { cause: e });
     }
-    throw e;
+    throw grokError(e, engine);
   }
   // сессию закрыли, пока шёл запуск, а init успел завершиться: не регистрируем её и гасим процесс
   if (st.agent !== a || a.closed) {
@@ -472,7 +499,7 @@ async function startAgent(st, { resume } = {}) {
     a.costBaseUnknown = true;
   }
   a.dbSessionId = db.startSession(a.sessionId, st.userId, st.chatId, a.mode, a.cwd, engine.id);
-  log(resume ? 'ACP-сессия возобновлена' : 'ACP-сессия', a.sessionId, '| пользователь', st.userId, '| движок', engine.id, '| режим', a.mode, '| проект', a.cwd, '| db-id', a.dbSessionId);
+  log(a.resumeFailed ? `ACP-сессия создана заново вместо ${resume}` : resume ? 'ACP-сессия возобновлена' : 'ACP-сессия', a.sessionId, '| пользователь', st.userId, '| движок', engine.id, '| режим', a.mode, '| проект', a.cwd, '| db-id', a.dbSessionId);
   return a;
 }
 

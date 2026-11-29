@@ -30,6 +30,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return;
   }
   log(msg);
+  if (msg.method === 'initialize') log({ grokHome: process.env.GROK_HOME });
   if (msg.method === 'initialize') {
     return send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
   }

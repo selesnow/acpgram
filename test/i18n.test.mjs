@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
-import { DEFAULT_LANG, LANGS, LANG_CODES, MESSAGES, maskErrorPaths, normLang, pickLang, plural, t, errText, i18nError } from '../src/i18n.mjs';
+import { DEFAULT_LANG, LANGS, LANG_CODES, MESSAGES, maskErrorPaths, normLang, pickLang, plural, t, errText, grokError, i18nError } from '../src/i18n.mjs';
 
 const placeholders = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
 
@@ -77,6 +77,21 @@ test('errText: ошибка нижнего слоя показывается н�
   assert.equal(errText(Object.assign(new Error('x'), { i18n: { key: 'no.such.key' } }), 'en'), 'x', 'неизвестный ключ не роняет показ ошибки');
   const withCause = i18nError('m', 'err.tgNoFilePath', {}, {}, { cause: new Error('c') });
   assert.equal(withCause.cause.message, 'c');
+});
+
+test('grokError: ошибки входа и старой версии Grok получают отдельные строки', () => {
+  const grok = { id: 'grok', minVersion: '1.0.92' };
+  const noKey = grokError(new Error('XAI_API_KEY is not set'), grok);
+  assert.equal(errText(noKey, 'en'), '⚠️ Grok is not signed in: set XAI_API_KEY in the bot .env or sign in on the server. Do not send the key in chat.');
+  const browser = grokError(new Error('please sign in with browser'), grok);
+  assert.match(errText(browser, 'ru'), /входа через браузер/);
+  const old = grokError(new Error('Grok version 1.0.90 is too old'), grok);
+  assert.match(errText(old, 'uk'), /версія 1\.0\.92\+/);
+  const raw = new Error('XAI_API_KEY is not set');
+  assert.equal(grokError(raw, { id: 'claude' }), raw);
+  assert.equal(grokError(raw, grok).cause, raw);
+  const known = i18nError('old', 'err.agentExit', { engine: 'Grok', code: 1 });
+  assert.equal(grokError(known, grok), known);
 });
 
 test('errText: пути в ошибке сотрудника с личным пространством маскируются', () => {

@@ -98,9 +98,11 @@ export async function resumeSession(st, item, engine, report) {
     // сессия живёт в своём движке: при необходимости переключаем выбор пользователя на него
     switched = engineOf(st).id !== engine.id;
     if (switched) saveEngine(st, engine.id);
-    await ensureAgent(st, { resume: item.acp_id });
+    const agent = await ensureAgent(st, { resume: item.acp_id });
     st.lastActive = Date.now();
-    await report(t('ses.resumed', lang, { label, engine: engine.label, switched: switched ? t('ses.switched', lang, { engine: engine.label }) : '' }));
+    await report(agent.resumeFailed
+      ? t('ses.historyLost', lang)
+      : t('ses.resumed', lang, { label, engine: engine.label, switched: switched ? t('ses.switched', lang, { engine: engine.label }) : '' }));
   } catch (e) {
     log('ошибка возобновления сессии:', e.message);
     if (switched) saveEngine(st, prevEngine); // не удалось — движок пользователя не меняем

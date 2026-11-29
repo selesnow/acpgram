@@ -2,21 +2,35 @@
 // для запуска ACP-агента (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode) как подпроцесса. Движки — в engines.mjs.
 import { spawn, spawnSync } from 'node:child_process';
 import { i18nError } from './i18n.mjs';
-import { logError } from './log.mjs';
+import { log, logError } from './log.mjs';
 import { resolveProgram } from './winsvc.mjs';
 
 const IS_WIN = process.platform === 'win32';
+const ALREADY_AUTHENTICATED = /already authenticated|already logged in|already signed in|already authorized|уже авторизован|уже вошёл|уже выполнен вход/i;
+const AUTH_REQUIRED = /authentication required|not authenticated|unauthorized|требуется (?:вход|аутентификация)|не авторизован/i;
+
+const REVERSE_REQUESTS = new Map([
+  ['x.ai/ask_user_question', 'onQuestion'],
+  ['_x.ai/ask_user_question', 'onQuestion'],
+  ['x.ai/exit_plan_mode', 'onPlan'],
+  ['_x.ai/exit_plan_mode', 'onPlan'],
+]);
+const reverseFallback = () => ({ outcome: 'cancelled' });
+
+export const isAlreadyAuthenticatedError = (error) => ALREADY_AUTHENTICATED.test(String(error?.message ?? error ?? ''));
+export const isAuthRequiredError = (error) => AUTH_REQUIRED.test(String(error?.message ?? error ?? ''));
 
 /** Запуск команды с учётом ОС. На Windows .cmd запускается только через оболочку. */
 export function spawnCommand(command, args, opts = {}) {
-  if (IS_WIN) {
+  const { noShell = false, ...spawnOpts } = opts;
+  if (IS_WIN && !noShell) {
     const q = (s) => (/\s/.test(s) ? `"${s}"` : s);
     // полный путь по PATH: имя без пути cmd.exe искал бы сначала в рабочей папке (у агента это папка проекта)
-    const program = resolveProgram(command, { env: opts.env ?? process.env, shell: true });
-    return spawn([program, ...args].map(q).join(' '), { ...opts, shell: true, windowsHide: true });
+    const program = resolveProgram(command, { env: spawnOpts.env ?? process.env, shell: true });
+    return spawn([program, ...args].map(q).join(' '), { ...spawnOpts, shell: true, windowsHide: true });
   }
   // своя группа процессов, чтобы при остановке завершить и всех потомков
-  return spawn(command, args, { ...opts, detached: true });
+  return spawn(command, args, { ...spawnOpts, ...(IS_WIN ? { windowsHide: true } : { detached: true }) });
 }
 
 // При остановке бота процессы агентов завершаются синхронно: бот сразу выходит, и асинхронный taskkill мог не успеть.
@@ -40,10 +54,12 @@ export function killTree(proc, graceMs = 3000) {
     return;
   }
   const signal = (sig) => {
-    try {
-      process.kill(-proc.pid, sig);
-    } catch {
-      /* группа уже завершилась */
+    for (const pid of [-proc.pid, proc.pid]) {
+      try {
+        process.kill(pid, sig);
+      } catch {
+        /* процесс или группа уже завершились */
+      }
     }
   };
   signal('SIGTERM');
@@ -171,15 +187,19 @@ export class AcpAgent {
    * @param {(u:object)=>void} [o.onUpdate]                 обработчик session/update
    * @param {(code:number|null)=>void} [o.onExit]
    */
-  constructor({ cwd, command, args = [], name = command, env = null, quietStderr = null, quietStderrBlock = null, onPermission, onUpdate, onExit }) {
+  constructor({ cwd, command, args = [], name = command, env = null, who = null, noShell = false, quietStderr = null, quietStderrBlock = null, onPermission, onQuestion, onPlan, onUpdate, onExit }) {
     this.quietStderr = quietStderr; // RegExp служебных строк stderr, которые не пишем в лог бота
     this.quietStderrBlock = quietStderrBlock; // {start, end}: многострочный служебный блок stderr (трассировка), пропускается целиком
+    this.noShell = noShell;
     this.cwd = cwd;
     this.name = name;
     this.command = command;
     this.args = args;
     this.env = env;
+    this.who = who;
     this.onPermission = onPermission;
+    this.onQuestion = onQuestion;
+    this.onPlan = onPlan;
     this.onUpdate = onUpdate;
     this.onExit = onExit;
     this.nextId = 1;
@@ -187,12 +207,13 @@ export class AcpAgent {
     this.sessionId = null;
     this.proc = null;
     this.closed = false;
+    this.resumeFailed = false;
     this.caps = {}; // agentCapabilities из ответа initialize
   }
 
   start() {
     // окружение задаётся целиком: с окружением бота не смешивается, иначе в него вернулся бы токен бота
-    this.proc = spawnCommand(this.command, this.args, { cwd: this.cwd, stdio: ['pipe', 'pipe', 'pipe'], ...(this.env ? { env: this.env } : {}) });
+    this.proc = spawnCommand(this.command, this.args, { cwd: this.cwd, stdio: ['pipe', 'pipe', 'pipe'], noShell: this.noShell, ...(this.env ? { env: this.env } : {}) });
     // ошибка разбора одной строки агента не должна ронять бота (обработчик асинхронный: без catch это необработанное отклонение)
     readLines(this.proc.stdout, (l) => this.#onLine(l).catch((e) => logError(`[${this.name}] строка агента не обработана:`, e.message)), {
       onOverflow: () => {
@@ -247,23 +268,88 @@ export class AcpAgent {
     }
   }
 
+  /**
+   * Общая для всех движков аутентификация ACP: метод берётся из authMethods ответа initialize,
+   * предпочтения и обязательные переменные окружения — из engine.auth (engines.mjs).
+   */
+  async #authenticate(init) {
+    const cfg = this.engine?.auth;
+    if (!cfg) return false;
+    const methods = (Array.isArray(init?.authMethods) ? init.authMethods : [])
+      .map((m) => (typeof m === 'string' ? { id: m } : m))
+      .filter((m) => m?.id);
+    const source = this.env ?? process.env;
+    let method = null;
+    for (const id of cfg.prefer ?? []) {
+      const found = methods.find((m) => m.id === id);
+      if (!found) continue;
+      const envVar = cfg.env?.[id];
+      if (envVar && !source[envVar]) continue;
+      method = found;
+      break;
+    }
+    if (!method && !methods.length && cfg.fallback) {
+      const envVar = cfg.env?.[cfg.fallback];
+      if (!envVar || source[envVar]) method = { id: cfg.fallback };
+    }
+    if (!method) return false;
+    const params = { methodId: method.id, ...(cfg.params ?? {}) };
+    if (cfg.meta) params._meta = cfg.meta;
+    try {
+      await this.request('authenticate', params);
+    } catch (e) {
+      if (!cfg.ignoreAlreadyAuthenticated || !isAlreadyAuthenticatedError(e)) throw e;
+      logError(`[${this.name}] authenticate: ${e.message}; продолжаем с уже сохранённым входом`);
+    }
+    return true;
+  }
+
+  /** Поля сессии, которые движок передаёт сам (Grok: yoloMode для «Полного»). */
+  #sessionParams(mode) {
+    const extra = this.engine?.sessionParams?.(mode, this.who) ?? {};
+    return { cwd: this.cwd, mcpServers: [], ...extra };
+  }
+
   async #init(mode, { resume } = {}) {
     this.start();
     const init = await this.request('initialize', {
       protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
+      clientCapabilities: this.engine?.clientCapabilities ?? { fs: { readTextFile: false, writeTextFile: false } },
     });
     this.caps = init?.agentCapabilities ?? {}; // что принимает агент (promptCapabilities.image и др.)
-    // При загрузке агент «проигрывает» историю диалога уведомлениями session/update до ответа на запрос
-    const res = resume
-      ? await this.request('session/load', { sessionId: resume, cwd: this.cwd, mcpServers: [] })
-      : await this.request('session/new', { cwd: this.cwd, mcpServers: [] });
-    this.sessionId = resume || res.sessionId;
-    // Часть «проигрываемой» истории приходит уже после ответа на session/load — ждём затишья,
-    // иначе старый текст попадёт в начало первого нового ответа
-    if (resume) await this.#settle();
+    const lazy = Boolean(this.engine?.lazyAuth);
+    if (!lazy) await this.#authenticate(init);
+    const openSession = async () => {
+      let loaded = false;
+      let res;
+      if (resume) {
+        try {
+          res = await this.request('session/load', { sessionId: resume, ...this.#sessionParams(mode) });
+          loaded = true;
+        } catch (e) {
+          if (this.closed) throw e;
+          if (lazy && isAuthRequiredError(e)) throw e;
+          logError(`[${this.name}] session/load ${resume}: ${e.message}; начинаем новую сессию`);
+        }
+      }
+      if (!loaded) res = await this.request('session/new', this.#sessionParams(mode));
+      return { loaded, res };
+    };
+    let opened;
+    try {
+      opened = await openSession();
+    } catch (e) {
+      if (!lazy || !isAuthRequiredError(e)) throw e;
+      const authenticated = await this.#authenticate(init);
+      if (!authenticated) throw e;
+      opened = { loaded: false, res: await this.request('session/new', this.#sessionParams(mode)) };
+    }
+    const { loaded, res } = opened;
+    this.resumeFailed = Boolean(resume && !loaded);
+    this.sessionId = loaded && resume ? resume : res.sessionId;
+    if (loaded) await this.#settle();
     this.mode = res?.modes?.currentModeId ?? null;
-    if (mode && mode !== this.mode) {
+    if (!this.engine?.skipSessionMode && mode && mode !== this.mode) {
       await this.request('session/set_mode', { sessionId: this.sessionId, modeId: mode });
       this.mode = mode;
     }
@@ -331,7 +417,19 @@ export class AcpAgent {
     }
     // запрос от агента
     if (msg.id !== undefined && msg.method) {
-      if (msg.method === 'session/request_permission' && this.onPermission) {
+      const reverse = REVERSE_REQUESTS.get(msg.method);
+      if (reverse) {
+        let result = reverseFallback();
+        const handler = this[reverse];
+        if (handler) {
+          try {
+            result = (await handler(msg.params)) ?? result;
+          } catch (e) {
+            logError(`[acp] ${msg.method}:`, e.message);
+          }
+        }
+        this.#write({ jsonrpc: '2.0', id: msg.id, result });
+      } else if (msg.method === 'session/request_permission' && this.onPermission) {
         let outcome;
         try {
           outcome = await this.onPermission(msg.params);
@@ -340,6 +438,7 @@ export class AcpAgent {
         }
         this.#write({ jsonrpc: '2.0', id: msg.id, result: { outcome } });
       } else {
+        if (process.env.ACPGRAM_DEBUG === '1') log('[acp] неизвестный метод:', msg.method);
         this.#write({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not supported' } });
       }
       return;

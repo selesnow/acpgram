@@ -126,6 +126,13 @@ function outboxNote(outbox) {
   );
 }
 
+export function generatedFileNote(outbox) {
+  return (
+    `[AcpGram] When you generate an image or another file, copy the final file into "${outbox}" (or the project folder) ` +
+    `before putting [[send:<absolute path>]] in your reply. The bot can send only files from those folders.`
+  );
+}
+
 /**
  * Подсказка агенту о секретах проекта. Пользователь кладёт их в проект сам, в обход чата (/files), чтобы значения не
  * попадали в запросы к модели; агент не должен свести это на нет, прочитав файл в диалог. Доступ к файлам не закрыт:

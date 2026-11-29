@@ -29,7 +29,7 @@ const { db } = await import('../src/ctx.mjs');
 const { getEngine } = await import('../src/engines.mjs');
 const { t } = await import('../src/i18n.mjs');
 const { placeAsks } = await import('../src/asks.mjs');
-const { getState } = await import('../src/state.mjs');
+const { getState, topicsSupport } = await import('../src/state.mjs');
 const { drainQueue, dropQueue, enqueue, onAskCallback, onQueueCallback } = await import('../src/turn.mjs');
 
 const USER = 1;
@@ -156,11 +156,34 @@ test('onAskCallback: неактуальный вариант и выбор во 
   assert.equal(findCall('answerCallbackQuery').body.text, t('ask.stale', 'en'));
 
   const text = placeAsks(st, '\u00010\u0001', [['Да', 'Нет']]);
-  const data = /ask:(\d+):0/.exec(text)?.[0];
+  const data = /ask:[\w-]+:0/.exec(text)?.[0];
   assert.ok(data, 'кнопка быстрого ответа зарегистрирована');
   st.busy = true;
   calls.length = 0;
   await onAskCallback(st, cb(data));
   assert.ok(calls.some((c) => c.method === 'sendMessage' && c.body.text === t('ask.chosen', 'en', { text: 'Да' })));
   assert.equal(st.queued.text, 'Да');
+});
+
+test('onAskCallback: callback без темы находит кнопку другой темы по сохранённому id', async () => {
+  const prev = topicsSupport.enabled;
+  topicsSupport.enabled = true;
+  try {
+    const target = getState(USER, USER, 777);
+    target.engine = 'claude';
+    target.project = project;
+    target.busy = true;
+    target.queued = null;
+    const wrong = freshState();
+    const text = placeAsks(target, '\u00010\u0001', [['Да', 'Нет']]);
+    const data = /ask:[\w-]+:0/.exec(text)?.[0];
+    assert.ok(data, 'кнопка быстрого ответа зарегистрирована');
+    calls.length = 0;
+    await onAskCallback(wrong, cb(data));
+    assert.ok(calls.some((c) => c.method === 'sendMessage' && c.body.text === t('ask.chosen', 'en', { text: 'Да' })));
+    assert.equal(target.queued?.text, 'Да', 'ответ ушёл в тему, где была кнопка');
+    assert.equal(wrong.queued, null, 'общий чат не получил чужой ответ');
+  } finally {
+    topicsSupport.enabled = prev;
+  }
 });

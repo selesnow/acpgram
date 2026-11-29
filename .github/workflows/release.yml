@@ -52,7 +52,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git log -1 --format=%B "$GITHUB_REF_NAME" | grep -v '^Co-Authored-By:' > notes.md
+          git log -1 --format=%B "$GITHUB_REF_NAME" | grep -v '^Co-Authored-By:' | grep -v 'acpgram-internal-release' > notes.md
           gh release create "$GITHUB_REF_NAME" dist/* --title "AcpGram $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
 
   # Keyless Sigstore signatures (cosign) for every release file: <file>.sigstore.json. A separate job, so a signing
@@ -116,6 +116,7 @@ jobs:
     uses: ./.github/workflows/release-notify.yml # zizmor: ignore[self-repository]
     with:
       version: ${{ github.ref_name }}
+      internal: ${{ github.event.head_commit.message != null && contains(github.event.head_commit.message, 'acpgram-internal-release') }}
     secrets:
       BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
 

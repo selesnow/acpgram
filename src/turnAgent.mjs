@@ -3,8 +3,8 @@ import { ASK_NOTE } from './asks.mjs';
 import { ModelAccessError, choiceName, getCatalog, syncSelection } from './access.mjs';
 import { dbg, log } from './ctx.mjs';
 import { parseUsage } from './engines.mjs';
-import { errText, t } from './i18n.mjs';
-import { SECRETS_NOTE, buildPromptBlocks, outboxDir } from './files.mjs';
+import { errText, grokError, t } from './i18n.mjs';
+import { SECRETS_NOTE, buildPromptBlocks, generatedFileNote, outboxDir } from './files.mjs';
 import { gitNote } from './gitAccess.mjs';
 import { ClosedError, LimitError, ProjectError, ensureAgent, errorRootOf, topicsOn } from './state.mjs';
 import { TITLE_NOTE, TOPIC_NOTE } from './topics.mjs';
@@ -43,6 +43,7 @@ export async function callAgent({ st, text, files, quote, lang, naming, stream, 
     const noteNow = (a.promptCount ?? 0) % OUTBOX_NOTE_EVERY === 0;
     a.promptCount = (a.promptCount ?? 0) + 1;
     const notes = [ASK_NOTE, SECRETS_NOTE, gitNote(st.userId)];
+    if (a.engine.id === 'grok') notes.push(generatedFileNote(outbox));
     if (topicsOn(st.userId)) notes.push(TOPIC_NOTE);
     const blocks = buildPromptBlocks({ text, files, caps: a.caps, outbox: noteNow ? outbox : null, quote, notes: noteNow ? notes.filter(Boolean) : [] });
     if (naming) blocks.push({ type: 'text', text: TITLE_NOTE });
@@ -50,7 +51,8 @@ export async function callAgent({ st, text, files, quote, lang, naming, stream, 
     stopReason = res.stopReason;
     usage = turnUsage(a, res, stream.lastUsage);
   } catch (e) {
-    error = e.message;
+    const shown = grokError(e, agent?.engine);
+    error = shown.message;
     if (agent && getRequestId()) usage = turnUsage(agent, null, stream.lastUsage);
     if (e instanceof ModelAccessError || e instanceof ProjectError) {
       limited = true;
@@ -65,7 +67,7 @@ export async function callAgent({ st, text, files, quote, lang, naming, stream, 
     } else {
       log('ошибка запроса:', e.message, '| пользователь', st.userId, '| stopReason', stopReason);
       dbg('ошибка запроса, стек:', e.stack);
-      stream.addAnswer(`\n\n${t('turn.error', lang, { msg: errText(e, lang, errorRootOf(st.userId)) })}`);
+      stream.addAnswer(`\n\n${t('turn.error', lang, { msg: errText(shown, lang, errorRootOf(st.userId)) })}`);
     }
     if (!getRequestId()) beginRequest(st.agent?.dbSessionId ?? null);
   }

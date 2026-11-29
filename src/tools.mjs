@@ -17,7 +17,15 @@ export function diffOf(u) {
   const d = (u?.content || []).find((c) => c?.type === 'diff');
   if (d) return { path: d.path ?? null, oldText: d.oldText ?? '', newText: d.newText ?? '' };
   const r = u?.rawInput;
-  if (r && typeof r.new_string === 'string') return { path: r.file_path ?? null, oldText: String(r.old_string ?? ''), newText: r.new_string };
+  if (!r) return null;
+  const i = r.input && typeof r.input === 'object' ? r.input : {};
+  const path = r.file_path ?? r.path ?? r.filePath ?? i.file_path ?? i.path ?? i.filePath ?? null;
+  const oldText = r.old_string ?? r.old_text ?? r.oldText ?? r.old_str ?? i.old_string ?? i.old_text ?? i.oldText ?? i.old_str;
+  const newText = r.new_string ?? r.new_text ?? r.newText ?? r.new_str ?? i.new_string ?? i.new_text ?? i.newText ?? i.new_str;
+  if (typeof newText === 'string') return { path, oldText: String(oldText ?? ''), newText };
+  // Запись файла целиком (Grok write): старого текста нет, в диффе виден новый.
+  const contents = r.contents ?? r.content ?? i.contents ?? i.content;
+  if (typeof contents === 'string') return { path, oldText: '', newText: contents };
   return null;
 }
 

@@ -9,6 +9,7 @@ const log = (msg) => {
 };
 
 let pendingPromptId = null;
+let authenticated = false;
 
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   let msg;
@@ -19,22 +20,38 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   log(msg);
 
-  if (msg.id !== undefined && !msg.method && pendingPromptId !== null && (msg.id === 9001 || msg.id === 9002)) {
+  if (msg.id !== undefined && !msg.method && pendingPromptId !== null && [9001, 9002, 9003, 9004].includes(msg.id)) {
     const promptId = pendingPromptId;
     pendingPromptId = null;
     return send({
       jsonrpc: '2.0',
       id: promptId,
-      result: { stopReason: 'end_turn', outcome: msg.result?.outcome ?? null, botError: msg.error ?? null },
+      result: { stopReason: 'end_turn', ...(msg.result ?? {}), botError: msg.error ?? null },
     });
   }
 
   switch (msg.method) {
     case 'initialize':
-      return send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } } });
+      return send({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: { promptCapabilities: { image: true } },
+          ...(scenario.startsWith('auth') ? { authMethods: [{ id: 'grok.com' }, { id: 'xai.api_key' }, { id: 'cached_token' }] } : {}),
+        },
+      });
+    case 'authenticate':
+      authenticated = true;
+      if (scenario === 'auth_error') return send({ jsonrpc: '2.0', id: msg.id, error: { code: -73, message: 'auth failed' } });
+      if (scenario === 'auth_already') return send({ jsonrpc: '2.0', id: msg.id, error: { code: -73, message: 'Already authenticated' } });
+      return send({ jsonrpc: '2.0', id: msg.id, result: {} });
     case 'session/new':
+      if (scenario === 'lazy_required' && !authenticated) return send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Authentication required' } });
       return send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 's1', modes: { currentModeId: 'default' } } });
     case 'session/load': {
+      if (scenario === 'lazy_resume_required' && !authenticated) return send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Authentication required' } });
+      if (scenario === 'load_fail') return send({ jsonrpc: '2.0', id: msg.id, error: { code: -73, message: 'session not found' } });
       const update = (text) => ({
         jsonrpc: '2.0',
         method: 'session/update',
@@ -54,6 +71,17 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       }
       if (scenario === 'unknown_method') {
         return send({ jsonrpc: '2.0', id: 9002, method: 'custom/ask', params: { question: '?' } });
+      }
+      if (scenario === 'question') {
+        return send({
+          jsonrpc: '2.0',
+          id: 9003,
+          method: '_x.ai/ask_user_question',
+          params: { sessionId: 's1', questions: [{ question: 'Continue?', options: [{ label: 'Yes' }, { label: 'No' }], multiSelect: false }] },
+        });
+      }
+      if (scenario === 'plan') {
+        return send({ jsonrpc: '2.0', id: 9004, method: 'x.ai/exit_plan_mode', params: { sessionId: 's1', plan: 'Do the work' } });
       }
       if (scenario === 'prompt_error') {
         return send({ jsonrpc: '2.0', id: msg.id, error: { code: -42, message: 'boom' } });

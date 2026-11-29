@@ -63,6 +63,19 @@ export function t(key, lang = DEFAULT_LANG, vars = {}) {
  */
 export const i18nError = (message, key, vars = {}, extra = {}, opts = undefined) => Object.assign(new Error(message, opts), extra, { i18n: { key, vars } });
 
+const GROK_OLD = /(version|версия).{0,80}(old|стар|below|ниже|required|нужна)|protocol version|too old|unsupported version/i;
+const GROK_BROWSER = /browser|sign[ -]?in|log[ -]?in|grok\.com|oauth/i;
+const GROK_NO_KEY = /\bXAI_API_KEY\b|api[ _-]?key|unauthori[sz]ed|credential|auth\.json|\b401\b/i;
+
+export function grokError(e, engine = null) {
+  if (engine?.id !== 'grok' || e?.i18n) return e;
+  const message = String(e?.message ?? e ?? '');
+  if (GROK_OLD.test(message)) return i18nError(message, 'err.grok.old', { min: engine.minVersion ?? '' }, {}, { cause: e });
+  if (GROK_BROWSER.test(message)) return i18nError(message, 'err.grok.browser', {}, {}, { cause: e });
+  if (GROK_NO_KEY.test(message)) return i18nError(message, 'err.grok.noKey', {}, {}, { cause: e });
+  return e;
+}
+
 /** Нормализация пути для сравнения по правилам текущей ОС (без обращения к projects.mjs: этот модуль не зависит от состояния бота). */
 const normFsPath = (p) => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p);
 
@@ -180,6 +193,11 @@ const M = {
   'help.text': { en: '📖 Full documentation with an AI chat: {url}\n\nAsk a question and get an answer with links to the right section.', ru: '📖 Полная документация с ИИ-чатом: {url}\n\nЗадайте вопрос — ответ придёт со ссылкой на нужный раздел.', uk: '📖 Повна документація з AI-чатом: {url}\n\nЗадайте запитання — відповідь буде з посиланням на потрібний розділ.' },
   'help.btn.browser': { en: 'Open in browser', ru: 'Открыть в браузере', uk: 'Відкрити у браузері' },
   'help.btn.app': { en: 'Open mini app', ru: 'Открыть мини-приложение', uk: 'Відкрити мінізастосунок' },
+  'grok.note': {
+    en: 'Grok in the bot:\n• Confirmations come as buttons.\n• Questions and plan approvals come as buttons.\n• Send a generated image with the [[send:path]] label.\n• Read-only is not the same as TUI plan mode.\n• One xAI key is shared by all employees.',
+    ru: 'Grok в боте:\n• Подтверждения приходят кнопками.\n• Вопросы и согласование плана приходят кнопками.\n• Картинку агент должен прислать меткой [[send:путь]].\n• Уровень «Чтение» не равен TUI plan.\n• Один ключ xAI общий для всех сотрудников.',
+    uk: 'Grok у боті:\n• Підтвердження приходять кнопками.\n• Запитання та схвалення плану приходять кнопками.\n• Зображення агент має надіслати позначкою [[send:шлях]].\n• Рівень «Читання» не дорівнює TUI plan.\n• Один ключ xAI спільний для всіх співробітників.',
+  },
 
   // ---------- уровни доступа ----------
   'level.read.label': { en: 'Read-only', ru: 'Чтение', uk: 'Читання' },
@@ -188,6 +206,12 @@ const M = {
   'level.normal.hint': { en: 'the agent asks permission for changes', ru: 'агент спрашивает разрешение на изменения', uk: 'агент питає дозвіл на зміни' },
   'level.full.label': { en: 'Full', ru: 'Полный', uk: 'Повний' },
   'level.full.hint': { en: 'the agent edits files without confirmation', ru: 'агент правит файлы без подтверждений', uk: 'агент редагує файли без підтверджень' },
+  'level.grok.read.label': { en: 'Read · 3 tools', ru: 'Чтение · 3 инструмента', uk: 'Читання · 3 інструменти' },
+  'level.grok.read.hint': { en: 'Grok: read_file, grep, list_dir only', ru: 'Grok: только read_file, grep, list_dir', uk: 'Grok: лише read_file, grep, list_dir' },
+  'level.grok.normal.label': { en: 'Standard · asks', ru: 'Обычный · с вопросами', uk: 'Звичайний · з питаннями' },
+  'level.grok.normal.hint': { en: 'Grok: asks permission for edits and commands', ru: 'Grok: спрашивает разрешение на правки и команды', uk: 'Grok: питає дозвіл на правки та команди' },
+  'level.grok.full.label': { en: 'Full · no asks', ru: 'Полный · без вопросов', uk: 'Повний · без питань' },
+  'level.grok.full.hint': { en: 'Grok: always-approve — edits and commands without prompts', ru: 'Grok: always-approve — правки и команды без запросов', uk: 'Grok: always-approve — правки та команди без запитів' },
   'level.admin': { en: 'Administrator', ru: 'Администратор', uk: 'Адміністратор' },
 
   // ---------- черновик и ход работы (ui.mjs) ----------
@@ -214,6 +238,10 @@ const M = {
   'final.work': { en: 'Work log · {n}', ru: 'Ход работы · {n}', uk: 'Хід роботи · {n}' },
   'final.more': { en: '… and {n} more', ru: '… и ещё {n}', uk: '… ще {n}' },
   'final.tokens': { en: '🔢 {n} tok.', ru: '🔢 {n} ток.', uk: '🔢 {n} ток.' },
+  'final.grokAuth': { en: '🔑 login setup: {kind}', ru: '🔑 настройка входа: {kind}', uk: '🔑 налаштування входу: {kind}' },
+  'final.grokAuth.apiKey': { en: 'API key configured', ru: 'ключ API задан', uk: 'ключ API задано' },
+  'final.grokAuth.local': { en: 'local grok.com login found', ru: 'найден локальный вход grok.com', uk: 'знайдено локальний вхід grok.com' },
+  'final.grokAuth.unknown': { en: 'source undetermined', ru: 'источник не определён', uk: 'джерело не визначено' },
   'dur.s': { en: '{n} s', ru: '{n} с', uk: '{n} с' },
   'dur.m': { en: '{n} min', ru: '{n} мин', uk: '{n} хв' },
   'dur.ms': { en: '{m} min {s} s', ru: '{m} мин {s} с', uk: '{m} хв {s} с' },
@@ -529,6 +557,7 @@ const M = {
   'ses.switched': { en: '\n🤖 Engine switched to {engine}.', ru: '\n🤖 Движок переключён на {engine}.', uk: '\n🤖 Рушій перемкнено на {engine}.' },
   'ses.cancelled': { en: '🛑 Resume cancelled: the session was closed. You can return to it via /sessions.', ru: '🛑 Возобновление отменено: сессия закрыта. Вернуться к ней можно через /sessions.', uk: '🛑 Відновлення скасовано: сесію закрито. Повернутися до неї можна через /sessions.' },
   'ses.failed': { en: '⚠️ Could not resume the session: {msg}\nYou can start a new one with a regular request.', ru: '⚠️ Не удалось возобновить сессию: {msg}\nМожно начать новую обычным запросом.', uk: '⚠️ Не вдалося відновити сесію: {msg}\nМожна почати нову звичайним запитом.' },
+  'ses.historyLost': { en: '⚠️ The old history is unavailable, so a new session has been started. Send your request again.', ru: '⚠️ Старая история недоступна — начата новая сессия. Отправьте запрос заново.', uk: '⚠️ Стару історію недоступно — почато нову сесію. Надішліть запит заново.' },
 
   // ---------- запросы разрешений и ход запроса (turn.mjs) ----------
   'perm.opt.allow_once': { en: '✅ Allow', ru: '✅ Разрешить', uk: '✅ Дозволити' },
@@ -582,6 +611,21 @@ const M = {
   'perm.timeout': { en: '⌛ Time is up, rejected\n{head}: {what}', ru: '⌛ Время вышло, отклонено\n{head}: {what}', uk: '⌛ Час минув, відхилено\n{head}: {what}' },
   'perm.stale': { en: 'This request is no longer active', ru: 'Запрос уже неактуален', uk: 'Запит уже неактуальний' },
   'perm.badOption': { en: 'No such option', ru: 'Нет такого варианта', uk: 'Такого варіанта немає' },
+  'xreq.question': { en: '<b>The agent asks a question</b>\n{question}', ru: '<b>Агент задаёт вопрос</b>\n{question}', uk: '<b>Агент задає питання</b>\n{question}' },
+  'xreq.plan': { en: '<b>The agent asks for plan approval</b>\n{plan}', ru: '<b>Агент просит утвердить план</b>\n{plan}', uk: '<b>Агент просить затвердити план</b>\n{plan}' },
+  'xreq.plan.empty': { en: '(the agent did not send the plan text)', ru: '(агент не прислал текст плана)', uk: '(агент не надіслав текст плану)' },
+  'xreq.submit': { en: 'Submit', ru: 'Отправить', uk: 'Надіслати' },
+  'xreq.skip': { en: 'Skip', ru: 'Пропустить', uk: 'Пропустити' },
+  'xreq.answered': { en: 'Answer sent', ru: 'Ответ отправлен', uk: 'Відповідь надіслано' },
+  'xreq.skipped': { en: 'Answer skipped', ru: 'Ответ пропущен', uk: 'Відповідь пропущено' },
+  'xreq.plan.approve': { en: 'Approve & implement', ru: 'Утвердить и выполнить', uk: 'Затвердити й виконати' },
+  'xreq.plan.revise': { en: 'Keep planning', ru: 'Продолжить планирование', uk: 'Продовжити планування' },
+  'xreq.plan.abandon': { en: 'Cancel plan', ru: 'Отменить план', uk: 'Скасувати план' },
+  'xreq.res.approved': { en: 'Plan approved', ru: 'План утверждён', uk: 'План затверджено' },
+  'xreq.res.revised': { en: 'Keep planning', ru: 'Планирование продолжается', uk: 'Планування триває' },
+  'xreq.res.abandoned': { en: 'Plan cancelled', ru: 'План отменён', uk: 'План скасовано' },
+  'xreq.stale': { en: 'This request is no longer active', ru: 'Запрос уже неактуален', uk: 'Запит уже неактуальний' },
+  'xreq.timeout': { en: '⌛ Time is up — the answer was skipped', ru: '⌛ Время вышло — ответ пропущен', uk: '⌛ Час минув — відповідь пропущено' },
   'turn.stopped': { en: '⏹ Stopped.', ru: '⏹ Остановлено.', uk: '⏹ Зупинено.' },
   'turn.empty': { en: '(empty reply)', ru: '(пустой ответ)', uk: '(порожня відповідь)' },
   // ---- ошибки нижнего слоя (i18nError): процесс агента и запросы к Telegram ----
@@ -589,6 +633,21 @@ const M = {
   'err.agentExit': { en: '{engine} exited (code {code})', ru: '{engine} завершился (код {code})', uk: '{engine} завершився (код {code})' },
   'err.agentClosed': { en: '{engine}: the agent process has already exited', ru: '{engine}: процесс агента уже завершён', uk: '{engine}: процес агента вже завершено' },
   'err.agentNoReply': { en: '{engine}: no reply in {sec} s', ru: '{engine}: нет ответа за {sec} с', uk: '{engine}: немає відповіді за {sec} с' },
+  'err.grok.noKey': {
+    en: '⚠️ Grok is not signed in: set XAI_API_KEY in the bot .env or sign in on the server. Do not send the key in chat.',
+    ru: '⚠️ Grok не авторизован: задайте XAI_API_KEY в .env бота или выполните вход на сервере. Не присылайте ключ в чат.',
+    uk: '⚠️ Grok не авторизовано: задайте XAI_API_KEY у .env бота або виконайте вхід на сервері. Не надсилайте ключ у чат.',
+  },
+  'err.grok.browser': {
+    en: '⚠️ Grok requires a browser sign-in. Ask the administrator to sign in on the server or set XAI_API_KEY in the bot .env. Do not send the key in chat.',
+    ru: '⚠️ Grok требует входа через браузер. Попросите администратора выполнить вход на сервере или задать XAI_API_KEY в .env бота. Не присылайте ключ в чат.',
+    uk: '⚠️ Grok вимагає входу через браузер. Попросіть адміністратора виконати вхід на сервері або задати XAI_API_KEY у .env бота. Не надсилайте ключ у чат.',
+  },
+  'err.grok.old': {
+    en: '⚠️ The installed Grok version is too old; version {min}+ is required. Ask the administrator to update the agent.',
+    ru: '⚠️ Установленная версия Grok слишком старая; нужна версия {min}+. Попросите администратора обновить агент.',
+    uk: '⚠️ Встановлена версія Grok застаріла; потрібна версія {min}+. Попросіть адміністратора оновити агент.',
+  },
   'err.gitTimeout': { en: 'git {cmd}: no reply in {sec} s', ru: 'git {cmd}: нет ответа за {sec} с', uk: 'git {cmd}: немає відповіді за {sec} с' },
   'err.gitExit': { en: 'git {cmd}: exit code {code}', ru: 'git {cmd}: код {code}', uk: 'git {cmd}: код виходу {code}' },
   'err.gitBadBranch': { en: 'invalid branch name', ru: 'некорректное название ветки', uk: 'некоректна назва гілки' },

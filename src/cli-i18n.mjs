@@ -115,6 +115,11 @@ export const CLI_MESSAGES = {
     ru: 'npm i -g @qwen-code/qwen-code (OpenAI-совместимый API: OPENROUTER_API_KEY или OPENAI_API_KEY; список моделей — QWEN_MODELS)',
     uk: 'npm i -g @qwen-code/qwen-code (OpenAI-сумісний API: OPENROUTER_API_KEY або OPENAI_API_KEY; список моделей — QWEN_MODELS)',
   },
+  'install.grok': {
+    en: 'npm i -g @xai-official/grok@1.0.92 (set XAI_API_KEY; sessions are stored separately for each employee, models are reported by the agent itself)',
+    ru: 'npm i -g @xai-official/grok@1.0.92 (задайте XAI_API_KEY; сессии хранятся отдельно для каждого сотрудника, модели агент сообщает сам)',
+    uk: 'npm i -g @xai-official/grok@1.0.92 (задайте XAI_API_KEY; сесії зберігаються окремо для кожного співробітника, моделі агент повідомляє сам)',
+  },
   'install.opencode': {
     en: 'npm i -g opencode-ai (models: provider API keys in the environment or opencode auth login; free OpenCode Zen models need no key)',
     ru: 'npm i -g opencode-ai (модели: ключи API провайдеров в окружении или opencode auth login; бесплатные модели OpenCode Zen — без ключа)',
@@ -122,7 +127,7 @@ export const CLI_MESSAGES = {
   },
   // ---------- acpgram (cli.mjs) ----------
   'cli.help': {
-    en: `AcpGram — Telegram gateway to AI coding agents (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code)
+    en: `AcpGram — Telegram gateway to AI coding agents (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code, Grok Build CLI)
 
   acpgram [start]          start the bot (the first run without settings opens the wizard)
   acpgram setup            setup wizard
@@ -135,7 +140,7 @@ export const CLI_MESSAGES = {
 
 Service options: --name <name>, --dry-run, --system (Windows: run as LocalSystem, no terminal).
 https://github.com/{repo}`,
-    ru: `AcpGram — Telegram-шлюз к AI-агентам разработки (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code)
+    ru: `AcpGram — Telegram-шлюз к AI-агентам разработки (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code, Grok Build CLI)
 
   acpgram [start]          запустить бота (первый запуск без настроек откроет мастер)
   acpgram setup            мастер настройки
@@ -148,7 +153,7 @@ https://github.com/{repo}`,
 
 Параметры службы: --name <имя>, --dry-run, --system (Windows: от LocalSystem без терминала).
 https://github.com/{repo}`,
-    uk: `AcpGram — Telegram-шлюз до AI-агентів розробки (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code)
+    uk: `AcpGram — Telegram-шлюз до AI-агентів розробки (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code, Grok Build CLI)
 
   acpgram [start]          запустити бота (перший запуск без налаштувань відкриє майстер)
   acpgram setup            майстер налаштування
@@ -232,7 +237,7 @@ https://github.com/{repo}`,
     ru: 'Доступ агентов к Git: 1 — получают и отправляют изменения сами (токены Git видны агенту и могут попасть в запрос к модели); 0 — только кнопками в /git',
     uk: 'Доступ агентів до Git: 1 — самостійно отримують і надсилають зміни (токени Git видимі агенту та можуть потрапити до запиту до моделі); 0 — лише кнопками в /git',
   },
-  'env.c.engine': { en: 'Default engine: gemini | claude | agy | codex | opencode | qwen', ru: 'Движок по умолчанию: gemini | claude | agy | codex | opencode | qwen', uk: 'Рушій за замовчуванням: gemini | claude | agy | codex | opencode | qwen' },
+  'env.c.engine': { en: 'Default engine: gemini | claude | agy | codex | opencode | qwen (Grok is only available via /engine)', ru: 'Движок по умолчанию: gemini | claude | agy | codex | opencode | qwen (Grok доступен только через /engine)', uk: 'Рушій за замовчуванням: gemini | claude | agy | codex | opencode | qwen (Grok доступний лише через /engine)' },
   'env.c.keys': { en: 'API keys are passed to the agents through the bot environment', ru: 'Ключи API передаются агентам через окружение бота', uk: 'Ключі API передаються агентам через оточення бота' },
   'env.rest': { en: 'Other settings', ru: 'Прочие настройки', uk: 'Інші налаштування' },
 
@@ -424,6 +429,26 @@ https://github.com/{repo}`,
     en: '  Skipped Qwen key setup. Make sure OPENAI_API_KEY/OPENROUTER_API_KEY and model settings are available in env or Qwen settings.',
     ru: '  Настройка ключей Qwen пропущена. Убедитесь, что OPENAI_API_KEY/OPENROUTER_API_KEY и настройки моделей доступны в env или настройках Qwen.',
     uk: '  Налаштування ключів Qwen пропущено. Переконайтеся, що OPENAI_API_KEY/OPENROUTER_API_KEY і налаштування моделей доступні в env або налаштуваннях Qwen.',
+  },
+  'setup.keyGrok': {
+    en: ' — XAI_API_KEY for Grok Build CLI',
+    ru: ' — XAI_API_KEY для Grok Build CLI',
+    uk: ' — XAI_API_KEY для Grok Build CLI',
+  },
+  'setup.grokNote': {
+    en: '\n  Grok Build CLI: models come from the agent itself (ACP session/new). Sessions and memory are stored separately for each employee; use XAI_API_KEY on shared servers.',
+    ru: '\n  Grok Build CLI: список моделей агент сообщает сам (ACP session/new). Сессии и память хранятся отдельно для каждого сотрудника; на общем сервере используйте XAI_API_KEY.',
+    uk: '\n  Grok Build CLI: перелік моделей агент повідомляє сам (ACP session/new). Сеанси й пам’ять зберігаються окремо для кожного співробітника; на спільному сервері використовуйте XAI_API_KEY.',
+  },
+  'setup.grokModeAsk': {
+    en: '  Grok auth for AcpGram: 1) XAI_API_KEY, 2) skip (do not configure a shared CLI login)',
+    ru: '  Авторизация Grok для AcpGram: 1) XAI_API_KEY, 2) пропустить (не настраивать общий вход CLI)',
+    uk: '  Авторизація Grok для AcpGram: 1) XAI_API_KEY, 2) пропустити (не налаштовувати спільний вхід CLI)',
+  },
+  'setup.grokSkip': {
+    en: '  Skipped Grok auth setup. A shared browser login is not configured; provide XAI_API_KEY before starting a session. For a personal install, sign in on this machine yourself; the bot keeps sessions separately for each employee.',
+    ru: '  Настройка авторизации Grok пропущена. Общий браузерный вход не настраивается; перед запуском сессии задайте XAI_API_KEY. Для личной установки выполните вход на этой машине; бот хранит сессии отдельно для каждого сотрудника.',
+    uk: '  Налаштування авторизації Grok пропущено. Спільний браузерний вхід не налаштовується; перед запуском сесії задайте XAI_API_KEY. Для особистої установки виконайте вхід на цій машині; бот зберігає сесії окремо для кожного співробітника.',
   },
   'setup.opencodeNote': {
     en: '  OpenCode: free OpenCode Zen models work without a key; each provider key adds that provider’s models (a separate group in /model). OpenRouter gives hundreds of models from different providers with one key',

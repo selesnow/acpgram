@@ -1,5 +1,6 @@
 import { placeAsks } from './asks.mjs';
 import { db, dbg, log, say } from './ctx.mjs';
+import { grokAuthSource } from './engines.mjs';
 import { FILE_PLACEHOLDER, attachFiles, outboxDir } from './files.mjs';
 import { offerGitActions } from './gitUi.mjs';
 import { errText, t } from './i18n.mjs';
@@ -51,7 +52,8 @@ export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, 
         failText: (name, reason) => t('file.sendFail', lang, { name, why: t(`file.why.${reason}`, lang) }),
         onSkip: (p, reason) => log(`файл агента не отправлен (${reason}):`, p, '| пользователь', st.userId),
       });
-  const extras = limited ? '' : finalExtras({ steps, elapsedMs: Date.now() - startedAt, project: userPath(st.userId, st.project, lang), engine: engine.short, usage, lang });
+  const auth = engine?.id === 'grok' ? t(`final.grokAuth.${grokAuthSource(st.userId)}`, lang) : null;
+  const extras = limited ? '' : finalExtras({ steps, elapsedMs: Date.now() - startedAt, project: userPath(st.userId, st.project, lang), engine: engine.short, auth, usage, lang });
   const loose = [];
   const hasAsks = !limited && asked.asks.length > 0;
   const body = placeAsks(st, placed.text, limited ? [] : asked.asks);

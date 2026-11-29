@@ -51,6 +51,7 @@ const LAYOUT = [
   ['CODEX_COMMAND', null],
   ['OPENCODE_COMMAND', null],
   ['QWEN_COMMAND', null],
+  ['GROK_COMMAND', null],
   ['GEMINI_API_KEY', 'env.c.keys'],
   ['ANTHROPIC_API_KEY', null],
   ['OPENAI_API_KEY', null],
@@ -58,6 +59,7 @@ const LAYOUT = [
   ['GROQ_API_KEY', null],
   ['DEEPSEEK_API_KEY', null],
   ['MISTRAL_API_KEY', null],
+  ['XAI_API_KEY', null],
 ];
 
 /**
@@ -181,7 +183,8 @@ const DEFAULT_ENGINE_ORDER = ['opencode', 'gemini', 'claude', 'codex', 'agy', 'q
  */
 export function suggestDefaultEngine(available, current) {
   if (current && available.includes(current)) return current;
-  return DEFAULT_ENGINE_ORDER.find((id) => available.includes(id)) ?? available[0] ?? null;
+  // Grok не предлагаем как движок по умолчанию: он выбирается только через /engine.
+  return DEFAULT_ENGINE_ORDER.find((id) => available.includes(id)) ?? available.find((id) => id !== 'grok') ?? available[0] ?? null;
 }
 
 /** Автор первого личного сообщения боту (не бота) из списка обновлений, или null. */
@@ -492,6 +495,15 @@ export async function setupApiKeys(p, env, available) {
     } else {
       console.log(tc('setup.qwenSkip'));
     }
+  }
+  if (available.includes('grok')) {
+    const hasKey = !!(env.XAI_API_KEY || process.env.XAI_API_KEY);
+    console.log(tc('setup.grokNote'));
+    const def = hasKey ? '1' : '2';
+    let mode = (await p.ask(tc('setup.grokModeAsk'), def)).trim();
+    if (!['1', '2'].includes(mode)) mode = def;
+    if (mode === '1') await askKey('XAI_API_KEY', tc('setup.keyGrok'));
+    else console.log(tc('setup.grokSkip'));
   }
   // OpenCode работает с моделями тех провайдеров, чьи ключи есть в окружении: ключи — сейчас или позже в .env
   if (available.includes('opencode')) {

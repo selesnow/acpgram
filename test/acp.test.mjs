@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { AcpAgent, checkCommand, quietStderrFilter, readLines } from '../src/acp.mjs';
+import { AcpAgent, checkCommand, quietStderrFilter, readLines, spawnCommand } from '../src/acp.mjs';
 import { errText } from '../src/i18n.mjs';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-agent.mjs', import.meta.url));
@@ -70,6 +70,15 @@ test('checkCommand: рабочая и несуществующая команд�
   assert.equal(timeout.ok, false);
   assert.equal(timeout.timeout, true);
   assert.deepEqual(timeout.errorI18n, { key: 'err.checkTimeout', vars: { sec: 0.2 } });
+});
+
+test('spawnCommand: noShell передаёт аргументы массивом и сохраняет пробелы', async () => {
+  const proc = spawnCommand(process.execPath, ['-e', 'process.stdout.write(process.argv[1])', 'a b'], { noShell: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  proc.stdout.on('data', (d) => (out += d));
+  const [code] = await once(proc, 'close');
+  assert.equal(code, 0);
+  assert.equal(out, 'a b');
 });
 
 test('AcpAgent: запрос к закрытому агенту сразу отклоняется, а не висит (закрытие сессии во время запуска)', async () => {

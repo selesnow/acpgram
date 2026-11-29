@@ -4,6 +4,7 @@
 import { DEFAULT_ENGINE, agentEnv, checkEngines, isRequired, setAvailability, setSandboxBroken } from './engines.mjs';
 import { SANDBOX, checkInSandbox, probeSandbox } from './sandbox.mjs';
 import { choiceName, effectiveSelection, killProbes, refreshCatalogs } from './access.mjs';
+import { cleanupAsks } from './asks.mjs';
 import { handleEngine, onEngineCallback } from './engineUi.mjs';
 import { handleModel, onModelCallback } from './modelUi.mjs';
 import { ADMIN_ID, DATA_DIR, HISTORY_KEEP_DAYS, IDLE_MINUTES, LEVEL_KEYS, LOGS_KEEP_DAYS, MAX_AGENTS, botInfo, db, langOf, log, noteTgLang, say, setLang, sweepLangCache } from './ctx.mjs';
@@ -25,7 +26,7 @@ import { downloadFile, sendRich, tg } from './telegram.mjs';
 import { IMAGE_BLOCK_MAX, MAX_FILE_BYTES, cleanupFiles, describeAttachment, isImageMime, saveUpload, uploadsDir } from './files.mjs';
 import { archiveKind, extractArchiveAsync } from './archive.mjs';
 import { createAlbumBuffer } from './albums.mjs';
-import { dropQueue, enqueue, onAskCallback, onPermissionCallback, onQueueCallback, runTurn } from './turn.mjs';
+import { dropQueue, enqueue, onAskCallback, onGrokRequestCallback, onPermissionCallback, onQueueCallback, runTurn } from './turn.mjs';
 import { nearCommand, quoteOf, unsupportedKind } from './incoming.mjs';
 import { onWidgetQuery } from './widgetsUi.mjs';
 import { DOCS_URL, docsMenuButton, helpMarkup, removeReplyKeyboard, replyCommandOf, replyKeyboard, startView } from './ui.mjs';
@@ -112,6 +113,7 @@ configureBotRouting({
   onGitInput,
   onModelCallback,
   onNavCallback,
+  onGrokRequestCallback,
   onPermissionCallback,
   onProjectNameInput,
   onQueueCallback,
@@ -200,7 +202,7 @@ async function main() {
   }
   // все движки проверяем параллельно; без движка по умолчанию (DEFAULT_ENGINE) бот не запускается, остальные — по возможности
   const asked = process.env.DEFAULT_ENGINE?.trim().toLowerCase();
-  if (asked && asked !== DEFAULT_ENGINE) log(`⚠️ DEFAULT_ENGINE=${asked} не распознан (gemini | claude | agy | codex | opencode), используется ${DEFAULT_ENGINE}`);
+  if (asked && asked !== DEFAULT_ENGINE) log(asked === 'grok' ? `⚠️ DEFAULT_ENGINE=grok не поддерживается: Grok выдаётся только через /engine, используется ${DEFAULT_ENGINE}` : `⚠️ DEFAULT_ENGINE=${asked} не распознан (gemini | claude | agy | codex | opencode | qwen), используется ${DEFAULT_ENGINE}`);
   const checks = await checkEngines();
   setAvailability(checks);
   for (const r of checks) {
@@ -247,6 +249,7 @@ async function main() {
       ? `темы в личном чате включены (режим «диалоги», /topics)${topicsSupport.sidebar ? ', боковая панель тем' : ''}${topicsSupport.usersCreate ? '' : ' — пользователи не могут создавать темы сами, только через /new'}`
       : 'темы в личном чате выключены — режим «диалоги» недоступен (администратор может включить в /topics)',
   );
+  await tg('setMySettings', { callback_query_mode: 'default' }).catch((e) => log('setMySettings callback_query_mode:', e.message));
   await setupCommands().catch((e) => log('настройка меню:', e.message));
   notifyInterrupted();
   maybeNotifySafety();
@@ -268,6 +271,8 @@ async function main() {
     if (l) log(`удалено старых файлов журнала: ${l}`);
     const c = sweepUpdateLimits() + sweepUnknownUsers() + sweepLangCache();
     if (c) log(`удалено старых записей кэша обновлений: ${c}`);
+    const a = cleanupAsks();
+    if (a) log(`удалено старых наборов кнопок: ${a}`);
   };
   await sweep();
   setInterval(sweep, 24 * 3600_000).unref();

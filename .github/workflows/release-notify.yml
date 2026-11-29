@@ -9,6 +9,10 @@ on:
         description: 'Version to announce (for example v1.35.3)'
         required: true
         type: string
+      internal:
+        description: 'Skip Telegram announcement for internal-only release'
+        type: boolean
+        default: false
       dry_run:
         description: 'Print payloads without sending to Telegram'
         type: boolean
@@ -28,6 +32,10 @@ on:
         description: 'Version to announce (for example v1.36.0)'
         required: true
         type: string
+      internal:
+        description: 'Skip Telegram announcement for internal-only release'
+        type: boolean
+        default: false
       dry_run:
         description: 'Print payloads without sending to Telegram'
         type: boolean
@@ -55,12 +63,33 @@ jobs:
         with:
           package-manager-cache: false
           node-version: 24.22.3
+      - name: Check internal release marker
+        id: internal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ github.event.release.tag_name || inputs.version }}
+          INPUT_INTERNAL: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.internal }}
+        run: |
+          internal="${INPUT_INTERNAL:-false}"
+          if [ "$internal" != "true" ]; then
+            body=$(gh api "repos/$REPO/commits/$VERSION" --jq '.commit.message' 2>/dev/null || true)
+            if printf '%s' "$body" | grep -Fq 'acpgram-internal-release'; then internal=true; fi
+          fi
+          echo "internal=$internal" >> "$GITHUB_OUTPUT"
+          [ "$internal" = "true" ] && echo "Internal release: skipping Telegram announcement" || true
+
       - name: Send rich messages
+        if: steps.internal.outputs.internal != 'true'
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHANNEL_EN: ${{ vars.CHANNEL }}
           CHANNEL_RU: ${{ vars.CHANNEL_RU }}
           CHANNEL_UA: ${{ vars.CHANNEL_UA }}
+          FB_PAGE_EN_ID: ${{ vars.FB_PAGE_EN_ID }}
+          FB_PAGE_RU_ID: ${{ vars.FB_PAGE_RU_ID }}
+          FB_PAGE_EN_TOKEN: ${{ secrets.FB_PAGE_EN_TOKEN }}
+          FB_PAGE_RU_TOKEN: ${{ secrets.FB_PAGE_RU_TOKEN }}
           RELEASE_VERSION: ${{ github.event.release.tag_name || inputs.version }}
           DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.dry_run }}
           TARGET_CHAT: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.chat || 'all' }}

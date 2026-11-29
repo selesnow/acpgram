@@ -1,12 +1,12 @@
-# Telegram-шлюз к AI-агентам разработки (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code) в контейнере.
+# Telegram-шлюз к AI-агентам разработки (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code, Grok Build CLI) в контейнере.
 # Агент видит только смонтированную папку проектов (/projects) — в отличие от установки напрямую,
 # где он работает с правами учётной записи во всей системе.
 # Базовый образ закреплён по digest (воспроизводимая сборка); новый digest предлагает Dependabot.
 FROM node:24-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 
-# Какие движки ставить в образ (через пробел): gemini claude codex agy opencode qwen.
+# Какие движки ставить в образ (через пробел): gemini claude codex agy opencode qwen grok.
 # Облегчить образ: docker compose build --build-arg ENGINES="gemini claude"
-ARG ENGINES="gemini claude codex agy opencode qwen"
+ARG ENGINES="gemini claude codex agy opencode qwen grok"
 
 # Версии фиксируются, чтобы обновление было осознанным:
 #   docker compose build --build-arg GEMINI_CLI_VERSION=... (и так же для остальных)
@@ -17,6 +17,7 @@ ARG CODEX_CLI_VERSION=0.172.0
 ARG CODEX_ACP_VERSION=2.12.1
 ARG OPENCODE_VERSION=1.19.6
 ARG QWEN_VERSION=0.29.0
+ARG GROK_VERSION=1.0.92
 
 # tini — init-процесс: передаёт сигналы боту и забирает завершённые процессы агентов (без «зомби»).
 # git и ripgrep нужны агенту для работы с кодом; curl — для установщика Antigravity CLI.
@@ -25,7 +26,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && git config --system --add safe.directory '*'
 
-# Движки на npm: Gemini CLI, мосты ACP для Claude Code и Codex (и сам Codex CLI, который мост запускает), OpenCode, Qwen Code.
+# Движки на npm: Gemini CLI, мосты ACP для Claude Code и Codex (и сам Codex CLI, который мост запускает), OpenCode, Qwen Code, Grok Build CLI.
 RUN set -eu; pkgs=""; \
     for e in $ENGINES; do \
       case "$e" in \
@@ -34,8 +35,9 @@ RUN set -eu; pkgs=""; \
         codex)  pkgs="$pkgs @openai/codex@${CODEX_CLI_VERSION} @agentclientprotocol/codex-acp@${CODEX_ACP_VERSION}" ;; \
         opencode) pkgs="$pkgs opencode-ai@${OPENCODE_VERSION}" ;; \
         qwen)   pkgs="$pkgs @qwen-code/qwen-code@${QWEN_VERSION}" ;; \
+        grok)   pkgs="$pkgs @xai-official/grok@${GROK_VERSION}" ;; \
         agy)    ;; \
-        *) echo "Неизвестный движок в ENGINES: $e (допустимо: gemini claude codex agy opencode qwen)" >&2; exit 1 ;; \
+        *) echo "Неизвестный движок в ENGINES: $e (допустимо: gemini claude codex agy opencode qwen grok)" >&2; exit 1 ;; \
       esac; \
     done; \
     if [ -n "$pkgs" ]; then npm install -g $pkgs; fi; \
@@ -48,7 +50,7 @@ COPY src ./src
 
 # data/ (база бота) и домашние папки движков (настройки, вход, история сессий) — тома, чтобы переживать пересоздание контейнера.
 # Antigravity CLI хранит вход в ~/.gemini, как и Gemini CLI; OpenCode — вход и сессии в ~/.local/share/opencode.
-RUN mkdir -p /app/data /projects /home/node/.gemini /home/node/.claude /home/node/.codex /home/node/.local/bin /home/node/.local/share/opencode \
+RUN mkdir -p /app/data /projects /home/node/.gemini /home/node/.claude /home/node/.codex /home/node/.grok /home/node/.local/bin /home/node/.local/share/opencode \
  && chown -R node:node /app/data /projects /home/node
 
 USER node
@@ -73,7 +75,9 @@ ENV PROJECTS_ROOT=/projects \
     CODEX_COMMAND=codex-acp \
     AGY_COMMAND=agy \
     OPENCODE_COMMAND=opencode \
-    QWEN_COMMAND=qwen
+    QWEN_COMMAND=qwen \
+    GROK_COMMAND=grok \
+    GROK_DISABLE_AUTOUPDATER=1
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "--disable-warning=ExperimentalWarning", "src/bot.mjs"]

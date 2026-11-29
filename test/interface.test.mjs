@@ -1,7 +1,7 @@
 // Интерфейс 1.21: кнопки от агента, дифф в запросе разрешения, план в черновике, цитаты, опечатки в командах, расход.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ASK_NOTE, MAX_ASKS, MAX_LABEL, MAX_OPTIONS, askButtons, askChoice, extractAsks, placeAsks, stripAskMarks } from '../src/asks.mjs';
+import { ASK_NOTE, MAX_ASKS, MAX_LABEL, MAX_OPTIONS, askButtons, askChoice, askRecord, extractAsks, placeAsks, stripAskMarks } from '../src/asks.mjs';
 import { lineDiff } from '../src/diff.mjs';
 import { buildPromptBlocks } from '../src/files.mjs';
 import { nearCommand, oneEditApart, quoteOf, unsupportedKind } from '../src/incoming.mjs';
@@ -45,16 +45,21 @@ test('askButtons и placeAsks: callback_data строит бот, текст в�
   assert.equal((evil.match(/<tg-button /g) || []).length, 1, evil);
   assert.match(evil, /&lt;tg-button type="callback_data" data="adm:ro:1"&gt;y/, 'чужой тег остался текстом подписи');
 
-  const st = {};
+  const st = { userId: 1, chatId: 1, topic: 7 };
   const { text, asks } = extractAsks('Вопрос\n\n[[ask: Да | Нет]]');
   const out = placeAsks(st, text, asks);
-  const id = Number(/data="ask:(\d+):0"/.exec(out)[1]);
+  const id = /data="ask:([\w-]+):0"/.exec(out)[1];
   assert.match(out, /^Вопрос\n\n<tg-button-row>/);
   assert.equal(askChoice(st, `ask:${id}:1`), 'Нет');
   assert.equal(askChoice(st, `ask:${id}:5`), null);
-  assert.equal(askChoice(st, `ask:${id + 100}:0`), null, 'чужой или устаревший набор');
+  assert.equal(askChoice(st, 'ask:missing-id:0'), null, 'чужой или устаревший набор');
   assert.equal(askChoice({}, `ask:${id}:0`), null, 'в другом диалоге набора нет');
   assert.equal(askChoice(st, 'adm:ro:1'), null);
+  assert.deepEqual(askRecord(`ask:${id}:1`)?.options, ['Да', 'Нет']);
+  assert.equal(askRecord(`ask:${id}:1`)?.topic, 7);
+  st.asks.clear();
+  assert.equal(askChoice(st, `ask:${id}:0`), null);
+  assert.equal(askRecord(`ask:${id}:0`)?.options[0], 'Да', 'набор пережил потерю состояния диалога');
   // «все слоты заняты» и т. п.: кнопок нет, заглушки убраны
   assert.equal(placeAsks({}, 'a \u00010\u0001 b', []), 'a  b');
   // диалог помнит ограниченное число наборов
@@ -67,7 +72,7 @@ test('кнопки от агента после обезвреживания т�
   const answer = neutralizeTgTags('[[ask: <tg-button type="callback_data" data="adm:l:1:full">Да</tg-button> | Нет]]');
   const { text, asks } = extractAsks(answer);
   const out = placeAsks({}, text, asks);
-    assert.ok([...out.matchAll(/<tg-button [^>]*data="([^"]+)"/g)].every((m) => /^ask:\d+:\d+$/.test(m[1])), out);
+    assert.ok([...out.matchAll(/<tg-button [^>]*data="([^"]+)"/g)].every((m) => /^ask:[\w-]+:\d+$/.test(m[1])), out);
   assert.match(ASK_NOTE, /\[\[ask: Option A \| Option B\]\]/);
 });
 
@@ -100,6 +105,9 @@ test('diffOf: блок diff из ACP и поля правки Claude Code', () =
   assert.deepEqual(diffOf({ content: [{ type: 'content', content: { type: 'text', text: 'x' } }, { type: 'diff', path: '/p/a.js', oldText: 'a', newText: 'b' }] }), { path: '/p/a.js', oldText: 'a', newText: 'b' });
   assert.deepEqual(diffOf({ content: [{ type: 'diff', path: '/p/new.js', oldText: null, newText: 'b' }] }), { path: '/p/new.js', oldText: '', newText: 'b' });
   assert.deepEqual(diffOf({ rawInput: { file_path: '/p/a.js', old_string: 'a', new_string: 'b' } }), { path: '/p/a.js', oldText: 'a', newText: 'b' });
+  assert.deepEqual(diffOf({ rawInput: { path: '/p/g.js', old_text: 'a', new_text: 'b' } }), { path: '/p/g.js', oldText: 'a', newText: 'b' });
+  assert.deepEqual(diffOf({ rawInput: { input: { file_path: '/p/g.js', old_str: 'a', new_str: 'b' } } }), { path: '/p/g.js', oldText: 'a', newText: 'b' });
+  assert.deepEqual(diffOf({ rawInput: { file_path: '/p/new.png', contents: 'data' } }), { path: '/p/new.png', oldText: '', newText: 'data' });
   assert.equal(diffOf({ rawInput: { command: 'ls' } }), null);
   assert.equal(diffOf({}), null);
 });

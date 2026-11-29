@@ -271,6 +271,7 @@ export function openDb(path = 'data/bot.db') {
     ),
     getSetting: db.prepare('SELECT value FROM settings WHERE key = ?'),
     allSettings: db.prepare('SELECT key, value FROM settings'),
+    deleteSetting: db.prepare('DELETE FROM settings WHERE key = ?'),
     deleteGitAccounts: db.prepare('DELETE FROM git_accounts WHERE user_id = ?'),
     setSetting: db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'),
     startSession: db.prepare('INSERT INTO sessions (acp_session_id, user_id, chat_id, mode, cwd, started_at, engine) VALUES (?,?,?,?,?,?,?)'),
@@ -385,6 +386,7 @@ export function openDb(path = 'data/bot.db') {
     getSetting: safe((key) => q.getSetting.get(key)?.value ?? null),
     allSettings: safe(() => q.allSettings.all() ?? []),
     setSetting: safe((key, value) => q.setSetting.run(key, value)),
+    deleteSetting: safe((key) => q.deleteSetting.run(key)),
     startSession: safe((acpSessionId, userId, chatId, mode, cwd, engine) =>
       Number(q.startSession.run(acpSessionId, userId, chatId, mode ?? null, cwd ?? null, now(), engine ?? null).lastInsertRowid)),
     endSession: safe((id, reason) => id && q.endSession.run(now(), reason, id)),

@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { appendFile, rename, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DATA_DIR, positiveEnv } from './app.mjs';
+import { setAskStore } from './asks.mjs';
 import { openDb } from './db.mjs';
 import { createPendingStore } from './pending.mjs';
 import { protectWindowsPath } from './protect.mjs';
@@ -25,6 +26,8 @@ export const LEVEL_KEYS = ['read', 'normal', 'full'];
 export const isLevel = (key) => LEVEL_KEYS.includes(key);
 export const levelName = (key, lang) => t(`level.${key}.label`, lang);
 export const levelHint = (key, lang) => t(`level.${key}.hint`, lang);
+export const levelLabel = (key, lang, engineId = null) => (engineId === 'grok' ? t(`level.grok.${key}.label`, lang) : levelName(key, lang));
+export const levelDescription = (key, lang, engineId = null) => (engineId === 'grok' ? t(`level.grok.${key}.hint`, lang) : levelHint(key, lang));
 
 // Язык из настроек Telegram пользователя (language_code): userId -> en | ru | uk | null (язык не поддерживается).
 // В памяти — для всех, кто пишет боту (в том числе без доступа); в базу (tglang:<id>) — для пользователей с доступом,
@@ -104,6 +107,7 @@ export const dbg = (kind, text) => debugLog?.(kind, text);
 
 // база работы бота: сессии, запросы, вызовы инструментов, разрешения, ответы, сотрудники
 export const db = openDb(join(DATA_DIR, 'bot.db'));
+setAskStore({ get: db.getSetting, set: db.setSetting, delete: db.deleteSetting, all: db.allSettings });
 export const pending = createPendingStore(db);
 
 /** Сообщение пользователю: to — id чата или {chat_id, message_thread_id} (тема), обычно st.to. */

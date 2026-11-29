@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { BOT_COMMANDS, COMMANDS, configureBotRouting, createBotRouting, handleUpdate, hasAccess } from '../src/botRouting.mjs';
+import { ENGINES } from '../src/engines.mjs';
 import { removeReplyKeyboard, replyCommandOf, replyKeyboard } from '../src/ui.mjs';
 import { t as realT } from '../src/i18n.mjs';
 
@@ -301,6 +302,22 @@ test('handleText: unknown command goes to agent, typo offers buttons, secret is 
   assert.deepEqual(first(calls, 'say'), ['say', USER, t('secret.detected', 'en')]);
 });
 
+test('handleText: команды Grok идут агенту, а не в подсказку опечатки', async () => {
+  const { deps, calls } = depsFor({
+    engineOf: () => ENGINES.grok,
+    nearCommand: (name, cmds) => name === 'modle' && cmds.includes('model') ? 'model' : null,
+  });
+  const routing = createBotRouting(deps);
+  const st = deps.getState(USER, USER, null);
+  await routing.handleText(st, '/compact');
+  assert.deepEqual(first(calls, 'runTurn'), ['runTurn', st, '/compact', { quote: null }]);
+  assert.equal(first(calls, 'say'), undefined);
+  calls.length = 0;
+  await routing.handleText(st, '/modle');
+  assert.equal(first(calls, 'runTurn'), undefined);
+  assert.ok(first(calls, 'say'));
+});
+
 test('/start: reply-клавиатура подключается отдельным sendMessage один раз на каждый диалог/топик', async () => {
   const { deps, calls } = depsFor();
   deps.langOf = () => 'ru';
@@ -483,6 +500,14 @@ test('configureBotRouting: публичный handleUpdate работает на
   configureBotRouting(deps);
   await handleUpdate(message(USER, 'привет'));
   assert.equal(all(calls, 'runTurn').length, 1);
+});
+
+test('/help: для Grok добавляется короткая справка по отличиям от TUI', async () => {
+  const { deps, calls } = depsFor({ engineOf: () => ({ id: 'grok' }) });
+  const routing = createBotRouting(deps);
+  const st = deps.getState(USER, USER, null);
+  await routing.handleText(st, '/help');
+  assert.match(first(calls, 'say')[2], /grok\.note/);
 });
 
 test('команды /language, /start, /stop, /close, /new: аргументы и состояния', async () => {

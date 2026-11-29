@@ -3,13 +3,14 @@
 # GEMINI_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY; OpenCode берёт модели тех же провайдеров, бесплатные — без ключа). Antigravity CLI — вход один раз (или ключ Gemini API: GEMINI_API_KEY и "modelProvider": "gemini" в ~/.gemini/antigravity-cli/settings.json):
 #   docker compose exec -it bot agy acp --login
 # Qwen Code работает через OpenAI-совместимый API: по умолчанию бесплатные модели OpenRouter (ключ OPENROUTER_API_KEY).
+# Grok Build CLI использует XAI_API_KEY; сессии и память хранятся по сотрудникам в bot-data (homes/<id>/.grok).
 services:
   bot:
     build:
       context: .
       args:
-        # какие движки ставить в образ (через пробел): gemini claude codex agy opencode qwen
-        ENGINES: ${ENGINES:-gemini claude codex agy opencode qwen}
+        # какие движки ставить в образ (через пробел): gemini claude codex agy opencode qwen grok
+        ENGINES: ${ENGINES:-gemini claude codex agy opencode qwen grok}
     image: acpgram
     restart: unless-stopped
     env_file: .env
@@ -22,6 +23,8 @@ services:
       AGY_COMMAND: agy
       OPENCODE_COMMAND: opencode
       QWEN_COMMAND: qwen
+      GROK_COMMAND: grok
+      GROK_DISABLE_AUTOUPDATER: 1
     volumes:
       # папка проектов на хосте, с которой работает агент; PROJECTS_DIR задаётся в .env
       - ${PROJECTS_DIR:?Укажите в .env PROJECTS_DIR - папку проектов на хосте}:/projects

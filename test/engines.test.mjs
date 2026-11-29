@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  DEFAULT_ENGINE, ENGINES, PROVIDER_KEYS, agentEnv, checkEngines, createAgent, engineCommand, engineMode, getEngine, isAvailable, isRequired, modeAllowed, permissionOptions, resolveEngine, setAvailability, isAuthError, needsLogin, setNeedsLogin, opencodeConfig, opencodeGoogleKey, parseCatalog, parseOpencodeModels, vendorName,
+  DEFAULT_ENGINE, ENGINES, PROVIDER_KEYS, agentEnv, checkEngines, createAgent, engineCommand, engineMode, getEngine, grokAuthSource, grokHome, grokLaunch, grokProcessEnv, isAvailable, isRequired, modeAllowed, permissionOptions, resolveEngine, setAvailability, isAuthError, needsLogin, setNeedsLogin, opencodeConfig, opencodeGoogleKey, parseCatalog, parseOpencodeModels, vendorName,
 } from '../src/engines.mjs';
 import { parseTool } from '../src/tools.mjs';
 
@@ -30,6 +34,19 @@ test('реестр: у каждого движка полный контракт
   assert.deepEqual(ENGINES.agy.args, ['acp']);
   assert.deepEqual(ENGINES.codex.args, []);
   assert.deepEqual(ENGINES.qwen.args, ['--acp', '--auth-type', 'openai', '--channel', 'ACP']);
+  assert.deepEqual(ENGINES.grok.args, ['agent', 'stdio']);
+  assert.deepEqual(ENGINES.grok.versionArgs, ['version']);
+  assert.deepEqual(ENGINES.grok.modes, { read: 'plan', normal: 'default', full: 'default' });
+  assert.deepEqual(ENGINES.grok.auth.prefer, ['xai.api_key']);
+  assert.equal(ENGINES.grok.lazyAuth, true);
+  assert.equal(ENGINES.grok.minVersion, '1.0.92');
+  assert.equal(ENGINES.grok.strictVersion, true);
+  assert.equal(ENGINES.grok.skipSessionMode, true);
+  assert.equal(ENGINES.grok.effortConfig, null);
+  assert.equal(ENGINES.grok.efforts, undefined);
+  assert.ok(!ENGINES.grok.agentCommands.includes('effort'));
+  assert.deepEqual(ENGINES.grok.clientCapabilities, { fs: { readTextFile: false, writeTextFile: false }, terminal: false });
+  assert.ok(PROVIDER_KEYS.has('XAI_API_KEY'));
 });
 
 test('engineMode: уровни Gemini, неизвестный уровень — чтение, администратор — свой режим', () => {
@@ -102,6 +119,22 @@ test('parseTool: имя инструмента по правилам движк�
   const claude = { toolCallId: 'toolu_01', kind: 'read', title: 'Read a.txt', _meta: { claudeCode: { toolName: 'Read' } } };
   assert.equal(parseTool(claude, ENGINES.claude).tool, 'Read');
   assert.equal(parseTool({ toolCallId: 't1', kind: 'edit' }, ENGINES.agy).tool, 'edit');
+  const grok = {
+    sessionUpdate: 'tool_call',
+    toolCallId: 'call_1',
+    title: 'read_file',
+    rawInput: { target_file: 'probe.txt' },
+    _meta: { 'x.ai/tool': { name: 'read_file', kind: 'file_read' } },
+  };
+  assert.equal(parseTool(grok, ENGINES.grok).tool, 'read_file');
+  const grokAsk = {
+    sessionUpdate: 'tool_call',
+    toolCallId: 'call_2',
+    title: 'ask_user_question',
+    rawInput: { questions: [] },
+    _meta: { 'x.ai/tool': { name: 'ask_user_question', kind: 'ask_user' } },
+  };
+  assert.equal(parseTool(grokAsk, ENGINES.grok).tool, 'ask_user_question');
 });
 
 test('createAgent: клиент получает команду и аргументы движка', async () => {
@@ -116,6 +149,79 @@ test('createAgent: клиент получает команду и аргуме�
   const exited = new Promise((r) => (a.onExit = r));
   a.close();
   await exited;
+});
+
+test('createAgent: Grok ставит флаги доступа у подкоманды agent', () => {
+  const read = createAgent(ENGINES.grok, { cwd: process.cwd(), who: { level: 'read' }, launch: false });
+  assert.deepEqual(read.args, ['--tools', 'read_file,grep,list_dir', '--permission-mode', 'dontAsk', 'agent', 'stdio']);
+  const normal = createAgent(ENGINES.grok, { cwd: process.cwd(), who: { level: 'normal' }, launch: false });
+  assert.deepEqual(normal.args, ['agent', 'stdio']);
+  const full = createAgent(ENGINES.grok, { cwd: process.cwd(), who: { level: 'full' }, launch: false });
+  assert.deepEqual(full.args, ['agent', '--always-approve', 'stdio']);
+  const probe = createAgent(ENGINES.grok, { cwd: process.cwd(), who: {}, launch: false });
+  assert.deepEqual(probe.args, ['agent', 'stdio'], 'пробник каталога без флагов доступа');
+  const wrapped = createAgent(ENGINES.grok, {
+    cwd: process.cwd(),
+    who: { admin: true },
+    wrap: { command: 'bwrap', args: ['bwrap', '--ro', '/x', '--', 'grok'], env: (e) => e },
+  });
+  assert.deepEqual(wrapped.args, ['bwrap', '--ro', '/x', '--', 'grok', 'agent', '--always-approve', 'stdio']);
+  const wrappedRead = createAgent(ENGINES.grok, {
+    cwd: process.cwd(),
+    who: { level: 'read' },
+    wrap: { command: 'bwrap', args: ['bwrap', '--', 'grok'], env: (e) => e },
+  });
+  assert.deepEqual(wrappedRead.args, ['bwrap', '--', 'grok', '--tools', 'read_file,grep,list_dir', '--permission-mode', 'dontAsk', 'agent', 'stdio']);
+  assert.equal(full.env.GROK_DISABLE_AUTOUPDATER, '1');
+});
+
+test('grokLaunch: на Windows находит bin пакета и возвращает запуск через node без оболочки', () => {
+  const root = join(tmpdir(), 'grok-npm-root-test');
+  const npmCli = join(tmpdir(), 'npm-cli-test.js');
+  const bin = join(root, '@xai-official', 'grok', 'bin', 'grok');
+  const execPath = 'C:\\Program Files\\nodejs\\node.exe';
+  const seen = [];
+  const deps = {
+    platform: 'win32',
+    execPath,
+    env: { npm_execpath: npmCli },
+    existsFile: (p) => p === npmCli || p === bin,
+    run: (cmd, args) => {
+      seen.push([cmd, args]);
+      return `${root}\r\n`;
+    },
+  };
+  assert.deepEqual(grokLaunch('grok', deps), { command: execPath, args: [bin], noShell: true });
+  assert.equal(seen[0][0], execPath);
+  assert.match(seen[0][1][0], /npm-cli-test\.js$/);
+  assert.equal(grokLaunch('C:\\tools\\grok.cmd', deps), null);
+});
+
+test('grokLaunch: если bin пакета не найден, остаётся обычный запуск', () => {
+  const npmCli = join(tmpdir(), 'npm-cli-test.js');
+  assert.equal(grokLaunch('grok', {
+    platform: 'win32',
+    execPath: process.execPath,
+    env: {},
+    existsFile: (p) => p === npmCli,
+    run: () => `${join(tmpdir(), 'grok-npm-root-test')}\n`,
+  }), null);
+});
+
+test('createAgent: прямой запуск Grok не собирает cmd-строку', () => {
+  const direct = createAgent(ENGINES.grok, { cwd: process.cwd(), launch: { command: process.execPath, args: [FAKE], noShell: true } });
+  assert.equal(direct.command, process.execPath);
+  assert.deepEqual(direct.args, [FAKE, 'agent', 'stdio']);
+  assert.equal(direct.noShell, true);
+});
+
+test('agentEnv: XAI_API_KEY — ключ Grok, чужим движкам он не передаётся', () => {
+  const env = { XAI_API_KEY: 'x-key', GEMINI_API_KEY: 'g-key', TELEGRAM_BOT_TOKEN: 'bot-token' };
+  assert.equal(agentEnv(ENGINES.grok, env).XAI_API_KEY, 'x-key');
+  assert.equal(agentEnv(ENGINES.grok, env).GEMINI_API_KEY, undefined);
+  assert.equal(agentEnv(ENGINES.grok, env).TELEGRAM_BOT_TOKEN, undefined);
+  assert.equal(agentEnv(ENGINES.gemini, env).XAI_API_KEY, undefined);
+  assert.equal(agentEnv(ENGINES.opencode, env).XAI_API_KEY, 'x-key');
 });
 
 test('checkEngines: доступный и недоступный движок проверяются параллельно', async () => {
@@ -181,6 +287,18 @@ test('permissionOptions: без постоянных правил и без вы
   assert.deepEqual(ids(permissionOptions(ENGINES.gemini, gem, 'default')), ['proceed_once', 'proceed_always', 'cancel']);
 });
 
+test('permissionOptions: Grok в режиме чтения не показывает кнопки разрешения', () => {
+  const opts = [
+    { optionId: 'always-allow', kind: 'allow_always' },
+    { optionId: 'allow-once', kind: 'allow_once' },
+    { optionId: 'reject-once', kind: 'reject_once' },
+    { optionId: 'reject-always', kind: 'reject_always' },
+  ];
+  const ids = (list) => list.map((o) => o.optionId);
+  assert.deepEqual(permissionOptions(ENGINES.grok, opts, engineMode(ENGINES.grok, { level: 'read' })), []);
+  assert.deepEqual(ids(permissionOptions(ENGINES.grok, opts, engineMode(ENGINES.grok, { level: 'normal' }))), ['allow-once', 'reject-once']);
+});
+
 test('ENGINES без прототипа: id из кнопки вроде constructor не считается движком', () => {
   for (const id of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
     assert.equal(isAvailable(id), false, id);
@@ -208,6 +326,23 @@ test('checkEngines: слишком старая версия движка — н
   const [c] = await checkEngines([noUpdate]);
   assert.equal(c.tooOld, true);
   assert.deepEqual(c.errorI18n, { key: 'err.engineOld.noUpdate', vars: { version: c.version, min: '99.0.0' } });
+});
+
+test('checkEngines: strictVersion блокирует ответ без разбираемой версии', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'acpgram-strict-version-'));
+  const cmd = join(dir, 'unknown-version.mjs');
+  writeFileSync(cmd, 'process.stdout.write("version unknown\\n");\n');
+  try {
+    const strict = { id: 'strict', label: 'Strict', envVar: '__SETUP_NONE__', defaultCommand: process.execPath, versionArgs: [cmd], minVersion: '1.0.92', strictVersion: true, update: 'strict update' };
+    const soft = { ...strict, id: 'soft', strictVersion: false };
+    const [a, b] = await checkEngines([strict, soft]);
+    assert.equal(a.ok, false);
+    assert.equal(a.tooOld, true);
+    assert.match(a.error, /нужна 1\.0\.92/);
+    assert.equal(b.ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('isAuthError: ошибки входа и ключей API отличаются от прочих', () => {
@@ -396,4 +531,167 @@ test('createAgent: процесс агента не видит токен бот
       else delete process.env[k];
     }
   }
+});
+
+test('DEFAULT_ENGINE: grok из env игнорируется — движок выдаётся только через /engine', () => {
+  const moduleUrl = pathToFileURL(fileURLToPath(new URL('../src/engines.mjs', import.meta.url))).href;
+  const child = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', `import('${moduleUrl}').then((m) => console.log(m.DEFAULT_ENGINE))`],
+    { env: { ...process.env, DEFAULT_ENGINE: 'grok' }, encoding: 'utf8' },
+  );
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.stdout.trim(), 'gemini');
+});
+
+test('parseCatalog: Grok берёт модели из session/new и скрывает image/video', () => {
+  const res = {
+    models: {
+      currentModelId: 'grok-4.3',
+      availableModels: [
+        { modelId: 'grok-4.3', name: 'Grok 4.3' },
+        { modelId: 'grok-imagine-image', name: 'Grok Imagine Image' },
+        { modelId: 'grok-imagine-video', name: 'Grok Imagine Video' },
+        { modelId: 'grok-4', name: '' },
+      ],
+    },
+  };
+  const c = parseCatalog(ENGINES.grok, res);
+  assert.deepEqual(c.models, [
+    { id: 'grok-4.3', name: 'Grok 4.3' },
+    { id: 'grok-4', name: 'grok-4' },
+  ]);
+  assert.equal(c.defaultModel, 'grok-4.3');
+  assert.deepEqual(c.efforts, [], 'живой Grok не принимает уровень рассуждений через ACP');
+  assert.equal(c.defaultEffort, null);
+});
+
+test('parseCatalog: Grok скрывает модели с image/video и мультиагентные по возможностям агента', () => {
+  const c = parseCatalog(ENGINES.grok, {
+    models: {
+      availableModels: [
+        { modelId: 'grok-4.3', name: 'Grok 4.3', capabilities: ['text'] },
+        { modelId: 'grok-image-new', name: 'Image', outputModalities: ['text', 'image'] },
+        { modelId: 'grok-video-new', name: 'Video', modelCapabilities: { video: true } },
+        { modelId: 'grok-4.20-multi-agent', name: 'Multi' },
+      ],
+    },
+  });
+  assert.deepEqual(c.models, [{ id: 'grok-4.3', name: 'Grok 4.3' }]);
+});
+
+test('parseCatalog: текущая модель Grok берётся из configOptions, если currentModelId нет', () => {
+  const c = parseCatalog(ENGINES.grok, {
+    models: { availableModels: [{ modelId: 'grok-4.3', name: 'Grok 4.3' }] },
+    configOptions: [{ id: 'model', currentValue: 'grok-4.3' }],
+  });
+  assert.equal(c.defaultModel, 'grok-4.3');
+});
+
+test('parseCatalog: Grok не предлагает effort даже если агент прислал похожий configOption', () => {
+  const c = parseCatalog(ENGINES.grok, {
+    models: { availableModels: [{ modelId: 'grok-4.3', name: 'Grok 4.3' }] },
+    configOptions: [
+      { id: 'model', currentValue: 'grok-4.3' },
+      { id: 'reasoning_effort', currentValue: 'low', options: [{ value: 'low', name: 'Low' }] },
+    ],
+  });
+  assert.deepEqual(c.efforts, []);
+  assert.equal(c.defaultEffort, null);
+});
+
+test('parseTool: Grok использует name/kind, описание из rawInput и вывод из content', () => {
+  const u = {
+    toolCallId: 'call-1',
+    name: 'shell',
+    kind: 'execute',
+    rawInput: { description: 'echo done' },
+    content: [{ type: 'content', content: { type: 'text', text: 'done' } }],
+  };
+  assert.deepEqual(parseTool({ ...u, status: 'in_progress' }, ENGINES.grok), {
+    toolCallId: 'call-1',
+    tool: 'shell',
+    kind: 'execute',
+    title: null,
+    description: 'echo done',
+    output: '',
+    status: 'in_progress',
+  });
+  assert.deepEqual(parseTool({ ...u, status: 'completed' }, ENGINES.grok), {
+    toolCallId: 'call-1',
+    tool: 'shell',
+    kind: 'execute',
+    title: null,
+    description: 'echo done',
+    output: 'done',
+    status: 'completed',
+  });
+});
+
+test('parseTool: Grok разбирает имена инструментов из rawInput, name и title', () => {
+  assert.equal(parseTool({ sessionUpdate: 'tool_call', title: 'run_terminal_cmd', content: [] }, ENGINES.grok).tool, 'run_terminal_cmd');
+  assert.equal(parseTool({ toolCallId: 'c1', rawInput: { tool: 'functions.spawn_subagent' } }, ENGINES.grok).tool, 'spawn_subagent');
+  assert.equal(parseTool({ name: 'tools.search_replace', kind: 'edit' }, ENGINES.grok).tool, 'search_replace');
+  assert.equal(parseTool({ sessionUpdate: 'tool_call_update', title: '/p/a.js', rawInput: { tool: 'write' } }, ENGINES.grok).tool, 'write');
+});
+
+test('Grok конфиг: установка и Docker закреплены на одной версии, общего GROK_HOME нет', () => {
+  const read = (name) => readFileSync(fileURLToPath(new URL(`../${name}`, import.meta.url)), 'utf8');
+  const docker = read('Dockerfile');
+  const compose = read('docker-compose.yml');
+  const env = read('.env.example');
+  const ru = read('README.md');
+  const en = read('README.en.md');
+  assert.match(docker, /ARG GROK_VERSION=1\.0\.92/);
+  assert.match(docker, /@xai-official\/grok@\$\{GROK_VERSION\}/);
+  assert.match(ENGINES.grok.install, /@xai-official\/grok@1\.0\.92$/);
+  assert.equal(ENGINES.grok.auth.ignoreAlreadyAuthenticated, true);
+  for (const text of [env, ru, en]) assert.match(text, /@xai-official\/grok@1\.0\.92/);
+  for (const text of [env, ru, en]) assert.match(text, /homes\/<id>\/\.grok/);
+  assert.doesNotMatch(compose, /GROK_HOME/);
+  assert.doesNotMatch(compose, /grok-home/);
+  assert.match(compose, /homes\/<id>\/\.grok/);
+});
+
+test('grokProcessEnv: каталог Grok создаётся отдельно для каждого сотрудника', () => {
+  const base = mkdtempSync(join(tmpdir(), 'acpgram-grok-home-'));
+  try {
+    assert.equal(grokHome(7, base), join(base, 'homes', '7', '.grok'));
+    const env = grokProcessEnv({ userId: 7 }, base);
+    assert.equal(env.GROK_HOME, join(base, 'homes', '7', '.grok'));
+    assert.equal(env.GROK_DISABLE_AUTOUPDATER, '1');
+    assert.ok(existsSync(env.GROK_HOME));
+    const probe = grokProcessEnv({}, base);
+    assert.equal(probe.GROK_HOME, join(base, 'homes', '0', '.grok'));
+    assert.ok(existsSync(probe.GROK_HOME));
+    const existing = join(base, 'homes', '9', '.grok');
+    mkdirSync(existing, { recursive: true });
+    if (process.platform !== 'win32') chmodSync(existing, 0o777);
+    const existingEnv = grokProcessEnv({ userId: 9 }, base);
+    assert.equal(existingEnv.GROK_HOME, existing);
+    if (process.platform !== 'win32') assert.equal(statSync(existing).mode & 0o777, 0o700);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('grokAuthSource: конфигурация бота — API-ключ важнее локального входа, auth.json считается входом', () => {
+  const base = mkdtempSync(join(tmpdir(), 'acpgram-grok-auth-'));
+  try {
+    const home = grokHome(7, base);
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'auth.json'), '{}');
+    assert.equal(grokAuthSource(7, base, {}), 'local');
+    assert.equal(grokAuthSource(7, base, { XAI_API_KEY: 'x' }), 'apiKey');
+    assert.equal(grokAuthSource(8, base, {}), 'unknown');
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('publish-public: xAI-ключ ловится проверкой секретов', async () => {
+  const { checkText } = await import('../scripts/publish-public.mjs');
+  const problems = checkText('.env', `XAI_API_KEY=xai-${'a'.repeat(40)}`);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /xai-/);
 });

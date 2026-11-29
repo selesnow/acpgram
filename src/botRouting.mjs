@@ -54,7 +54,8 @@ const sendStart = async (d, st) => {
 
 const helpCommand = (d, st) => {
   const lang = d.langOf(st.userId);
-  return d.say(st.to, d.t('help.text', lang, { url: d.DOCS_URL }), { reply_markup: d.helpMarkup(lang) });
+  const note = d.engineOf(st).id === 'grok' ? `\n\n${d.t('grok.note', lang)}` : '';
+  return d.say(st.to, d.t('help.text', lang, { url: d.DOCS_URL }) + note, { reply_markup: d.helpMarkup(lang) });
 };
 
 /** Кнопка «⏹ Остановить» под сообщениями «запрос ещё выполняется» — вместо набора /stop. */
@@ -167,7 +168,8 @@ async function handleTextWith(d, st, text, { quote = null, messageId = null } = 
     if (messageId) d.tg('deleteMessage', { chat_id: st.chatId, message_id: messageId }).catch(() => {});
     return d.say(st.to, d.t('secret.detected', lang));
   }
-  if (name && !st.agent?.commands?.has(name)) {
+  const agentCommands = d.engineOf(st).agentCommands ?? [];
+  if (name && !agentCommands.includes(name) && !st.agent?.commands?.has(name)) {
     const guess = d.nearCommand(name, COMMANDS.filter((c) => !c.admin || d.isAdmin(st.userId)).map((c) => c.name));
     if (guess) {
       st.rawCommand = text;
@@ -432,6 +434,7 @@ export const createBotRouting = (d) => {
     if (data.startsWith('fl:')) return d.onFilesCallback(st, cb);
     if (data.startsWith('gt:')) return d.onGitCallback(st, cb);
     if (data.startsWith('perm:')) return d.onPermissionCallback(st, cb);
+    if (data.startsWith('xq:') || data.startsWith('xp:')) return d.onGrokRequestCallback(st, cb);
     if (data.startsWith('ask:')) return d.onAskCallback(st, cb);
     if (data.startsWith('q:')) return d.onQueueCallback(st, cb);
     if (data === 'cmd:raw') return onRawCommandCallback(d, st, cb);

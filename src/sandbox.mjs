@@ -131,8 +131,9 @@ export function bwrapArgs({ cwd, rw, ro = [], system = SYSTEM_DIRS }) {
 
 // Переменные, указывающие на домашнюю папку и службы учётной записи бота: в песочнице их нет
 const HOST_ONLY_ENV = /^(XDG_(CONFIG|DATA|CACHE|STATE)_HOME|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS|SSH_AUTH_SOCK|ACPGRAM_HOME)$/;
-const SANDBOX_ENV_EXACT = new Set(['PATH', 'PATHEXT', 'TMP', 'TEMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OPENAI_BASE_URL', 'QWEN_HOME']);
+const SANDBOX_ENV_EXACT = new Set(['PATH', 'PATHEXT', 'TMP', 'TEMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OPENAI_BASE_URL', 'QWEN_HOME', 'GROK_HOME']);
 const SANDBOX_ENV_MATCH = /^(LANG(UAGE)?|LC_|TERM|TZ|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE)/i;
+const SANDBOX_GIT_ENV = /^GIT_(?:AUTHOR_(?:NAME|EMAIL|DATE)|COMMITTER_(?:NAME|EMAIL|DATE)|CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|GLOBAL|NOSYSTEM)|TERMINAL_PROMPT|ASKPASS|EDITOR|PAGER)$/;
 const envList = (value) => new Set(String(value ?? '').split(/[,\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean));
 
 /** Окружение процесса в песочнице: своя домашняя папка, временные файлы в /tmp, Node бота — в PATH. */
@@ -142,7 +143,7 @@ export function sandboxEnv(env, { home, nodeDir = dirname(process.execPath) } = 
   for (const [k, v] of Object.entries(env)) {
     const key = k.toUpperCase();
     if (HOST_ONLY_ENV.test(k)) continue;
-    if (!(SANDBOX_ENV_EXACT.has(key) || SANDBOX_ENV_MATCH.test(k) || pass.has(key) || PROVIDER_KEYS.has(key))) continue;
+    if (!(SANDBOX_ENV_EXACT.has(key) || SANDBOX_ENV_MATCH.test(k) || SANDBOX_GIT_ENV.test(k) || pass.has(key) || PROVIDER_KEYS.has(key))) continue;
     out[k] = v;
   }
   const path = pathList(out.PATH);
@@ -182,7 +183,7 @@ const botSecretFiles = () => [ENV_PATH, join(DATA_DIR, 'bot.db')];
 
 /** Каталоги служебного «пользователя» для проверок при старте. */
 const checkDirs = (base = DATA_DIR) => {
-  const dir = join(base, 'homes', '_check');
+  const dir = join(dirname(base), 'homes', '_check');
   return { userId: '_check', cwd: dir, home: dir, uploads: join(dir, 'in'), outbox: join(dir, 'out') };
 };
 

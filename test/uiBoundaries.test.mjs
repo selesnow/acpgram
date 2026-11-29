@@ -103,6 +103,14 @@ test('/engine: меню, псевдоним, предупреждение о в�
   assert.ok(menu.body.reply_markup.inline_keyboard.flat().some((b) => b.callback_data === 'eng:claude'));
 
   calls.length = 0;
+  st.engine = 'grok';
+  await handleEngine(st, '');
+  assert.match(findCall('sendMessage').body.text, /Grok in the bot/);
+  calls.length = 0;
+  await handleEngine(st, 'grok');
+  assert.match(findCall('sendMessage').body.text, /Grok in the bot/);
+
+  calls.length = 0;
   const agent = fakeAgent(st);
   agent.engine = getEngine('gemini');
   st.engine = 'gemini';

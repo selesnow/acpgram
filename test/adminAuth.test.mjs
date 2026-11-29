@@ -33,6 +33,7 @@ const pendingInput = await import('../src/pendingInput.mjs');
 const git = await import('../src/git.mjs');
 const gitUi = await import('../src/gitUi.mjs');
 const engines = await import('../src/engines.mjs');
+const access = await import('../src/access.mjs');
 const { t } = await import('../src/i18n.mjs');
 
 const ADMIN = ctx.ADMIN_ID;
@@ -246,6 +247,25 @@ test('уровень доступа: администратор меняет у�
   assert.ok(toUser(calls, member).includes(ctx.levelName('read', lang)));
   assert.equal(state.modeFor(member, engines.ENGINES[engines.DEFAULT_ENGINE]), engines.ENGINES[engines.DEFAULT_ENGINE].modes.read);
   assert.ok(buttons(calls).find((b) => b.callback_data === `adm:l:${member}:read`)?.text?.startsWith('✓'));
+});
+
+test('Grok в /users: подписи уровней объясняют режимы без ACP-терминов', async () => {
+  const member = userId(7);
+  ctx.db.upsertUser({ user_id: member, username: 'grok_member', first_name: 'Grok Member', level: 'normal', added_by: ADMIN });
+  ctx.setLang(member, lang);
+  access.setEngineGrant(member, 'grok', true);
+
+  await admin.adminCommand(ADMIN, '/users');
+  take();
+  await admin.onAdminCallback(press(`adm:u:${member}`));
+  let calls = take();
+  assert.ok(edits(calls)[0]?.body.text.includes(t('level.grok.normal.hint', lang)));
+  assert.ok(buttons(calls).find((b) => b.callback_data === `adm:l:${member}:read`)?.text?.includes(t('level.grok.read.label', lang)));
+
+  await admin.onAdminCallback(press(`adm:l:${member}:read`));
+  calls = take();
+  assert.ok(toUser(calls, member).includes(t('level.grok.read.hint', lang)));
+  assert.ok(buttons(calls).find((b) => b.callback_data === `adm:l:${member}:read`)?.text?.includes(t('level.grok.read.label', lang)));
 });
 
 test('отзыв доступа: подтверждение, уведомление сотруднику и исчезновение из списка активных', async () => {

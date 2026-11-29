@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { AcpAgent } from '../src/acp.mjs';
+import { ENGINES } from '../src/engines.mjs';
 
 const PROTOCOL = fileURLToPath(new URL('./fixtures/protocol-agent.mjs', import.meta.url));
 const dirs = [];
 
-function makeAgent({ scenario, onPermission, onUpdate } = {}) {
+function makeAgent({ scenario, onPermission, onQuestion, onPlan, onUpdate } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'acpgram-acp-protocol-'));
   dirs.push(dir);
   const log = join(dir, 'rpc.jsonl');
@@ -20,6 +21,8 @@ function makeAgent({ scenario, onPermission, onUpdate } = {}) {
     env: { ...process.env, ACPGRAM_HOME: dir, FAKE_PROTOCOL: scenario, FAKE_LOG: log },
     name: 'Protocol',
     onPermission,
+    onQuestion,
+    onPlan,
     onUpdate,
   });
   const messages = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line).msg) : [];
@@ -96,6 +99,162 @@ after(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+test('AcpAgent: authenticate между initialize и session/new, clientCapabilities Grok', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'auth' });
+  agent.engine = { auth: ENGINES.grok.auth, clientCapabilities: ENGINES.grok.clientCapabilities };
+  agent.env.XAI_API_KEY = 'test-key';
+  try {
+    await agent.init('default');
+    const order = messages().map((m) => m.method);
+    assert.ok(order.indexOf('initialize') < order.indexOf('authenticate'), 'authenticate после initialize');
+    assert.ok(order.indexOf('authenticate') < order.indexOf('session/new'), 'authenticate до создания сессии');
+    assert.deepEqual(messages().find((m) => m.method === 'authenticate')?.params, { methodId: 'xai.api_key', _meta: { headless: true } });
+    assert.deepEqual(messages().find((m) => m.method === 'initialize')?.params.clientCapabilities, { fs: { readTextFile: false, writeTextFile: false }, terminal: false });
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: без XAI_API_KEY Grok не вызывает браузерный grok.com', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'auth' });
+  agent.engine = { auth: ENGINES.grok.auth, skipSessionMode: true };
+  delete agent.env.XAI_API_KEY;
+  try {
+    await agent.init('default');
+    assert.equal(messages().some((m) => m.method === 'authenticate'), false);
+    assert.equal(messages().some((m) => m.method === 'session/set_mode'), false);
+    assert.equal(messages().some((m) => m.method === 'session/new'), true);
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: полный уровень Grok передаёт yoloMode и не шлёт set_mode', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'auth' });
+  agent.engine = { auth: ENGINES.grok.auth, skipSessionMode: true, sessionParams: ENGINES.grok.sessionParams };
+  agent.who = { level: 'full' };
+  agent.env.XAI_API_KEY = 'test-key';
+  try {
+    await agent.init('default');
+    const created = messages().find((m) => m.method === 'session/new');
+    assert.equal(created.params._meta.yoloMode, true);
+    assert.equal(messages().some((m) => m.method === 'session/set_mode'), false);
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: без authMethods Grok использует fallback с XAI_API_KEY', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'plain' });
+  agent.engine = { auth: ENGINES.grok.auth };
+  agent.env.XAI_API_KEY = 'test-key';
+  try {
+    await agent.init('default');
+    assert.equal(messages().find((m) => m.method === 'authenticate')?.params.methodId, 'xai.api_key');
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: ошибка authenticate прерывает инициализацию до создания сессии', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'auth_error' });
+  agent.engine = { auth: ENGINES.grok.auth };
+  agent.env.XAI_API_KEY = 'test-key';
+  try {
+    await assert.rejects(agent.init('default'), /ACP -73: auth failed/);
+    assert.equal(messages().some((m) => m.method === 'session/new'), false);
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: уже выполненный authenticate не мешает созданию сессии', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'auth_already' });
+  agent.engine = { auth: ENGINES.grok.auth };
+  agent.env.XAI_API_KEY = 'test-key';
+  try {
+    await agent.init('default');
+    assert.equal(messages().some((m) => m.method === 'authenticate'), true);
+    assert.equal(messages().some((m) => m.method === 'session/new'), true);
+    assert.equal(agent.sessionId, 's1');
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: Grok с lazyAuth не вызывает authenticate, если сессия создаётся без него', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'auth' });
+  agent.engine = { auth: ENGINES.grok.auth, lazyAuth: true, skipSessionMode: true };
+  agent.env.XAI_API_KEY = 'test-key';
+  try {
+    await agent.init('default');
+    assert.equal(messages().some((m) => m.method === 'authenticate'), false);
+    assert.equal(messages().some((m) => m.method === 'session/new'), true);
+    assert.equal(agent.sessionId, 's1');
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: Grok с lazyAuth вызывает authenticate только после ошибки входа', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'lazy_required' });
+  agent.engine = { auth: ENGINES.grok.auth, lazyAuth: true, skipSessionMode: true };
+  agent.env.XAI_API_KEY = 'test-key';
+  try {
+    await agent.init('default');
+    const order = messages().map((m) => m.method);
+    assert.ok(order.indexOf('session/new') < order.indexOf('authenticate'));
+    assert.ok(order.indexOf('authenticate') < order.lastIndexOf('session/new'));
+    assert.equal(messages().filter((m) => m.method === 'session/new').length, 2);
+    assert.equal(agent.sessionId, 's1');
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: Grok с lazyAuth без ключа не повторяет session/new', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'lazy_required' });
+  agent.engine = { auth: ENGINES.grok.auth, lazyAuth: true, skipSessionMode: true };
+  delete agent.env.XAI_API_KEY;
+  try {
+    await assert.rejects(agent.init('default'), /Authentication required/);
+    assert.equal(messages().some((m) => m.method === 'authenticate'), false);
+    assert.equal(messages().filter((m) => m.method === 'session/new').length, 1);
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: Grok с lazyAuth после ошибки session/load создаёт новую сессию', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'lazy_resume_required' });
+  agent.engine = { auth: ENGINES.grok.auth, lazyAuth: true, skipSessionMode: true };
+  agent.env.XAI_API_KEY = 'test-key';
+  try {
+    await agent.init('default', { resume: 'old-session' });
+    const order = messages().map((m) => m.method);
+    assert.ok(order.indexOf('session/load') < order.indexOf('authenticate'));
+    assert.equal(messages().filter((m) => m.method === 'session/new').length, 1);
+    assert.equal(agent.sessionId, 's1');
+    assert.equal(agent.resumeFailed, true);
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: authenticate перед session/load при resume', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'auth_resume' });
+  agent.engine = { auth: ENGINES.grok.auth };
+  agent.env.XAI_API_KEY = 'test-key';
+  try {
+    await agent.init('default', { resume: 'old-session' });
+    const order = messages().map((m) => m.method);
+    assert.ok(order.indexOf('authenticate') < order.indexOf('session/load'));
+    assert.equal(agent.sessionId, 'old-session');
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
 test('AcpAgent: outcome разрешения уходит агенту тем же id и возвращается в ответе', async () => {
   const outcome = { outcome: 'selected', optionId: 'allow' };
   let request;
@@ -136,15 +295,76 @@ test('AcpAgent: исключение в обработчике разрешен�
   }
 });
 
-test('AcpAgent: неизвестный метод агента получает -32601 и не ломает ответ', async () => {
+test('AcpAgent: вопрос Grok _x.ai/ask_user_question получает ответ клиента с тем же id', async () => {
+  let request;
+  const answer = { outcome: 'accepted', answers: { 'Continue?': 'Yes' }, annotations: {} };
+  const { agent, messages } = makeAgent({
+    scenario: 'question',
+    onQuestion: async (params) => {
+      request = params;
+      return answer;
+    },
+  });
+  try {
+    await agent.init();
+    const res = await agent.prompt('вопрос');
+    assert.equal(request.questions[0].question, 'Continue?');
+    assert.deepEqual(res.answers, { 'Continue?': 'Yes' });
+    const reply = messages().find((msg) => msg.id === 9003 && !msg.method && msg.result);
+    assert.deepEqual(reply.result, answer);
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: ответ на _x.ai/ask_user_question при ошибке обработчика — cancelled, не -32601', async () => {
+  const { agent, messages } = makeAgent({
+    scenario: 'question',
+    onQuestion: async () => {
+      throw new Error('boom');
+    },
+  });
+  try {
+    await agent.init();
+    await agent.prompt('вопрос');
+    const reply = messages().find((msg) => msg.id === 9003 && !msg.method);
+    assert.deepEqual(reply.result, { outcome: 'cancelled' });
+    assert.equal(reply.error, undefined);
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: x.ai/exit_plan_mode получает fail-closed cancelled', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'plan' });
+  try {
+    await agent.init();
+    await agent.prompt('план');
+    const reply = messages().find((msg) => msg.id === 9004 && !msg.method);
+    assert.deepEqual(reply.result, { outcome: 'cancelled' });
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: неизвестный метод агента получает -32601 и пишется в debug-лог', async () => {
   const { agent, messages } = makeAgent({ scenario: 'unknown_method' });
+  const oldDebug = process.env.ACPGRAM_DEBUG;
+  const oldLog = console.log;
+  const logs = [];
+  process.env.ACPGRAM_DEBUG = '1';
+  console.log = (...parts) => logs.push(parts.join(' '));
   try {
     await agent.init();
     const res = await agent.prompt('вопрос');
     assert.deepEqual(res.botError, { code: -32601, message: 'Method not supported' });
     const reply = messages().find((msg) => msg.id === 9002 && !msg.method && msg.error);
     assert.deepEqual(reply.error, { code: -32601, message: 'Method not supported' });
+    assert.ok(logs.some((line) => line.includes('неизвестный метод') && line.includes('custom/ask')));
   } finally {
+    console.log = oldLog;
+    if (oldDebug === undefined) delete process.env.ACPGRAM_DEBUG;
+    else process.env.ACPGRAM_DEBUG = oldDebug;
     await closeAgent(agent);
   }
 });
@@ -197,6 +417,21 @@ test('AcpAgent: resume загружает сессию, дожидается и�
     const sent = messages();
     assert.ok(sent.some((msg) => msg.method === 'session/load' && msg.params.sessionId === 'old-session'));
     assert.equal(sent.some((msg) => msg.method === 'session/set_mode'), false);
+    assert.equal((await agent.prompt('новое сообщение')).stopReason, 'end_turn');
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: недоступная история создаёт новую сессию без повтора session/load', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'load_fail' });
+  try {
+    await agent.init('default', { resume: 'old-session' });
+    const sent = messages();
+    assert.equal(sent.filter((m) => m.method === 'session/load').length, 1);
+    assert.equal(sent.filter((m) => m.method === 'session/new').length, 1);
+    assert.equal(agent.sessionId, 's1');
+    assert.equal(agent.resumeFailed, true);
     assert.equal((await agent.prompt('новое сообщение')).stopReason, 'end_turn');
   } finally {
     await closeAgent(agent);

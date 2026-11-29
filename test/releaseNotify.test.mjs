@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMessage, buildPayload, escapeHtml, parseNotes } from '../.github/scripts/notify-release.mjs';
+import { buildFacebookMessage, buildMessage, buildPayload, escapeHtml, parseNotes } from '../.github/scripts/notify-release.mjs';
 
 test('release notify: escaping and inline markup', () => {
   assert.equal(escapeHtml('<b>&"'), '&lt;b&gt;&amp;&quot;');
@@ -27,4 +27,13 @@ test('release notify: localized rich payload', () => {
 
 test('release notify: unknown locale', () => {
   assert.throws(() => buildMessage('de', 'v1', []), /Unknown locale/);
+});
+
+test('release notify: facebook plain-text message', () => {
+  const text = buildFacebookMessage('en', 'v1.2.3', ['• <b>Main</b> — <code>fix</code>']);
+  assert.match(text, /AcpGram v1\.2\.3/);
+  assert.match(text, /What's new/);
+  assert.match(text, /• Main — fix/);
+  assert.doesNotMatch(text, /<b>|<code>/);
+  assert.match(text, /https:\/\/alexey-seleznev\.pro\/acpgram\//);
 });

@@ -94,6 +94,7 @@ test('finalExtras и finalMessages: свёрнутый ход работы и п
   assert.match(ex, /^<details><summary>Ход работы · 2 шага<\/summary>/);
   assert.ok(ex.includes('- ✅ 📖 **Чтение файла**') && ex.includes('- ❌ ⚙️ **Команда** — тест'));
   assert.ok(ex.endsWith('<footer>📁 team/proj · ⏱ 12 с</footer>'));
+  assert.equal(finalExtras({ elapsedMs: 1000, project: 'p', engine: 'Grok', auth: 'ключ API задан', ...RU }), '<footer>🤖 Grok · 🔑 настройка входа: ключ API задан · 📁 p · ⏱ 1 с</footer>');
   assert.ok(!finalExtras({ steps: [], elapsedMs: 1000, ...RU }).includes('details'), 'без шагов — только подвал');
   // английский
   const enEx = finalExtras({ steps, elapsedMs: 12_000, project: 'team/proj' });

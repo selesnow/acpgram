@@ -5,7 +5,9 @@
 // - Администратору доступно всё.
 // - Каталог (список моделей и уровней рассуждений) присылает сам агент в ответе session/new; бот хранит его в settings.
 import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ADMIN_ID, db, langOf, log } from './ctx.mjs';
 import { checkCommand } from './acp.mjs';
 import { DEFAULT_ENGINE, ENGINES, agentEnv, autoValue, brokenInSandbox, createAgent, engineCommand, engineVersion, isAuthError, isAvailable, parseCatalog, selectionRequest, setNeedsLogin } from './engines.mjs';
@@ -115,7 +117,14 @@ export function probeCatalog(engine, timeoutMs = 120_000) {
   if (Date.now() - (probeFailedAt.get(engine.id) ?? 0) < PROBE_RETRY_MS) return Promise.reject(new Error('недавняя попытка не удалась, повтор позже'));
   const run = (async () => {
     // who обязателен движкам с настройками в процессе агента (Qwen: QWEN_HOME и settings.json); каталог моделей общий
-    const a = createAgent(engine, { cwd: tmpdir(), who: {}, onPermission: async () => ({ outcome: 'cancelled' }) });
+    const probeWho = engine.id === 'grok' ? { level: 'read' } : {};
+    const probeHome = engine.id === 'grok' ? mkdtempSync(join(tmpdir(), 'acpgram-grok-probe-')) : null;
+    const a = createAgent(engine, {
+      cwd: tmpdir(),
+      who: probeWho,
+      extraEnv: probeHome ? { GROK_HOME: probeHome } : null,
+      onPermission: async () => ({ outcome: 'cancelled' }),
+    });
     probeAgents.add(a);
     try {
       const res = await a.init(null, { timeoutMs });
@@ -128,6 +137,7 @@ export function probeCatalog(engine, timeoutMs = 120_000) {
       throw e;
     } finally {
       a.close(); // завершает агента вместе с дочерними процессами — и при ответе, и при тайм-ауте
+      if (probeHome) rmSync(probeHome, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
       probeAgents.delete(a);
       probes.delete(engine.id);
     }

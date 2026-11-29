@@ -226,6 +226,9 @@ test('версии движков: Antigravity младше 1.5 не подхо�
   assert.equal(versionAtLeast('1.5.0', '1.5.0'), true);
   assert.equal(versionAtLeast('1.10.2', '1.5.0'), true, 'сравнение чисел, а не строк');
   assert.equal(versionAtLeast('что-то', '1.5.0'), true, 'неизвестная версия не мешает запуску');
+  assert.equal(versionAtLeast('что-то', '1.5.0', true), false, 'Grok без разбираемой версии не подходит');
+  assert.equal(versionAtLeast('', '1.5.0', true), false);
+  assert.equal(versionAtLeast('1.0.92', '1.0.92', true), true);
 });
 
 test('serviceState / servicePid / winMessage: разбор sc.exe и нечитаемых сообщений nssm', () => {
@@ -300,6 +303,9 @@ test('suggestDefaultEngine: OpenCode первым, уже выбранный д�
   assert.equal(suggestDefaultEngine(['gemini', 'opencode'], 'codex'), 'opencode', 'выбранный раньше движок больше не установлен');
   assert.equal(suggestDefaultEngine(['claude', 'gemini']), 'gemini');
   assert.equal(suggestDefaultEngine(['agy']), 'agy');
+  assert.equal(suggestDefaultEngine(['grok', 'gemini']), 'gemini', 'Grok не предлагаем как движок по умолчанию');
+  assert.equal(suggestDefaultEngine(['grok'], 'grok'), 'grok', 'повторный запуск сохраняет выбор');
+  assert.equal(suggestDefaultEngine(['grok']), 'grok', 'если установлен только Grok, fallback');
   assert.equal(suggestDefaultEngine([]), null);
 });
 
@@ -348,6 +354,18 @@ test('setupApiKeys: ключ запрошенного движка сохран�
   await setupApiKeys({ secret: async () => (asked++, 'secret') }, env, ['gemini']);
   assert.equal(env.GEMINI_API_KEY, 'secret');
   assert.equal(asked, 1);
+});
+
+test('setupApiKeys: Grok не настраивает общий локальный вход', async () => {
+  const env = {};
+  const output = await captureConsole(() => setupApiKeys(
+    { secret: async () => { throw new Error('ключ не должен запрашиваться'); }, ask: async () => '2', yes: async () => false },
+    env,
+    ['grok'],
+  ));
+  assert.equal(Object.hasOwn(env, 'GROK_HOME'), false);
+  assert.match(output, /общий/i);
+  assert.match(output, /XAI_API_KEY/);
 });
 
 test('startSetupService: отказ, успешная и неудачная регистрация службы сохраняют результат мастера', async () => {

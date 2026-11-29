@@ -2,7 +2,7 @@
 // Экраны администратора — на языке администратора; сообщения сотрудникам — на языке каждого сотрудника.
 import { randomBytes } from 'node:crypto';
 import { allowAllModels, allowedCount, allowedModels, getCatalog, grantedEngines, modelRestriction, setEngineGrant, toggleModel } from './access.mjs';
-import { ADMIN_ID, LEVEL_KEYS, MAX_AGENTS, botInfo, db, isLevel, langOf, levelHint, levelName, log, say, who } from './ctx.mjs';
+import { ADMIN_ID, LEVEL_KEYS, MAX_AGENTS, botInfo, db, isLevel, langOf, levelDescription, levelHint, levelLabel, levelName, log, say, who } from './ctx.mjs';
 import { DEFAULT_ENGINE, ENGINES } from './engines.mjs';
 import { t } from './i18n.mjs';
 import { activeSessions, closeSession, markReplyKeyboard, needReplyKeyboard, replyKeyboardOpts, saveEngine, statesOf, stopUser } from './state.mjs';
@@ -36,8 +36,8 @@ export function sweepUnknownUsers(maxAgeMs = 24 * 3600_000) {
 /** Язык администратора: все его экраны и уведомления ему. */
 const adminLang = () => langOf(ADMIN_ID);
 const userName = (u) => (u.username ? `@${u.username}` : u.first_name || `id ${u.user_id}`);
-const levelButtons = (prefix, current, lang) => [
-  LEVEL_KEYS.map((key) => ({ text: `${key === current ? '✓ ' : ''}${levelName(key, lang)}`, callback_data: `${prefix}:${key}` })),
+const levelButtons = (prefix, current, lang, engineId = null) => [
+  LEVEL_KEYS.map((key) => ({ text: `${key === current ? '✓ ' : ''}${levelLabel(key, lang, engineId)}`, callback_data: `${prefix}:${key}` })),
 ];
 
 /** Приветствие-примечание для сотрудника: запросы журналируются. */
@@ -172,15 +172,17 @@ export async function adminCommand(chatId, command) {
   }
 }
 
+const levelEngine = (userId) => (grantedEngines(userId).includes('grok') ? 'grok' : null);
+
 function usersView() {
   const al = adminLang();
   const users = db.listUsers();
   const active = users.filter((u) => u.status === 'active');
   const revoked = users.length - active.length;
   const text = active.length
-    ? [t('adm.usersHeader', al, { n: active.length }), ...active.map((u) => `• ${userName(u)} — ${levelName(u.level, al)}`), ...(revoked ? ['', t('adm.usersRevoked', al, { n: revoked })] : [])].join('\n')
+    ? [t('adm.usersHeader', al, { n: active.length }), ...active.map((u) => `• ${userName(u)} — ${levelLabel(u.level, al, levelEngine(u.user_id))}`), ...(revoked ? ['', t('adm.usersRevoked', al, { n: revoked })] : [])].join('\n')
     : t('adm.usersEmpty', al);
-  return { text, markup: { inline_keyboard: active.map((u) => [{ text: `${userName(u)} · ${levelName(u.level, al)}`, callback_data: `adm:u:${u.user_id}` }]) } };
+  return { text, markup: { inline_keyboard: active.map((u) => [{ text: `${userName(u)} · ${levelLabel(u.level, al, levelEngine(u.user_id))}`, callback_data: `adm:u:${u.user_id}` }]) } };
 }
 
 /** Как назвать владельца сессии в списке активных. */
@@ -203,6 +205,7 @@ function userCard(u) {
   const al = adminLang();
   const s = activeSessions().find((x) => x.userId === u.user_id);
   const eg = engineGrants({ userId: u.user_id, engines: engineList(u.user_id), lang: al });
+  const lev = isLevel(u.level) ? levelEngine(u.user_id) : null;
   // личные пространства: папка сотрудника в корне проектов (имя — его Telegram ID), путь — как видит администратор
   const folder = USER_WORKSPACES ? `\n${t('adm.userFolder', al, { p: showPath(userRoot(u.user_id), al) })}` : '';
   return {
@@ -210,15 +213,15 @@ function userCard(u) {
       t('adm.userLine', al, {
         name: userName(u),
         id: u.user_id,
-        level: levelName(u.level, al),
-        hint: isLevel(u.level) ? levelHint(u.level, al) : '',
+        level: levelLabel(u.level, al, lev),
+        hint: isLevel(u.level) ? levelDescription(u.level, al, lev) : '',
         engines: eg.line,
         date: u.added_at.slice(0, 10),
         status: sessionStatus(s, (p) => showPath(p, al), Date.now(), al),
       }) + folder,
     markup: {
       inline_keyboard: [
-        ...levelButtons(`adm:l:${u.user_id}`, u.level, al),
+        ...levelButtons(`adm:l:${u.user_id}`, u.level, al, lev),
         ...eg.rows,
         ...(s ? [[{ text: t('adm.killUserBtn', al), callback_data: `adm:k:${u.user_id}` }]] : []),
         [{ text: t('adm.revokeBtn', al), callback_data: `adm:r:${u.user_id}` }],
@@ -402,7 +405,9 @@ async function levelAction({ al, id, b, ack, edit, user }) {
   for (const st of statesOf(id)) stopUser(st, 'level'); // режим агента задаётся при создании сессии — перезапускаем
   log('уровень изменён', id, b);
   await ack(t('adm.ackLevelChanged', al));
-  await say(id, t('access.levelChanged', langOf(id), { level: levelName(b, langOf(id)), hint: levelHint(b, langOf(id)) }));
+  const ul = langOf(id);
+  const lev = levelEngine(id);
+  await say(id, t('access.levelChanged', ul, { level: levelLabel(b, ul, lev), hint: levelDescription(b, ul, lev) }));
   return edit(userCard({ ...user, level: b }));
 }
 

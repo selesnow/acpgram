@@ -12,6 +12,23 @@ export const MAX_LABEL = 48;
 /** Сколько наборов вариантов помнит диалог (кнопки более старых ответов — «устарели»). */
 const KEEP_ASKS = 20;
 
+const ASK_PREFIX = 'ask:';
+const ASK_TTL_MS = 7 * 24 * 60 * 60_000;
+const ASK_EPOCH = Date.now().toString(36);
+
+const memory = new Map();
+const memoryStore = {
+  get: (key) => memory.get(key),
+  set: (key, value) => memory.set(key, value),
+  delete: (key) => memory.delete(key),
+  all: () => [...memory].map(([key, value]) => ({ key, value })),
+};
+let store = memoryStore;
+
+export function setAskStore(next) {
+  store = { ...memoryStore, ...next };
+}
+
 /** Подсказка агенту (служебный текст — на английском), уходит вместе с подсказкой об отправке файлов. */
 export const ASK_NOTE =
   '[AcpGram] To offer the user quick-reply buttons, put [[ask: Option A | Option B]] on its own line in your reply ' +
@@ -67,7 +84,30 @@ export function askButtons(id, options) {
   return rows.join('\n');
 }
 
-const askKeys = createKeyRegistry({ scope: 'state', field: 'asks', limit: KEEP_ASKS, eviction: 'oldest' });
+const askKeys = createKeyRegistry({
+  scope: 'state',
+  field: 'asks',
+  limit: KEEP_ASKS,
+  eviction: 'oldest',
+  keyOf: (n) => `${ASK_EPOCH}-${n}`,
+});
+
+const askSettingKey = (id) => `${ASK_PREFIX}${id}`;
+
+const parseRecord = (raw) => {
+  if (raw == null) return null;
+  if (typeof raw !== 'string') return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+};
+
+const parseAskData = (data) => {
+  const m = /^ask:([\w-]+):(\d+)$/.exec(data || '');
+  return m ? { id: m[1], index: Number(m[2]) } : null;
+};
 
 /**
  * Ставит кнопки на место заглушек и запоминает варианты в диалоге (st.asks: id → варианты).
@@ -79,6 +119,13 @@ export function placeAsks(st, text, asks) {
     const options = asks[Number(n)];
     if (!options) return '';
     const id = askKeys.add(options, st);
+    store.set(askSettingKey(id), JSON.stringify({
+      userId: st.userId ?? null,
+      chatId: st.chatId ?? null,
+      topic: st.topic ?? null,
+      options,
+      createdAt: Date.now(),
+    }));
     return `\n\n${askButtons(id, options)}\n\n`;
   });
   return out.replace(/\n{3,}/g, '\n\n').trim();
@@ -86,6 +133,26 @@ export function placeAsks(st, text, asks) {
 
 /** Текст варианта по данным кнопки (ask:<id>:<номер>) или null, если кнопка устарела. */
 export function askChoice(st, data) {
-  const m = /^ask:(\d+):(\d+)$/.exec(data || '');
-  return (m && askKeys.get(m[1], st)?.[Number(m[2])]) || null;
+  const p = parseAskData(data);
+  return (p && askKeys.get(p.id, st)?.[p.index]) || null;
+}
+
+export function askRecord(data) {
+  const p = parseAskData(data);
+  if (!p) return null;
+  const value = parseRecord(store.get(askSettingKey(p.id)));
+  return value && Array.isArray(value.options) ? { ...value, id: p.id, index: p.index } : null;
+}
+
+export function cleanupAsks(maxAgeMs = ASK_TTL_MS) {
+  const until = Date.now() - maxAgeMs;
+  let removed = 0;
+  for (const row of store.all() ?? []) {
+    if (!String(row.key).startsWith(ASK_PREFIX)) continue;
+    const value = parseRecord(row.value);
+    if (value && Number.isFinite(value.createdAt) && value.createdAt > until) continue;
+    store.delete(row.key);
+    removed++;
+  }
+  return removed;
 }

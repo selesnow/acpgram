@@ -201,6 +201,58 @@ test('resumeSession: успех переключает движок и отпр�
   assert.ok(calls.some((c) => c.method === 'sendRichMessage'), 'очередь доставлена');
 });
 
+test('resumeSession: недоступная история создаёт новую сессию и сообщает об этом', async () => {
+  const item = seedSession('ses-load-fail', 'claude');
+  const st = state();
+  const originalInit = AcpAgent.prototype.init;
+  AcpAgent.prototype.init = async function (mode, opts = {}) {
+    this.mode = mode || 'default';
+    this.sessionId = opts.resume ? 'fresh-after-load-fail' : 'fresh';
+    this.closed = false;
+    this.resumeFailed = Boolean(opts.resume);
+    return { sessionId: this.sessionId, modes: { currentModeId: this.mode } };
+  };
+  const report = [];
+  resetCalls();
+  try {
+    await sessionsUi.resumeSession(st, item, ENGINES.claude, async (text) => report.push(text));
+    assert.equal(report.length, 2);
+    assert.match(report[0], /Returning to the session/);
+    assert.equal(report[1], t('ses.historyLost', 'en'));
+    assert.equal(st.agent.sessionId, 'fresh-after-load-fail');
+    assert.equal(st.engine, 'claude');
+    assert.equal(st.busy, false);
+  } finally {
+    AcpAgent.prototype.init = originalInit;
+    if (st.agent) st.agent.closed = true;
+  }
+});
+
+test('ensureAgent: авто-возобновление с недоступной историей уведомляет о новой сессии', async () => {
+  const originalInit = AcpAgent.prototype.init;
+  AcpAgent.prototype.init = async function (mode, opts = {}) {
+    this.mode = mode || 'default';
+    this.sessionId = opts.resume ? 'fresh-auto' : 'fresh';
+    this.closed = false;
+    this.resumeFailed = Boolean(opts.resume);
+    return { sessionId: this.sessionId, modes: { currentModeId: this.mode } };
+  };
+  const st = state();
+  st.resumeId = 'broken-auto';
+  resetCalls();
+  try {
+    const agent = await stateApi.ensureAgent(st);
+    assert.equal(agent.sessionId, 'fresh-auto');
+    assert.equal(agent.resumeFailed, true);
+    assert.equal(st.resumeId, 'fresh-auto');
+    const notices = calls.filter((c) => c.method === 'sendMessage').map((c) => c.body.text);
+    assert.equal(notices.at(-1), t('ses.historyLost', 'en'));
+  } finally {
+    AcpAgent.prototype.init = originalInit;
+    if (st.agent) st.agent.closed = true;
+  }
+});
+
 test('onSessionCallback: кнопка сессии подтверждается и пишет ход возобновления в сообщение', async () => {
   const item = seedSession('ses-callback', 'claude');
   const { st } = armedState();

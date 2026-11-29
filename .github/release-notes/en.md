@@ -1,4 +1,4 @@
-- Release artifacts now include GitHub build-provenance attestations (`*.intoto.jsonl`) alongside Sigstore signatures for OpenSSF Scorecard.
-- Docker image pins CLI engine npm versions and verifies the Antigravity installer SHA256 before execution.
-- Security docs include `gh attestation verify` for release provenance.
-- READMEs link to the AcpGram Telegram news channels.
+- Grok now signs in only when the agent actually asks for it, and retries session creation once after a successful sign-in.
+- Grok session folders are kept private to each user, and unknown Grok CLI versions no longer pass the startup check.
+- The model catalog probe for Grok starts with read-only tools and a temporary home, so it cannot touch real chats.
+- Documentation no longer promises reasoning-effort control for Grok.
