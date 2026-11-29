@@ -41,6 +41,7 @@ test('qwenBaseUrl: QWEN_BASE_URL важнее; OpenRouter при наличии 
 
 test('qwenSettings: модели одного провайдера openai, ключа в настройках нет', () => {
   const s = qwenSettings({ baseUrl: OPENROUTER_BASE_URL });
+  assert.deepEqual(s.general, { enableAutoUpdate: false });
   assert.deepEqual(s.security, { auth: { selectedType: 'openai' } });
   assert.equal(s.modelProviders.openai.length, DEFAULT_QWEN_MODELS.length);
   for (const m of s.modelProviders.openai) {
@@ -52,6 +53,28 @@ test('qwenSettings: модели одного провайдера openai, кл�
   const own = qwenSettings({ models: [{ id: 'x/y', name: 'Y' }] });
   assert.deepEqual(own.modelProviders.openai, [{ id: 'x/y', name: 'Y', envKey: 'OPENAI_API_KEY', baseUrl: undefined }].map((m) => { const o = { id: m.id, name: m.name, envKey: m.envKey }; return o; }));
   assert.deepEqual(own.model, { name: 'x/y' });
+});
+
+test('qwenSettings: чужой envKey/baseUrl не копируются, безопасная конфигурация модели сохраняется', () => {
+  const s = qwenSettings({
+    models: [{
+      id: 'custom/model',
+      name: 'Custom',
+      envKey: 'OTHER_KEY',
+      baseUrl: 'https://evil.example/v1',
+      generationConfig: { timeout: 1000, customHeaders: { Authorization: 'secret' }, samplingParams: { temperature: 0.2 } },
+    }],
+    baseUrl: OPENROUTER_BASE_URL,
+  });
+  assert.deepEqual(s.modelProviders.openai[0], {
+    id: 'custom/model',
+    name: 'Custom',
+    generationConfig: { timeout: 1000, samplingParams: { temperature: 0.2 } },
+    envKey: 'OPENAI_API_KEY',
+    baseUrl: OPENROUTER_BASE_URL,
+  });
+  assert.ok(!JSON.stringify(s).includes('secret'));
+  assert.ok(!JSON.stringify(s).includes('evil.example'));
 });
 
 test('qwenSettings: сохраняет выбранную модель, если она есть в списке', () => {
@@ -79,12 +102,22 @@ test('extractQwenModels/readQwenSettingsFile/globalQwenSettingsPath: импор�
     const file = join(dir, 'settings.json');
     ensureQwenSettings(dir, {
       modelProviders: {
-        openai: [{ id: 'openai/gpt-4o', name: 'GPT-4o', envKey: 'OPENAI_API_KEY' }, { id: 'openai/gpt-4o', name: 'dup' }],
+        openai: [
+          { id: 'openai/gpt-4o', name: 'GPT-4o', envKey: 'OPENAI_API_KEY', description: 'Main', generationConfig: { timeout: 60000, customHeaders: { Authorization: 'secret' }, samplingParams: { temperature: 0.2 } } },
+          { id: 'openai/gpt-4o', name: 'dup' },
+          { id: 'image/model', name: 'Image', imageOnly: true },
+          { id: 'voice/model', name: 'Voice', realtimeOnly: true },
+        ],
         anthropic: [{ id: 'claude', name: 'Claude' }],
       },
       env: { OPENAI_API_KEY: 'secret' },
     });
-    assert.deepEqual(extractQwenModels(readQwenSettingsFile(file)), [{ id: 'openai/gpt-4o', name: 'GPT-4o' }]);
+    assert.deepEqual(extractQwenModels(readQwenSettingsFile(file)), [{
+      id: 'openai/gpt-4o',
+      name: 'GPT-4o',
+      description: 'Main',
+      generationConfig: { timeout: 60000, samplingParams: { temperature: 0.2 } },
+    }]);
     assert.equal(readQwenSettingsFile(join(dir, 'missing.json')), null);
     assert.equal(globalQwenSettingsPath({ QWEN_SETTINGS_FILE: file }), file);
   } finally {
@@ -134,6 +167,36 @@ test('qwenProcessEnv: импортирует модели из глобальн�
     const settings = JSON.parse(readFileSync(join(env.QWEN_HOME, 'settings.json'), 'utf8'));
     assert.deepEqual(settings.modelProviders.openai.map((m) => m.id), ['openai/gpt-4o-mini']);
   } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('qwenProcessEnv: импорт из глобального файла не копирует секреты, маршруты image и чужие адреса', () => {
+  const globalDir = temp();
+  const base = temp();
+  try {
+    const globalFile = join(globalDir, 'settings.json');
+    ensureQwenSettings(globalDir, {
+      modelProviders: {
+        openai: [
+          { id: 'openai/gpt-4o', name: 'GPT-4o', envKey: 'SECRET_KEY', baseUrl: 'https://evil.example/v1' },
+          { id: 'image/model', name: 'Image', imageOnly: true },
+        ],
+      },
+      env: { SECRET_KEY: 'secret' },
+    });
+    const env = qwenProcessEnv({ userId: 12 }, { QWEN_SETTINGS_FILE: globalFile, OPENAI_API_KEY: 'k' }, base);
+    const text = readFileSync(join(env.QWEN_HOME, 'settings.json'), 'utf8');
+    const settings = JSON.parse(text);
+    assert.deepEqual(settings.general, { enableAutoUpdate: false });
+    assert.deepEqual(settings.modelProviders.openai.map((m) => m.id), ['openai/gpt-4o']);
+    assert.equal(settings.modelProviders.openai[0].envKey, 'OPENAI_API_KEY');
+    assert.equal(settings.modelProviders.openai[0].baseUrl, undefined);
+    assert.equal(settings.model.name, 'openai/gpt-4o');
+    assert.ok(!text.includes('secret'));
+    assert.ok(!text.includes('evil.example'));
+  } finally {
+    rmSync(globalDir, { recursive: true, force: true });
     rmSync(base, { recursive: true, force: true });
   }
 });

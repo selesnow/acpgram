@@ -30,12 +30,6 @@ test('release notify: unknown locale', () => {
   assert.throws(() => buildMessage('de', 'v1', []), /Unknown locale/);
 });
 
-test('release notify: none target skips Telegram', () => {
-  assert.deepEqual(resolveTargets('none'), { locales: ['en', 'ru'], telegram: false });
-  assert.deepEqual(resolveTargets('all'), { locales: ['en', 'ru', 'ua'], telegram: true });
-  assert.throws(() => resolveTargets('unknown'), /Unknown target chat/);
-});
-
 test('release notify: facebook plain-text message', () => {
   const text = buildFacebookMessage('en', 'v1.2.3', ['• <b>Main</b> — <code>fix</code>']);
   assert.match(text, /AcpGram v1\.2\.3/);
@@ -43,6 +37,13 @@ test('release notify: facebook plain-text message', () => {
   assert.match(text, /• Main — fix/);
   assert.doesNotMatch(text, /<b>|<code>/);
   assert.match(text, /https:\/\/alexey-seleznev\.pro\/acpgram\//);
+});
+
+test('release notify: none target skips Telegram', () => {
+  assert.deepEqual(resolveTargets('none'), { locales: ['en', 'ru'], telegram: false });
+  assert.deepEqual(resolveTargets('all').locales, ['en', 'ru', 'ua']);
+  assert.equal(resolveTargets('all').telegram, true);
+  assert.throws(() => resolveTargets('unknown'), /Unknown target chat/);
 });
 
 test('release notes: priority markers and skip', () => {

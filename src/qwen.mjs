@@ -71,9 +71,18 @@ export function readQwenSettingsFile(file) {
   }
 }
 
+const SAFE_GENERATION_KEYS = new Set(['timeout', 'streamIdleTimeoutMs', 'contextWindowSize', 'modalities', 'enableCacheControl', 'toolResultContentFormat', 'reasoning', 'samplingParams']);
+
+function safeGenerationConfig(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const config = {};
+  for (const key of SAFE_GENERATION_KEYS) if (value[key] !== undefined) config[key] = value[key];
+  return Object.keys(config).length ? config : null;
+}
+
 /**
- * Извлекает модели из modelProviders.openai настроек Qwen Code. Секреты не возвращаются.
- * @returns {{id: string, name: string}[]}
+ * Извлекает модели из modelProviders.openai настроек Qwen Code. Секреты и маршруты image/live не возвращаются.
+ * @returns {{id: string, name: string, description?: string, generationConfig?: object}[]}
  */
 export function extractQwenModels(settings) {
   const openai = settings?.modelProviders?.openai;
@@ -81,27 +90,37 @@ export function extractQwenModels(settings) {
   const models = [];
   for (const item of openai) {
     const id = String(item?.id ?? '').trim();
-    if (!id) continue;
+    if (!id || item?.imageOnly === true || item?.realtimeOnly === true) continue;
+    if (models.some((m) => m.id === id)) continue;
     const name = String(item?.name ?? id).trim() || id;
-    if (!models.some((m) => m.id === id)) models.push({ id, name });
+    const model = { id, name };
+    const description = String(item?.description ?? '').trim();
+    if (description) model.description = description;
+    const generationConfig = safeGenerationConfig(item?.generationConfig);
+    if (generationConfig) model.generationConfig = generationConfig;
+    models.push(model);
   }
   return models;
 }
 
 /**
  * Настройки Qwen Code: модели одного провайдера openai, вход по ключу API (без интерактивного входа).
- * Ключа в файле нет — только имя переменной окружения (OPENAI_API_KEY).
- * @param {{models?: {id:string,name:string}[], baseUrl?: string, selectedModel?: string|null}} opts
+ * Ключа в файле нет — только имя переменной окружения (OPENAI_API_KEY); адрес задаёт бот, а не импорт.
+ * @param {{models?: {id:string,name:string,description?:string,generationConfig?:object}[], baseUrl?: string, selectedModel?: string|null}} opts
  */
 export function qwenSettings({ models = DEFAULT_QWEN_MODELS, baseUrl = '', selectedModel = null } = {}) {
-  const list = (models?.length ? models : DEFAULT_QWEN_MODELS).map((m) => ({
-    id: m.id,
-    name: m.name || m.id,
-    envKey: 'OPENAI_API_KEY',
-    ...(baseUrl ? { baseUrl } : {}),
-  }));
+  const list = (models?.length ? models : DEFAULT_QWEN_MODELS).map((m) => {
+    const model = { id: m.id, name: m.name || m.id };
+    if (m.description) model.description = m.description;
+    const generationConfig = safeGenerationConfig(m.generationConfig);
+    if (generationConfig) model.generationConfig = generationConfig;
+    model.envKey = 'OPENAI_API_KEY';
+    if (baseUrl) model.baseUrl = baseUrl;
+    return model;
+  });
   const selected = selectedModel && list.some((m) => m.id === selectedModel) ? selectedModel : list[0]?.id;
   const settings = {
+    general: { enableAutoUpdate: false },
     modelProviders: { openai: list },
     security: { auth: { selectedType: 'openai' } },
   };

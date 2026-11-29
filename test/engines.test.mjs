@@ -34,6 +34,10 @@ test('реестр: у каждого движка полный контракт
   assert.deepEqual(ENGINES.agy.args, ['acp']);
   assert.deepEqual(ENGINES.codex.args, []);
   assert.deepEqual(ENGINES.qwen.args, ['--acp', '--auth-type', 'openai', '--channel', 'ACP']);
+  assert.equal(ENGINES.qwen.minVersion, '0.29.0');
+  assert.equal(ENGINES.qwen.strictVersion, true);
+  assert.match(ENGINES.qwen.install, /@qwen-code\/qwen-code@0\.29\.0/);
+  assert.equal(ENGINES.qwen.update, 'npm i -g @qwen-code/qwen-code@0.29.0');
   assert.deepEqual(ENGINES.grok.args, ['agent', 'stdio']);
   assert.deepEqual(ENGINES.grok.versionArgs, ['version']);
   assert.deepEqual(ENGINES.grok.modes, { read: 'plan', normal: 'default', full: 'default' });
@@ -287,6 +291,20 @@ test('permissionOptions: без постоянных правил и без вы
   assert.deepEqual(ids(permissionOptions(ENGINES.gemini, gem, 'default')), ['proceed_once', 'proceed_always', 'cancel']);
 });
 
+test('permissionOptions: Qwen в плане не показывает выход из plan', () => {
+  const opts = [
+    { optionId: 'restore_previous', kind: 'allow_once', name: 'Yes, restore previous mode (auto)' },
+    { optionId: 'proceed_always', kind: 'allow_always', name: 'Yes, and auto-accept edits' },
+    { optionId: 'proceed_once', kind: 'allow_once', name: 'Yes, and manually approve edits' },
+    { optionId: 'cancel', kind: 'reject_once', name: 'No, keep planning (esc)' },
+  ];
+  const ids = (list) => list.map((o) => o.optionId);
+  const q = ENGINES.qwen;
+  assert.deepEqual(ids(permissionOptions(q, opts, engineMode(q, { level: 'read' }))), ['cancel']);
+  assert.deepEqual(ids(permissionOptions(q, opts, engineMode(q, { level: 'normal' }))), ['proceed_once', 'cancel']);
+  assert.deepEqual(ids(permissionOptions(q, opts, engineMode(q, { level: 'full' }))), ['restore_previous', 'proceed_always', 'proceed_once', 'cancel']);
+});
+
 test('permissionOptions: Grok в режиме чтения не показывает кнопки разрешения', () => {
   const opts = [
     { optionId: 'always-allow', kind: 'allow_always' },
@@ -340,6 +358,22 @@ test('checkEngines: strictVersion блокирует ответ без разб�
     assert.equal(a.tooOld, true);
     assert.match(a.error, /нужна 1\.0\.92/);
     assert.equal(b.ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkEngines: Qwen младше 0.29.0 — недоступен, с подсказкой обновления', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'acpgram-qwen-version-'));
+  const cmd = join(dir, 'old-qwen.mjs');
+  writeFileSync(cmd, 'process.stdout.write("0.28.0\\n");\n');
+  try {
+    const qwen = { ...ENGINES.qwen, envVar: '__SETUP_NONE__', defaultCommand: process.execPath, versionArgs: [cmd] };
+    const [res] = await checkEngines([qwen]);
+    assert.equal(res.ok, false);
+    assert.equal(res.tooOld, true);
+    assert.match(res.error, /нужна 0\.29\.0\+/);
+    assert.equal(res.errorI18n.vars.min, '0.29.0');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -692,11 +726,14 @@ test('grokAuthSource: конфигурация бота — API-ключ важ�
   }
 });
 
-test('publish-public: xAI-ключ ловится проверкой секретов', async (t) => {
+test('publish-public: xAI-ключ ловится проверкой секретов, внутренние аудиты исключены', async (t) => {
   const url = new URL('../scripts/publish-public.mjs', import.meta.url);
   if (!existsSync(fileURLToPath(url))) return t.skip('internal-only script');
-  const { checkText } = await import(url.href);
+  const { checkText, EXCLUDE } = await import(url.href);
   const problems = checkText('.env', `XAI_API_KEY=xai-${'a'.repeat(40)}`);
   assert.equal(problems.length, 1);
   assert.match(problems[0], /xai-/);
+  assert.ok(EXCLUDE.some((r) => r.test('QWEN_AUDIT.md')));
+  assert.ok(EXCLUDE.some((r) => r.test('QWEN_AUDIT_2.md')));
+  assert.ok(EXCLUDE.some((r) => r.test('GROK_AUDIT.md')));
 });

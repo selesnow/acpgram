@@ -85,6 +85,19 @@ const CLAUDE_EXIT_PLAN = {
   'exit-plan-clear-bypass': 'bypassPermissions',
 };
 
+const QWEN_EXIT_PLAN = {
+  proceed_always: 'auto-edit',
+  proceed_once: 'default',
+};
+
+const qwenPlanMode = (o) => {
+  if (o.optionId === 'restore_previous') {
+    const mode = /restore previous mode \((.+?)\)/i.exec(o.name ?? '')?.[1]?.trim().toLowerCase().replace(/_/g, '-');
+    return mode === 'autoedit' ? 'auto-edit' : mode || 'auto';
+  }
+  return QWEN_EXIT_PLAN[o.optionId] ?? null;
+};
+
 // Права OpenCode по уровням доступа. Режима ACP «без подтверждений» у OpenCode нет (build / plan), права задаются
 // конфигом: бот передаёт его процессу агента в OPENCODE_CONFIG_CONTENT. Без него в build правки и команды идут без вопросов,
 // а в plan запрещены только правки (bash остаётся) — поэтому конфиг передаётся всегда, на любом уровне.
@@ -295,9 +308,11 @@ export const ENGINES = Object.assign(Object.create(null), {
     defaultCommand: 'qwen',
     args: ['--acp', '--auth-type', 'openai', '--channel', 'ACP'],
     versionArgs: ['--version'],
-    install: 'npm i -g @qwen-code/qwen-code (OpenAI-совместимый API: OPENROUTER_API_KEY или OPENAI_API_KEY; список моделей — QWEN_MODELS)',
+    install: 'npm i -g @qwen-code/qwen-code@0.29.0 (OpenAI-совместимый API: OPENROUTER_API_KEY или OPENAI_API_KEY; список моделей — QWEN_MODELS)',
     installKey: 'install.qwen',
-    update: 'npm i -g @qwen-code/qwen-code@latest',
+    minVersion: '0.29.0',
+    strictVersion: true,
+    update: 'npm i -g @qwen-code/qwen-code@0.29.0',
     // ACP-режимы Qwen: plan / default / auto-edit / auto (классификатор) / yolo; по умолчанию сессия стартует в auto,
     // поэтому режим задаём всегда. «Полный» — auto (правки и команды без подтверждений классификатора).
     modes: { read: 'plan', normal: 'default', full: 'auto' },
@@ -306,6 +321,7 @@ export const ENGINES = Object.assign(Object.create(null), {
     modelSource: 'config',
     effortConfig: null,
     adminMode: process.env.QWEN_ADMIN_MODE || 'yolo',
+    optionMode: (o) => qwenPlanMode(o),
     // настройки моделей и каталог QWEN_HOME — на каждого сотрудника (файл создаёт бот, ключа в нём нет)
     processEnv: (who) => qwenProcessEnv(who),
     cleanText: (s) => s,
@@ -524,7 +540,7 @@ export function modeAllowed(engine, mode, allowed) {
 /**
  * Какие варианты ответа на запрос разрешения показать пользователю. Убираем:
  * - постоянные правила (сохраняются в настройках агента или проекта для всех будущих сессий);
- * - варианты, которые переключают сессию в режим выше разрешённого уровнем доступа (выход из плана у Claude Code).
+ * - варианты, которые переключают сессию в режим выше разрешённого уровнем доступа (выход из плана у Claude Code и Qwen Code).
  * @param {Engine} engine
  * @param {{optionId: string, kind: string, name: string}[]} options
  * @param {string} allowed режим, разрешённый пользователю (engineMode)
