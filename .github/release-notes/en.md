@@ -10,3 +10,4 @@
 - [skip] Internal-only release tests are no longer copied into the public package, so CI no longer fails.
 - [skip] Release notes are now cleared through a pull request when repository rules block direct commits.
 - [skip] Release workflow permissions now allow pull-request-based note cleanup.
+- [skip] Release workflow test is stable on Windows line endings.

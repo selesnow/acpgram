@@ -77,7 +77,9 @@ test('delete stale messages: parse targets', () => {
 });
 
 test('release workflow: notify job allows PR-based note cleanup', () => {
-  const yml = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
-  const notify = yml.split(/\n {2}notify:\n/)[1]?.split(/\n {2}installers:\n/)[0] ?? '';
-  assert.match(notify, /permissions:\r?\n\s+contents: write[^\n]*\r?\n\s+pull-requests: write/);
+  const lines = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8').split(/\r?\n/);
+  const start = lines.indexOf('  notify:');
+  const end = lines.indexOf('  installers:', start + 1);
+  const notify = lines.slice(start, end === -1 ? undefined : end).join('\n');
+  assert.match(notify, /permissions:\n\s+contents: write[^\n]*\n\s+pull-requests: write/);
 });
