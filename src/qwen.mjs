@@ -21,6 +21,15 @@ export const DEFAULT_QWEN_MODELS = Object.freeze([
   { id: 'baidu/ernie-5.5-flash-preview:free', name: 'ERNIE 5.5 Flash Preview (free)' },
 ]);
 
+/** Модели Qwen Code по умолчанию при работе напрямую через OpenAI API (только OPENAI_API_KEY, без OPENROUTER_API_KEY). */
+export const DEFAULT_QWEN_OPENAI_MODELS = Object.freeze([
+  { id: 'gpt-4.1-mini', name: 'GPT-4.1 Mini' },
+  { id: 'gpt-4.1', name: 'GPT-4.1' },
+  { id: 'o4-mini', name: 'o4-mini' },
+]);
+
+const sameModelIds = (list, preset) => list.length === preset.length && list.every((m, i) => m.id === preset[i].id);
+
 /**
  * Список моделей из QWEN_MODELS: «id|Название» через точку с запятой или перевод строки. Без названия — id.
  * Пустое или некорректное значение — модели по умолчанию.
@@ -109,7 +118,8 @@ export function extractQwenModels(settings) {
  * @param {{models?: {id:string,name:string,description?:string,generationConfig?:object}[], baseUrl?: string, selectedModel?: string|null}} opts
  */
 export function qwenSettings({ models = DEFAULT_QWEN_MODELS, baseUrl = '', selectedModel = null } = {}) {
-  const list = (models?.length ? models : DEFAULT_QWEN_MODELS).map((m) => {
+  const fallback = baseUrl ? DEFAULT_QWEN_MODELS : DEFAULT_QWEN_OPENAI_MODELS;
+  const list = (models?.length ? models : fallback).map((m) => {
     const model = { id: m.id, name: m.name || m.id };
     if (m.description) model.description = m.description;
     const generationConfig = safeGenerationConfig(m.generationConfig);
@@ -164,14 +174,14 @@ export function qwenProcessEnv(who = {}, env = process.env, base = DATA_DIR, pro
   const existing = readQwenSettingsFile(file);
   const global = explicitModels || existing ? null : readQwenSettingsFile(globalQwenSettingsPath(env));
 
-  const models = explicitModels
-    || (existing ? extractQwenModels(existing) : [])
-    || [];
+  const isOpenRouter = baseUrl === OPENROUTER_BASE_URL || proxy?.provider === 'openrouter';
+  const existingModels = existing ? extractQwenModels(existing) : [];
+  const stalePreset = (!isOpenRouter && !baseUrl && sameModelIds(existingModels, DEFAULT_QWEN_MODELS))
+    || (isOpenRouter && sameModelIds(existingModels, DEFAULT_QWEN_OPENAI_MODELS));
+  const models = explicitModels || (stalePreset ? [] : existingModels);
   const seeded = models.length ? models : extractQwenModels(global);
-  const defaults = baseUrl === OPENROUTER_BASE_URL || proxy?.provider === 'openrouter';
-  const finalModels = seeded.length
-    ? seeded
-    : (defaults ? DEFAULT_QWEN_MODELS.map((m) => ({ ...m })) : []);
+  const defaultPreset = isOpenRouter ? DEFAULT_QWEN_MODELS : (!baseUrl ? DEFAULT_QWEN_OPENAI_MODELS : DEFAULT_QWEN_MODELS);
+  const finalModels = seeded.length ? seeded : defaultPreset.map((m) => ({ ...m }));
   const selectedModel = String(existing?.model?.name ?? '').trim() || null;
 
   const settings = qwenSettings({ models: finalModels, baseUrl, selectedModel });

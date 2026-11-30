@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { ENGINES, parseCatalog } from '../src/engines.mjs';
 import {
   DEFAULT_QWEN_MODELS,
+  DEFAULT_QWEN_OPENAI_MODELS,
   OPENROUTER_BASE_URL,
   ensureQwenSettings,
   extractQwenModels,
@@ -271,4 +272,29 @@ test('parseCatalog Qwen: модели и режим из configOptions, «Авт
   assert.deepEqual(catalog.efforts, []);
   assert.equal(catalog.defaultModel, 'nvidia/nemotron-3.5-lightning:free');
   assert.equal(catalog.defaultEffort, null);
+});
+
+test('qwenProcessEnv: только OPENAI_API_KEY использует модели OpenAI и исправляет старый пресет OpenRouter', () => {
+  const dir = temp();
+  try {
+    const missingGlobal = join(dir, 'no-global-settings.json');
+    const env = qwenProcessEnv({ userId: 42 }, { OPENAI_API_KEY: 'sk-openai-test', QWEN_SETTINGS_FILE: missingGlobal }, dir);
+    assert.equal(env.OPENAI_BASE_URL, undefined);
+    const saved = JSON.parse(readFileSync(join(qwenHome(42, dir), 'settings.json'), 'utf8'));
+    assert.deepEqual(saved.modelProviders.openai.map((m) => m.id), DEFAULT_QWEN_OPENAI_MODELS.map((m) => m.id));
+
+    // Если в settings.json раньше записался пресет OpenRouter без baseUrl, при запуске с OPENAI_API_KEY он мигрирует на OpenAI
+    ensureQwenSettings(qwenHome(42, dir), qwenSettings({ models: DEFAULT_QWEN_MODELS, baseUrl: '' }));
+    qwenProcessEnv({ userId: 42 }, { OPENAI_API_KEY: 'sk-openai-test', QWEN_SETTINGS_FILE: missingGlobal }, dir);
+    const migrated = JSON.parse(readFileSync(join(qwenHome(42, dir), 'settings.json'), 'utf8'));
+    assert.deepEqual(migrated.modelProviders.openai.map((m) => m.id), DEFAULT_QWEN_OPENAI_MODELS.map((m) => m.id));
+
+    // Обратно: если добавили OPENROUTER_API_KEY, пресет OpenAI переключается на OpenRouter
+    qwenProcessEnv({ userId: 42 }, { OPENROUTER_API_KEY: 'sk-or-test', QWEN_SETTINGS_FILE: missingGlobal }, dir);
+    const back = JSON.parse(readFileSync(join(qwenHome(42, dir), 'settings.json'), 'utf8'));
+    assert.deepEqual(back.modelProviders.openai.map((m) => m.id), DEFAULT_QWEN_MODELS.map((m) => m.id));
+    assert.equal(back.modelProviders.openai[0].baseUrl, OPENROUTER_BASE_URL);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
