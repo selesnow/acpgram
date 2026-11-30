@@ -167,6 +167,8 @@ export const PROVIDER_KEYS = new Set([...GOOGLE_KEYS, 'ANTHROPIC_API_KEY', 'OPEN
 /** Переменные самого бота: процессу агента не нужны, а токен даёт полный контроль над ботом. */
 const BOT_ONLY_ENV = new Set(['TELEGRAM_BOT_TOKEN', 'ALLOWED_USER_ID', 'ALLOWED_USERNAME', 'QWEN_SETTINGS_FILE']);
 const SECRET_ENV = /(?:^|_)(TOKEN|SECRET|PASSWORD|PWD|PAT|KEY)$/i;
+const PROXY_ENABLED = new Set(['1', 'true', 'yes', 'on']);
+const proxyMode = (env) => PROXY_ENABLED.has(String(env?.API_KEY_PROXY ?? '').trim().toLowerCase());
 const envList = (value) => new Set(String(value ?? '').split(/[,\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean));
 
 /**
@@ -180,14 +182,23 @@ export function agentEnv(engine, env = process.env) {
   const own = engine.apiKeys ? new Set(engine.apiKeys) : null;
   const hide = envList(env.AGENT_ENV_HIDE);
   const pass = envList(env.AGENT_ENV_PASS);
+  const proxy = proxyMode(env);
   const out = {};
   for (const [name, value] of Object.entries(env)) {
     const key = name.toUpperCase();
     if (BOT_ONLY_ENV.has(key) || hide.has(key) || key === 'AGENT_ENV_HIDE' || key === 'AGENT_ENV_PASS') continue;
     const provider = PROVIDER_KEYS.has(key);
-    if (provider && own && !own.has(key)) continue;
+    if (provider && (proxy || (own && !own.has(key)))) continue;
     if (!provider && !pass.has(key) && SECRET_ENV.test(key)) continue;
     out[name] = value;
+  }
+  return out;
+}
+
+export function stripProviderKeys(env) {
+  const out = {};
+  for (const [name, value] of Object.entries(env ?? {})) {
+    if (!PROVIDER_KEYS.has(name.toUpperCase())) out[name] = value;
   }
   return out;
 }
@@ -323,7 +334,7 @@ export const ENGINES = Object.assign(Object.create(null), {
     adminMode: process.env.QWEN_ADMIN_MODE || 'yolo',
     optionMode: (o) => qwenPlanMode(o),
     // настройки моделей и каталог QWEN_HOME — на каждого сотрудника (файл создаёт бот, ключа в нём нет)
-    processEnv: (who) => qwenProcessEnv(who),
+    processEnv: (who, proxy) => qwenProcessEnv(who, process.env, DATA_DIR, proxy),
     cleanText: (s) => s,
     // имя инструмента — в _meta.toolName (read_file, run_shell_command…), иначе заголовок или вид действия
     toolName: (u) => u._meta?.toolName || u.title || u.kind || u.toolCallId || 'tool',
@@ -441,13 +452,14 @@ const unavailable = new Set();
 const versions = new Map(); // движок → версия из проверки при старте
 
 /** Отмечает движки, которые не запустились при старте; таймаут проверки считаем доступным (медленный, но есть). */
-export function setAvailability(results) {
+export function setAvailability(results, blockedIds = []) {
   unavailable.clear();
   versions.clear();
   for (const r of results) {
     if (!r.ok && !r.timeout) unavailable.add(r.engine.id);
     if (r.ok && r.version) versions.set(r.engine.id, r.version);
   }
+  for (const id of blockedIds) unavailable.add(id);
 }
 
 /** Версия движка по проверке при старте (вывод `--version`) или null. */
@@ -688,10 +700,10 @@ export function parseUsage(res, usageUpdate) {
  *   wrap — запуск через программу-обёртку (песочница, sandbox.agentSandbox): {command, args, env}; её аргументы уже
  *   заканчиваются командой движка, аргументы движка добавляются следом, а окружение проходит через wrap.env.
  */
-export function createAgent(engine, { who, wrap = null, extraEnv = null, launch, ...opts }) {
-  // extraEnv — переменные пользователя сверх общих (автор коммитов и вход git, gitAccess.agentGitEnv)
-  const base = { ...agentEnv(engine), ...(who && engine.processEnv ? engine.processEnv(who) : {}), ...(extraEnv ?? {}) };
-  const env = wrap ? wrap.env(base) : base;
+export function createAgent(engine, { who, wrap = null, extraEnv = null, proxy = null, launch, ...opts }) {
+  const base = { ...agentEnv(engine), ...(who && engine.processEnv ? engine.processEnv(who, proxy) : {}), ...(extraEnv ?? {}) };
+  const withProxy = proxy ? { ...stripProviderKeys(base), ...(proxy?.env ?? {}) } : base;
+  const env = wrap ? wrap.env(withProxy) : withProxy;
   let command = wrap ? wrap.command : engineCommand(engine);
   // Флаги доступа Grok: before — до подкоманды agent (--tools, --permission-mode),
   // after — сразу после agent (--always-approve). Внутри bwrap оба остаются аргументами grok, после `--`.

@@ -153,11 +153,12 @@ function settingsEqual(a, b) {
  * Это позволяет использовать уже настроенный на машине Qwen Code без ручной копии моделей.
  * @param {{userId?: number|string}} who
  */
-export function qwenProcessEnv(who = {}, env = process.env, base = DATA_DIR) {
+export function qwenProcessEnv(who = {}, env = process.env, base = DATA_DIR, proxy = null) {
   const home = qwenHome(who.userId, base);
   const file = join(home, 'settings.json');
-  const baseUrl = qwenBaseUrl(env);
-  const key = baseUrl === OPENROUTER_BASE_URL && env.OPENROUTER_API_KEY ? env.OPENROUTER_API_KEY : env.OPENAI_API_KEY || env.OPENROUTER_API_KEY;
+  const baseUrl = proxy?.baseUrl ?? qwenBaseUrl(env);
+  const key = proxy?.token
+    ?? (baseUrl === OPENROUTER_BASE_URL && env.OPENROUTER_API_KEY ? env.OPENROUTER_API_KEY : env.OPENAI_API_KEY || env.OPENROUTER_API_KEY);
 
   const explicitModels = env.QWEN_MODELS?.trim() ? parseQwenModels(env.QWEN_MODELS) : null;
   const existing = readQwenSettingsFile(file);
@@ -167,11 +168,10 @@ export function qwenProcessEnv(who = {}, env = process.env, base = DATA_DIR) {
     || (existing ? extractQwenModels(existing) : [])
     || [];
   const seeded = models.length ? models : extractQwenModels(global);
-  // Дефолтные бесплатные OpenRouter-модели подставляем только для OpenRouter. Для OpenAI/другого
-  // OpenAI-compatible API без явных моделей оставляем импортированные/существующие, иначе список не угадываем.
+  const defaults = baseUrl === OPENROUTER_BASE_URL || proxy?.provider === 'openrouter';
   const finalModels = seeded.length
     ? seeded
-    : (baseUrl === OPENROUTER_BASE_URL ? DEFAULT_QWEN_MODELS.map((m) => ({ ...m })) : []);
+    : (defaults ? DEFAULT_QWEN_MODELS.map((m) => ({ ...m })) : []);
   const selectedModel = String(existing?.model?.name ?? '').trim() || null;
 
   const settings = qwenSettings({ models: finalModels, baseUrl, selectedModel });

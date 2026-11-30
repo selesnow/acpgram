@@ -64,7 +64,14 @@ test('envSignature: зависит от набора заданных *_API_KEY,
   assert.equal(a, envSignature({ GROQ_API_KEY: 'другое', OPENAI_API_KEY: 'значение' }), 'значения и порядок не важны');
   assert.notEqual(a, envSignature({ OPENAI_API_KEY: 'x', GROQ_API_KEY: 'y', OPENROUTER_API_KEY: 'z' }), 'добавлен ключ');
   assert.equal(a, envSignature({ OPENAI_API_KEY: 'x', GROQ_API_KEY: 'y', OPENROUTER_API_KEY: '' }), 'пустой ключ не считается');
+  assert.notEqual(a, envSignature({ OPENAI_API_KEY: 'x', GROQ_API_KEY: 'y', API_KEY_PROXY: '1' }), 'смена режима ключей обновляет каталог');
   assert.doesNotMatch(a, /x|y/, 'значения в отпечаток не попадают');
+});
+
+test('state: onExit отзывает только токен своего агента', () => {
+  const src = readFileSync(new URL('../src/state.mjs', import.meta.url), 'utf8');
+  assert.match(src, /onExit:\s*\(code\)\s*=>\s*\{[\s\S]{0,800}?revokeProxyToken\(token\)/);
+  assert.doesNotMatch(src, /onExit:\s*\(code\)\s*=>\s*\{[\s\S]{0,800}?revokeProxyToken\(st\.proxyToken\)/);
 });
 
 // ---- диалоги и темы (state.mjs) ----

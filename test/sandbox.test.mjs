@@ -114,6 +114,24 @@ test('sandboxEnv: своя домашняя папка, без переменн�
   assert.equal(S.sandboxEnv({ PATH: '/node/bin' }, { home: '/h', nodeDir: '/node/bin' }).PATH, '/node/bin', 'без повтора');
 });
 
+test('sandboxEnv: адреса локального прокси ключей доходят в песочницу', () => {
+  const env = S.sandboxEnv({
+    PATH: '/node/bin',
+    GEMINI_API_KEY: 'proxy-token',
+    GOOGLE_GEMINI_BASE_URL: 'http://127.0.0.1:4321/api-key-proxy/google',
+    ANTHROPIC_BASE_URL: 'http://127.0.0.1:4321/api-key-proxy/anthropic/v1',
+    OPENAI_BASE_URL: 'http://127.0.0.1:4321/api-key-proxy/openai/v1',
+    QWEN_BASE_URL: 'http://127.0.0.1:4321/api-key-proxy/openrouter/v1',
+    API_KEY_PROXY: '1',
+  }, { home: '/h', nodeDir: '/node/bin' });
+  assert.equal(env.GEMINI_API_KEY, 'proxy-token');
+  assert.match(env.GOOGLE_GEMINI_BASE_URL, /^http:\/\/127\.0\.0\.1:4321/);
+  assert.match(env.ANTHROPIC_BASE_URL, /^http:\/\/127\.0\.0\.1:4321/);
+  assert.match(env.OPENAI_BASE_URL, /^http:\/\/127\.0\.0\.1:4321/);
+  assert.match(env.QWEN_BASE_URL, /^http:\/\/127\.0\.0\.1:4321/);
+  assert.equal(env.API_KEY_PROXY, undefined);
+});
+
 test('sandboxEnv: идентичность и безопасные настройки git доходят в песочницу, опасные переменные — нет', () => {
   const env = S.sandboxEnv({
     PATH: '/node/bin',

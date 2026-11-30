@@ -2,6 +2,7 @@
 import { ADMIN_ID, IDLE_MINUTES, IDLE_MS, LEVEL_KEYS, MAX_AGENTS, db, langOf, levelName, log, pending, say } from './ctx.mjs';
 import { positiveEnv } from './app.mjs';
 import { availableCommandNames } from './acp.mjs';
+import { proxySession, revokeProxyToken } from './apiKeyProxy.mjs';
 import { grokError, t } from './i18n.mjs';
 import { canUseEngine, modelAllowed, parseJson } from './access.mjs';
 import { actualModelFromUpdate, DEFAULT_ENGINE, ENGINES, createAgent, engineCommand, engineMode, getEngine, modeAllowed, resolveEngine } from './engines.mjs';
@@ -12,7 +13,7 @@ import { replyKeyboardKey, replyKeyboardOffKey } from './uiReply.mjs';
 
 export const STATE_FIELDS = Object.freeze([
   'userId', 'chatId', 'topic', 'threadId', 'to',
-  'agent', 'engine', 'project', 'resumeId', 'requestId',
+  'agent', 'engine', 'project', 'resumeId', 'requestId', 'proxyToken',
   'busy', 'lastActive', 'queued', 'receiving', 'rawCommand',
   'pendingInput', 'stopTimer', 'turnId', 'uploadGroup', 'swallowUntil',
   'onUpdate', 'perms', 'xreqs', 'suppress', 'gitBusy',
@@ -269,6 +270,8 @@ export function endAgent(st, reason) {
   st.resumeId = keep ? (st.agent.sessionId ?? st.resumeId) : null;
   if (st.topic && !keep) db.saveTopic(st.userId, st.topic, { acpSessionId: '' }); // '' — сессии нет (null не затирает)
   db.endSession(st.agent.dbSessionId, reason);
+  revokeProxyToken(st.proxyToken);
+  st.proxyToken = null;
   st.agent.close();
   st.agent = null;
 }
@@ -421,12 +424,23 @@ async function startAgent(st, { resume } = {}) {
   reserveSlot(st);
   const engine = engineOf(st);
   const allowed = modeFor(st.userId, engine);
-  const a = createAgent(engine, {
+  let proxy;
+  try {
+    proxy = proxySession(engine, { who: { userId: st.userId } });
+  } catch (e) {
+    log('⚠️ токен прокси ключей API не выдан — агент не запущен | пользователь', st.userId, '| причина', e.message);
+    throw new ProjectError(t('state.proxyFail', langOf(st.userId), { engine: engine.label }), { cause: e });
+  }
+  let a;
+  let token = null;
+  try {
+    a = createAgent(engine, {
     cwd,
     wrap: sandboxFor(st, cwd, engine),
     extraEnv: agentGitEnv(st.userId),
     // уровень доступа — и в окружение процесса (у OpenCode права задаются конфигом, а не режимом сессии)
-    who: { userId: st.userId, admin: isAdmin(st.userId), level: db.getUser(st.userId)?.level },
+      who: { userId: st.userId, admin: isAdmin(st.userId), level: db.getUser(st.userId)?.level },
+    proxy,
     onUpdate: (u) => {
       // собственные команды агента («/compact» у Claude Code) — приходят и во время запуска; по ним бот отличает
       // команду агента от опечатки в команде бота
@@ -466,15 +480,25 @@ async function startAgent(st, { resume } = {}) {
     onExit: (code) => {
       log(`${engine.label} завершился, код`, code, 'пользователь', st.userId);
       db.endSession(a.dbSessionId, `exit ${code}`);
+      revokeProxyToken(token);
+      if (st.proxyToken === token) st.proxyToken = null;
       if (st.agent === a) st.agent = null;
     },
   });
+  } catch (e) {
+    revokeProxyToken(proxy?.token);
+    throw e;
+  }
+  token = proxy?.token ?? null;
+  st.proxyToken = token;
   st.agent = a; // занимаем слот сразу, пока идёт запуск (~10 с), иначе лимит можно обойти параллельными запросами
   try {
     await a.init(allowed, { resume, timeoutMs: START_TIMEOUT_MS });
   } catch (e) {
     // процесс убили закрытием сессии во время запуска (endAgent уже снял st.agent) — это не ошибка агента
     const closedByUser = st.agent !== a;
+    revokeProxyToken(token);
+    if (st.proxyToken === token) st.proxyToken = null;
     a.close();
     if (st.agent === a) st.agent = null;
     if (closedByUser) throw new ClosedError();
@@ -486,6 +510,8 @@ async function startAgent(st, { resume } = {}) {
   }
   // сессию закрыли, пока шёл запуск, а init успел завершиться: не регистрируем её и гасим процесс
   if (st.agent !== a || a.closed) {
+    revokeProxyToken(token);
+    if (st.proxyToken === token) st.proxyToken = null;
     a.close();
     throw new ClosedError();
   }

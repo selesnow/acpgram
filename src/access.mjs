@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ADMIN_ID, db, langOf, log } from './ctx.mjs';
 import { checkCommand } from './acp.mjs';
+import { invalidateProxyCatalog, proxySession, revokeProxyToken } from './apiKeyProxy.mjs';
 import { DEFAULT_ENGINE, ENGINES, agentEnv, autoValue, brokenInSandbox, createAgent, engineCommand, engineVersion, isAuthError, isAvailable, parseCatalog, selectionRequest, setNeedsLogin } from './engines.mjs';
 import { t } from './i18n.mjs';
 
@@ -44,7 +45,7 @@ export const CATALOG_TTL_MS = 24 * 3600_000;
  */
 export function envSignature(env = process.env) {
   const names = Object.keys(env).filter((k) => /_API_KEY$/.test(k) && env[k]).sort();
-  return createHash('sha256').update(names.join('\n')).digest('hex').slice(0, 12);
+  return createHash('sha256').update([invalidateProxyCatalog(env), ...names].join('\n')).digest('hex').slice(0, 12);
 }
 
 /** Почему каталог придётся запросить заново (текст для лога); null — каталог свежий. */
@@ -116,29 +117,33 @@ export function probeCatalog(engine, timeoutMs = 120_000) {
   if (probes.has(engine.id)) return probes.get(engine.id);
   if (Date.now() - (probeFailedAt.get(engine.id) ?? 0) < PROBE_RETRY_MS) return Promise.reject(new Error('недавняя попытка не удалась, повтор позже'));
   const run = (async () => {
-    // who обязателен движкам с настройками в процессе агента (Qwen: QWEN_HOME и settings.json); каталог моделей общий
     const probeWho = engine.id === 'grok' ? { level: 'read' } : {};
     const probeHome = engine.id === 'grok' ? mkdtempSync(join(tmpdir(), 'acpgram-grok-probe-')) : null;
-    const a = createAgent(engine, {
-      cwd: tmpdir(),
-      who: probeWho,
-      extraEnv: probeHome ? { GROK_HOME: probeHome } : null,
-      onPermission: async () => ({ outcome: 'cancelled' }),
-    });
-    probeAgents.add(a);
+    let proxy = null;
+    let a = null;
     try {
+      proxy = proxySession(engine);
+      a = createAgent(engine, {
+        cwd: tmpdir(),
+        who: probeWho,
+        extraEnv: probeHome ? { GROK_HOME: probeHome } : null,
+        proxy,
+        onPermission: async () => ({ outcome: 'cancelled' }),
+      });
+      probeAgents.add(a);
       const res = await a.init(null, { timeoutMs });
       probeFailedAt.delete(engine.id);
       setNeedsLogin(engine.id, false);
       return saveCatalog(engine, res, await modelMeta(engine));
     } catch (e) {
       probeFailedAt.set(engine.id, Date.now());
-      setNeedsLogin(engine.id, isAuthError(e)); // нужен вход или ключ API — движок виден, но с предупреждением в /engine
+      setNeedsLogin(engine.id, isAuthError(e));
       throw e;
     } finally {
-      a.close(); // завершает агента вместе с дочерними процессами — и при ответе, и при тайм-ауте
+      revokeProxyToken(proxy?.token);
+      a?.close();
       if (probeHome) rmSync(probeHome, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
-      probeAgents.delete(a);
+      if (a) probeAgents.delete(a);
       probes.delete(engine.id);
     }
   })();

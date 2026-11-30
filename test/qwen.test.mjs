@@ -230,6 +230,28 @@ test('qwenProcessEnv: QWEN_MODELS имеет приоритет и обновл�
   }
 });
 
+test('qwenProcessEnv: в proxy-режиме settings и окружение используют токен и адрес прокси', () => {
+  const base = temp();
+  try {
+    const proxy = { baseUrl: 'http://127.0.0.1:4321/api-key-proxy/openrouter/v1', token: 'proxy-token', provider: 'openrouter' };
+    const env = qwenProcessEnv({ userId: 12 }, { OPENROUTER_API_KEY: 'real-key' }, base, proxy);
+    const settings = JSON.parse(readFileSync(join(env.QWEN_HOME, 'settings.json'), 'utf8'));
+    assert.equal(env.OPENAI_API_KEY, 'proxy-token');
+    assert.equal(env.OPENAI_BASE_URL, proxy.baseUrl);
+    assert.equal(settings.modelProviders.openai[0].baseUrl, proxy.baseUrl);
+    assert.equal(settings.modelProviders.openai[0].envKey, 'OPENAI_API_KEY');
+    assert.deepEqual(settings.modelProviders.openai.map((m) => m.id), DEFAULT_QWEN_MODELS.map((m) => m.id));
+    assert.equal(JSON.stringify(settings).includes('real-key'), false);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('ENGINES.qwen.processEnv: прокси передаётся в qwenProcessEnv', () => {
+  const src = readFileSync(new URL('../src/engines.mjs', import.meta.url), 'utf8');
+  assert.match(src, /processEnv:\s*\(who,\s*proxy\)\s*=>\s*qwenProcessEnv\(who,\s*process\.env,\s*DATA_DIR,\s*proxy\)/);
+});
+
 test('parseCatalog Qwen: модели и режим из configOptions, «Авто» вне списка, уровня рассуждений нет', () => {
   const res = {
     configOptions: [

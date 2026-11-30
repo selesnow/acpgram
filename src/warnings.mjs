@@ -1,4 +1,5 @@
 import { ENV_PATH } from './app.mjs';
+import { proxyEnabled } from './apiKeyProxy.mjs';
 import { ADMIN_ID, db, langOf, log, say } from './ctx.mjs';
 import { t } from './i18n.mjs';
 import { envAclRisk } from './protect.mjs';
@@ -23,12 +24,13 @@ export function maybeNotifySafety({
   adminSandbox = ADMIN_SANDBOX,
   personalWorkspaces = USER_WORKSPACES,
   aclRisk = envAclRisk(ENV_PATH),
+  proxy = proxyEnabled(process.env),
   lang = langOf(ADMIN_ID),
   send = (text) => say(ADMIN_ID, text),
 } = {}) {
   const raw = parse(database.getSetting(KEY));
   const seen = Array.isArray(raw) ? raw.filter((id) => SAFETY_WARNING_IDS.includes(id)) : [];
-  const ids = safetyWarningIds({ sandbox, activeUsers, adminSandbox, personalWorkspaces, aclRisk });
+  const ids = safetyWarningIds({ sandbox, activeUsers, adminSandbox, personalWorkspaces, aclRisk, proxy });
   const fresh = newWarningIds(ids, seen);
   if (!fresh.length) return [];
   database.setSetting(KEY, JSON.stringify([...new Set([...seen, ...fresh])]));

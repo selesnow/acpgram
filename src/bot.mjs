@@ -1,6 +1,7 @@
 // Telegram-интерфейс к AI-агентам разработки (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode) через ACP.
 // Доступ: главный администратор (ALLOWED_USER_ID) и сотрудники, которым он выдал доступ. Остальным бот не отвечает,
 // кроме запроса доступа администратору.
+import { closeApiKeyProxy, proxyBlockedEngineIds, proxyEnabled, startApiKeyProxy } from './apiKeyProxy.mjs';
 import { DEFAULT_ENGINE, agentEnv, checkEngines, isRequired, setAvailability, setSandboxBroken } from './engines.mjs';
 import { SANDBOX, checkInSandbox, probeSandbox } from './sandbox.mjs';
 import { choiceName, effectiveSelection, killProbes, refreshCatalogs } from './access.mjs';
@@ -200,11 +201,25 @@ async function main() {
     logError('AGENT_SANDBOX=bwrap: задайте PROJECTS_ROOT — без корня сотрудник может выбрать проектом любую папку сервера');
     process.exit(1);
   }
-  // все движки проверяем параллельно; без движка по умолчанию (DEFAULT_ENGINE) бот не запускается, остальные — по возможности
+  if (proxyEnabled(process.env)) {
+    try {
+      await startApiKeyProxy({ env: process.env, log });
+      log('API_KEY_PROXY=1: реальные ключи провайдеров агентам не передаются');
+    } catch (e) {
+      logError(`API_KEY_PROXY=1: прокси ключей API не запущен: ${e.message}`);
+      process.exit(1);
+    }
+  }
+  const blocked = proxyBlockedEngineIds(process.env);
+  if (blocked.includes(DEFAULT_ENGINE)) {
+    logError(`API_KEY_PROXY=1: движок по умолчанию ${DEFAULT_ENGINE} не поддерживает прокси ключей API`);
+    process.exit(1);
+  }
+  if (blocked.length) log(`API_KEY_PROXY=1: движки без прокси ключей API недоступны: ${blocked.join(', ')}`);
   const asked = process.env.DEFAULT_ENGINE?.trim().toLowerCase();
   if (asked && asked !== DEFAULT_ENGINE) log(asked === 'grok' ? `⚠️ DEFAULT_ENGINE=grok не поддерживается: Grok выдаётся только через /engine, используется ${DEFAULT_ENGINE}` : `⚠️ DEFAULT_ENGINE=${asked} не распознан (gemini | claude | agy | codex | opencode | qwen), используется ${DEFAULT_ENGINE}`);
   const checks = await checkEngines();
-  setAvailability(checks);
+  setAvailability(checks, blocked);
   for (const r of checks) {
     const { engine: e, command } = r;
     if (r.ok) log(`${e.label} ${r.version} | ${command}`);
@@ -333,6 +348,7 @@ function shutdown() {
   setSyncKill();
   shutdownAll('shutdown');
   killProbes();
+  void closeApiKeyProxy();
   db.close();
 }
 // SIGBREAK / SIGHUP — так Windows останавливает консольную программу (служба nssm, закрытие окна)

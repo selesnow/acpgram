@@ -298,8 +298,10 @@ The bot's `.env` and database, the home folder of the bot's account, other peopl
 What the sandbox does not do:
 
 - it does not limit the network: the agent needs to reach the models, so it can also reach services on the server itself and in the local network;
-- it does not hide the engine's API keys: they are passed to the agent in its environment and a teammate can ask to see them — set a spending limit on the key at the provider;
+- it does not hide the engine's API keys unless `API_KEY_PROXY=1` is enabled: they are passed to the agent in its environment and a teammate can ask to see them — set a spending limit on the key at the provider;
 - it does not limit disk, memory or CPU.
+
+With `API_KEY_PROXY=1` the bot starts a local proxy on `127.0.0.1` and the agent receives a short-lived token instead of the real key. Gemini CLI, Claude Code, Antigravity CLI, Codex and Qwen Code are supported; Grok and OpenCode are unavailable in this mode. If the proxy fails to start, the bot does not start — there is no direct provider request with the real key. Qwen Code settings also point to the proxy.
 
 > Without the sandbox an agent mode limits what the agent does, but does **not isolate** it: the agent runs with the rights of the account the bot runs under. The project folder is where it starts, not a jail. All users share the API keys and quotas. The agent process does not get the bot token, and of the API keys only those of its own engine (Claude Code — `ANTHROPIC_API_KEY`, Codex — `OPENAI_API_KEY`, Gemini CLI and Antigravity — the Google keys, Grok — `XAI_API_KEY`, OpenCode — all of them), but the agent can still read files on disk, including the bot's `.env`. Give the "Full" level (Claude Code `bypassPermissions`) deliberately.
 
@@ -313,6 +315,7 @@ What the sandbox does not do:
 | `AGENT_SANDBOX` | no | `bwrap` — agent sandbox (Linux only, needs the `bubblewrap` package): a teammate's agent sees only their projects folder, their files and their own home folder. See "Agent sandbox" |
 | `ADMIN_SANDBOX` | no | `1` — sandbox the administrator too in folders inside `PROJECTS_ROOT` (only with `AGENT_SANDBOX=bwrap`; off by default) |
 | `AGENT_ENV_HIDE`, `AGENT_ENV_PASS` | no | extra environment variables to hide from the agent or, respectively, to pass through (comma-separated lists) |
+| `API_KEY_PROXY` | no | `1` — local API key proxy: the agent receives a short-lived token instead of the real key. Gemini, Claude, Antigravity, Codex and Qwen are supported; Grok and OpenCode are unavailable. The bot does not start if the proxy fails |
 | `SANDBOX_RO_PATHS` | no | extra folders the sandbox can read (separated by `:`), e.g. where an engine is installed if it does not start in the sandbox |
 | `BWRAP_COMMAND` | no | path to `bwrap` if it is not in `PATH` |
 | `NSSM_PATH` | no | full path to `nssm.exe` (Windows only): used to install and restart the service when nssm is not in `PATH`; otherwise the bot looks for the private `bin\nssm.exe` and `PATH` |

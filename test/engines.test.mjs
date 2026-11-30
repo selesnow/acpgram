@@ -551,6 +551,36 @@ test('agentEnv: AGENT_ENV_HIDE и AGENT_ENV_PASS задают исключени
   assert.deepEqual(agentEnv(ENGINES.gemini, env), { PLANFIX_API_KEY: 'pf' });
 });
 
+test('agentEnv: при API_KEY_PROXY ключи провайдеров не доходят ни к какому движку', () => {
+  const env = { PATH: '/bin', API_KEY_PROXY: '1', GEMINI_API_KEY: 'g-key', OPENAI_API_KEY: 'o-key', XAI_API_KEY: 'x-key' };
+  assert.deepEqual(agentEnv(ENGINES.gemini, env), { PATH: '/bin', API_KEY_PROXY: '1' });
+  assert.deepEqual(agentEnv(ENGINES.agy, env), { PATH: '/bin', API_KEY_PROXY: '1' });
+  assert.deepEqual(agentEnv(ENGINES.opencode, env), { PATH: '/bin', API_KEY_PROXY: '1' });
+});
+
+test('createAgent: в proxy-режиме агент получает токен прокси, а не реальный ключ', () => {
+  const savedProxy = process.env.API_KEY_PROXY;
+  const savedKey = process.env.GEMINI_API_KEY;
+  process.env.API_KEY_PROXY = '1';
+  process.env.GEMINI_API_KEY = 'real-key';
+  const base = 'http://127.0.0.1:4321/api-key-proxy/google';
+  try {
+    const proxy = { token: 'proxy-token', env: { GEMINI_API_KEY: 'proxy-token', GOOGLE_GEMINI_BASE_URL: base } };
+    const a = createAgent(ENGINES.gemini, { cwd: process.cwd(), proxy });
+    const agy = createAgent(ENGINES.agy, { cwd: process.cwd(), proxy });
+    for (const agent of [a, agy]) {
+      assert.equal(agent.env.GEMINI_API_KEY, 'proxy-token');
+      assert.equal(agent.env.GOOGLE_GEMINI_BASE_URL, base);
+      assert.equal(agent.env.ANTHROPIC_API_KEY, undefined);
+    }
+  } finally {
+    if (savedProxy === undefined) delete process.env.API_KEY_PROXY;
+    else process.env.API_KEY_PROXY = savedProxy;
+    if (savedKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = savedKey;
+  }
+});
+
 test('createAgent: процесс агента не видит токен бота и чужие ключи, свои — видит', async () => {
   const saved = { ...process.env };
   Object.assign(process.env, { TELEGRAM_BOT_TOKEN: 'bot-token', ANTHROPIC_API_KEY: 'a-key', GEMINI_API_KEY: 'g-key' });

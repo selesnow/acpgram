@@ -35,3 +35,23 @@ test('maybeNotifySafety: новые предупреждения уходят о
   db.close();
   rmSync(home, { recursive: true, force: true });
 });
+
+test('maybeNotifySafety: proxy-режим без песочницы получает отдельное предупреждение', () => {
+  const settings = new Map();
+  const database = {
+    getSetting: (key) => settings.get(key) ?? null,
+    setSetting: (key, value) => settings.set(key, value),
+  };
+  const ids = maybeNotifySafety({
+    database,
+    sandbox: false,
+    activeUsers: true,
+    adminSandbox: true,
+    personalWorkspaces: true,
+    aclRisk: false,
+    proxy: true,
+    lang: 'ru',
+    send: () => {},
+  });
+  assert.deepEqual(ids, ['noSandbox', 'apiProxyNoSandbox']);
+});
