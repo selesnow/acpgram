@@ -2,6 +2,7 @@
 // состояние репозитория проекта, «Получить», «Отправить», «Сохранить и отправить».
 // Токен вводится сообщением, которое не передаётся агенту и удаляется из чата; команды git с входом выполняет бот.
 import { db, langOf, log, say } from './ctx.mjs';
+import { ADV_ACTIONS, ADV_INPUTS, onAdvancedCallback, onAdvancedInput } from './gitAdvancedUi.mjs';
 import { canManageFiles } from './filesUi.mjs';
 import { fetchRepo, gitAvailable } from './git.mjs';
 import { accountsOf, findHost, hosts as allHosts, refreshAccounts } from './gitAccess.mjs';
@@ -67,6 +68,7 @@ async function gitView(st, lang = langOf(st.userId), { sync = false } = {}) {
     else lines.push(th(s.remote ? 'git.foreign' : 'git.noRemote', lang));
     // что изменено и какие есть ветки — можно смотреть без агента и без аккаунта
     rows.push([{ text: t('git.changesBtn', lang), callback_data: 'gt:ch:0' }, { text: t('git.branchesBtn', lang), callback_data: 'gt:br:0' }]);
+    rows.push([{ text: t('git.adv.btn', lang), callback_data: 'gt:adv:' }, { text: t('git.fetchBtn', lang), callback_data: 'gt:ft' }]);
   } else lines.push(th('git.noRepo', lang));
   // папку, которая ещё не связана с сервером, можно опубликовать: бот создаст для неё репозиторий
   const publishable = project && !repo?.state.remote ? await canPublish(st, project).catch(() => false) : false;
@@ -139,6 +141,30 @@ export async function onGitCallback(st, cb) {
   const h = { action, arg, pageStr, lang, ack, edit, view, cloneKeyPrefix: 'gt:k:' };
   // ---- свои серверы: только администратор ----
   if (['h', 'ha', 'hn', 'hd', 'hD'].includes(action)) return onHostCallback(st, h);
+  if (action === 'ft') {
+    await ack();
+    const project = projectOf(st);
+    const repo = project ? await repoOf(st, project) : null;
+    if (!repo?.account) {
+      const v = await gitView(st, lang);
+      return edit({ text: `${th('git.needAccount', lang, { host: repo?.host?.label ?? 'Git' })}\n\n${v.text}`, markup: v.markup });
+    }
+    const lock = acquireGitLock(st, project);
+    if (!lock) return edit({ text: t('git.busy', lang) });
+    let note;
+    try {
+      await fetchRepo(project, gitNetOpts(st, project, repo));
+      note = t('git.fetchDone', lang);
+    } catch (e) {
+      note = failText(e, lang, repo.host, errorRootOf(st.userId));
+    } finally {
+      releaseGitLock(st, lock);
+    }
+    const v = await gitView(st, lang);
+    return edit({ text: `${note}\n\n${v.text}`, markup: v.markup });
+  }
+  // расширенные возможности Git
+  if (ADV_ACTIONS.includes(action)) return onAdvancedCallback(st, { action, arg, pageStr, lang, ack, edit, project: projectOf(st), view });
   // экраны «Изменения» и «Ветки» — gitRepoUi
   if (REPO_ACTIONS.includes(action)) return onRepoCallback(st, { action, arg, lang, ack, edit, project: projectOf(st) });
   // «Опубликовать проект» и «Запрос на слияние» — gitPublishUi
@@ -149,7 +175,7 @@ export async function onGitCallback(st, cb) {
   h.account = account;
   try {
     // ---- аккаунты ----
-    if (['c', 'dv', 'a', 'd', 'D'].includes(action)) return onAccountCallback(st, h);
+    if (['c', 'dv', 'a', 'd', 'D', 'rt'].includes(action)) return onAccountCallback(st, h);
     // ---- клонирование ----
     if (['cl', 'r', 's', 'k'].includes(action)) return onCloneCallback(st, h);
     // ---- репозиторий проекта ----
@@ -169,7 +195,7 @@ export async function onGitCallback(st, cb) {
  */
 export async function onGitInput(st, text, { messageId, now = Date.now() } = {}) {
   const wait = st.pendingInput;
-  if (!pendingKindMatches(wait, ['gitToken', 'gitSearch', 'gitMessage', 'gitHostUrl', 'gitHostName', 'gitBranch', ...PUBLISH_INPUTS])) return false;
+  if (!pendingKindMatches(wait, ['gitToken', 'gitSearch', 'gitMessage', 'gitHostUrl', 'gitHostName', 'gitBranch', ...ADV_INPUTS, ...PUBLISH_INPUTS])) return false;
   const lang = langOf(st.userId);
   await freshen(st);
   const expired = isPendingExpired(wait, now);
@@ -181,6 +207,7 @@ export async function onGitInput(st, text, { messageId, now = Date.now() } = {})
   clearPendingInput(st);
   if (expired) return false; // адрес сервера, строка поиска и описание изменений — не секреты: позже это обычный запрос агенту
   if (wait.kind === 'gitBranch') return onBranchInput(st, text, { wait, now, lang, project: projectOf(st) });
+  if (pendingKindMatches(wait, ADV_INPUTS)) return onAdvancedInput(st, text, { wait, now, lang, send, project: projectOf(st), view });
   if (pendingKindMatches(wait, PUBLISH_INPUTS)) return onPublishInput(st, text, { wait, now, lang, send, project: projectOf(st), view });
   // свои серверы: адрес нового сервера или новое название — только от администратора
   if (pendingKindMatches(wait, ['gitHostUrl', 'gitHostName'])) return onHostInput(st, text, { wait, now, lang, send });

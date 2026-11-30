@@ -18,7 +18,7 @@ export const STATE_FIELDS = Object.freeze([
   'pendingInput', 'stopTimer', 'turnId', 'uploadGroup', 'swallowUntil',
   'onUpdate', 'perms', 'xreqs', 'suppress', 'gitBusy',
   'asks', 'replaces', 'gitKeys',
-  'gitDevice', 'gitMr', 'gitPublish', 'gitRepos',
+  'gitDevice', 'gitMr', 'gitPublish', 'gitRepos', 'gitAdv',
 ]);
 
 export const AGENT_FIELDS = Object.freeze([

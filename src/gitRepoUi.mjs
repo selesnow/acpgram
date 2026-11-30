@@ -48,6 +48,7 @@ async function changesView(st, project, repo, opts, page, lang) {
   if (s.upstream && s.behind) commits.push({ text: t('git.ch.in', lang, { n: s.behind }), callback_data: 'gt:cm:i' });
   if (commits.length) rows.push(commits);
   if (files.length && canManageFiles(st.userId)) rows.push([{ text: t('git.da.btn', lang), callback_data: 'gt:da' }]);
+  rows.push([{ text: t('git.adv.commitBtn', lang), callback_data: 'gt:adv:c' }]);
   rows.push([{ text: t('btn.back', lang), callback_data: 'gt:v' }]);
   return { text: `${head}\n\n${body}`, markup: { inline_keyboard: rows } };
 }
@@ -75,6 +76,7 @@ async function branchesView(st, project, repo, opts, net, page, lang, { sync = f
   const rows = branches.slice(current * PAGE, (current + 1) * PAGE).map((b) => [{ text: btnText(`${b.current ? '✓' : b.local ? '🌿' : '☁️'} ${b.name}`), callback_data: `gt:bs:${remember(st, { branch: b.name })}` }]);
   rows.push(...pageNav(current, pages, (p) => `gt:br:${p}`));
   if (canManageFiles(st.userId)) rows.push([{ text: t('git.br.new', lang), callback_data: 'gt:bn' }]);
+  rows.push([{ text: t('git.br.manage', lang), callback_data: 'gt:adv:b' }]);
   rows.push([{ text: t('btn.back', lang), callback_data: 'gt:v' }]);
   return { text: th('git.br.head', lang, { branch: hCode(currentBranch ?? '—') }), markup: { inline_keyboard: rows } };
 }

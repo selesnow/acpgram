@@ -93,8 +93,16 @@ export async function onAccountCallback(st, h) {
     const text = th(action === 'd' ? 'git.disconnectAsk' : 'git.accCard', lang, { host: host.label, login: account.login, name: account.name ?? '', email: hCode(account.email ?? '—'), date: fmtDate(account.expires_at, lang) });
     const rows = action === 'd'
       ? [[{ text: t('git.disconnect', lang), callback_data: `gt:D:${host.id}` }, { text: t('btn.cancel', lang), callback_data: `gt:a:${host.id}` }]]
-      : [[{ text: t('git.disconnect', lang), callback_data: `gt:d:${host.id}` }], [{ text: t('btn.back', lang), callback_data: 'gt:v' }]];
+      : [[{ text: t('git.refreshToken', lang), callback_data: `gt:rt:${host.id}` }], [{ text: t('git.disconnect', lang), callback_data: `gt:d:${host.id}` }], [{ text: t('btn.back', lang), callback_data: 'gt:v' }]];
     return edit({ text, markup: { inline_keyboard: rows } });
+  }
+  if (action === 'rt' && host && account) {
+    await ack();
+    setPendingInput(st, 'gitToken', { host: host.id, replace: true });
+    const byCode = deviceLogin(host);
+    const text = th('git.tokenRefreshAsk', lang, { host: host.label, url: host.tokenUrl, scopes: hCode(host.scopes) }) + (byCode ? `\n\n${th('git.dv.or', lang)}` : '');
+    const rows = [...(byCode ? [[{ text: t('git.dv.btn', lang), callback_data: `gt:dv:${host.id}`, style: 'success' }]] : []), [{ text: t('btn.cancel', lang), callback_data: 'gt:x' }]];
+    return say(st.to, text, { ...HTML, reply_markup: { inline_keyboard: rows } });
   }
   if (action === 'D' && account) {
     db.deleteGitAccount(st.userId, host.id);
@@ -124,6 +132,6 @@ export async function onTokenInput(st, text, h) {
     return (await say(st.to, textFail, { reply_markup: cancelRow('gt', lang) }), true); // ожидание остаётся: можно прислать ещё раз
   }
   clearPendingInput(st);
-  await finishConnect(st, host, { token }, profile, lang, send, 'git.connected', view);
+  await finishConnect(st, host, { token }, profile, lang, send, wait.replace ? 'git.tokenUpdated' : 'git.connected', view);
   return true;
 }

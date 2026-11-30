@@ -77,3 +77,66 @@ export async function openMergeRequest(host, token, remote, { branch, target, ti
   const { data } = await api(host, token, `${ref}/pulls`, { ...opts, body: { title, head: branch, base: target } });
   return { url: data.html_url, number: data.number, existed: false };
 }
+
+const MR_STATES = {
+  gitlab: { all: 'all', open: 'opened', opened: 'opened', closed: 'closed', merged: 'closed' },
+  github: { all: 'all', open: 'open', opened: 'open', closed: 'closed', merged: 'closed' },
+};
+
+const mrState = (host, state) => {
+  const key = String(state ?? 'all').toLowerCase();
+  return MR_STATES[host.kind]?.[key] ?? key;
+};
+
+const mrLimit = (limit) => {
+  const n = Number(limit);
+  return Number.isFinite(n) ? Math.min(50, Math.max(1, Math.trunc(n))) : 20;
+};
+
+export async function listMergeRequests(host, token, remote, { state = 'all', limit = 20 } = {}, opts = {}) {
+  const ref = projectRef(host, remote);
+  const query = `state=${mrState(host, state)}&per_page=${mrLimit(limit)}`;
+  const path = host.kind === 'gitlab' ? `${ref}/merge_requests?${query}&order_by=updated_at&sort=desc` : `${ref}/pulls?${query}&sort=updated&direction=desc`;
+  const { data } = await api(host, token, path, opts);
+  if (!Array.isArray(data)) return [];
+  if (host.kind === 'gitlab') {
+    return data.map((mr) => ({
+      number: mr.iid ?? null,
+      title: mr.title ?? null,
+      state: mr.state ?? null,
+      draft: Boolean(mr.draft),
+      author: mr.author?.username ?? null,
+      branch: mr.source_branch ?? null,
+      target: mr.target_branch ?? null,
+      url: mr.web_url ?? null,
+      mergedAt: mr.merged_at ?? null,
+      checks: mr.head_pipeline?.status ?? null,
+    }));
+  }
+  return data.map((pr) => ({
+    number: pr.number ?? null,
+    title: pr.title ?? null,
+    state: pr.state === 'open' ? 'open' : pr.merged_at ? 'merged' : 'closed',
+    draft: Boolean(pr.draft),
+    author: pr.user?.login ?? null,
+    branch: pr.head?.ref ?? null,
+    target: pr.base?.ref ?? null,
+    url: pr.html_url ?? null,
+    mergedAt: pr.merged_at ?? null,
+    checks: null,
+  }));
+}
+
+export async function mergeRequestStatus(host, token, remote, number, opts = {}) {
+  if (!Number.isInteger(number) || number <= 0) throw new TypeError('number must be a positive integer');
+  const ref = projectRef(host, remote);
+  if (host.kind === 'gitlab') {
+    const { data } = await api(host, token, `${ref}/merge_requests/${number}`, opts);
+    const state = data?.state ?? null;
+    return { number, state, merged: state === 'merged', checks: data?.head_pipeline?.status ?? null };
+  }
+  const { data } = await api(host, token, `${ref}/pulls/${number}`, opts);
+  const merged = Boolean(data?.merged) || (data?.state === 'closed' && Boolean(data?.merged_at));
+  const checks = await api(host, token, `${ref}/commits/${encodeURIComponent(data?.head?.sha ?? '')}/status`, opts).then((r) => r.data?.state ?? null, () => null);
+  return { number, state: merged ? 'merged' : data?.state === 'open' ? 'open' : 'closed', merged, checks };
+}
