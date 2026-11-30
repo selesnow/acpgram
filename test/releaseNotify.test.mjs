@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { parseTargets } from '../.github/scripts/delete-telegram-messages.mjs';
 import { buildFacebookMessage, buildMessage, buildPayload, escapeHtml, facebookEnabled, parseNotes, resolveTargets } from '../.github/scripts/notify-release.mjs';
 
@@ -73,4 +74,10 @@ test('delete stale messages: parse targets', () => {
     { chatId: '-1005735853140', messageId: '12' }
   ]);
   assert.throws(() => parseTargets('@acpgram'), /Invalid DELETE_MESSAGES target/);
+});
+
+test('release workflow: notify job allows PR-based note cleanup', () => {
+  const yml = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
+  const notify = yml.split(/\n {2}notify:\n/)[1]?.split(/\n {2}installers:\n/)[0] ?? '';
+  assert.match(notify, /permissions:\r?\n\s+contents: write[^\n]*\r?\n\s+pull-requests: write/);
 });

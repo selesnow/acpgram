@@ -115,6 +115,7 @@ jobs:
     needs: release
     permissions:
       contents: write # allow the reusable workflow to clear release notes
+      pull-requests: write
     uses: ./.github/workflows/release-notify.yml # zizmor: ignore[self-repository]
     with:
       version: ${{ github.ref_name }}
