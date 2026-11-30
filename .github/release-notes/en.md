@@ -8,3 +8,4 @@
 - [skip] Qwen Code now receives the local proxy address in proxy mode, and OpenRouter requests use the correct `/api/v1/...` path.
 - [skip] Release checks no longer produce a false warning about direct GitHub changes after every sync.
 - [skip] Internal-only release tests are no longer copied into the public package, so CI no longer fails.
+- [skip] Release notes are now cleared through a pull request when repository rules block direct commits.
