@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { brotliCompressSync } from 'node:zlib';
 import {
-  DEFAULT_ENGINE, ENGINES, PROVIDER_KEYS, agentEnv, checkEngines, createAgent, engineCommand, engineMode, getEngine, grokAuthSource, grokHome, grokLaunch, grokProcessEnv, isAvailable, isRequired, modeAllowed, permissionOptions, resolveEngine, setAvailability, isAuthError, needsLogin, setNeedsLogin, opencodeConfig, opencodeGoogleKey, parseCatalog, parseOpencodeModels, vendorName,
+  DEFAULT_ENGINE, ENGINES, PROVIDER_KEYS, agentEnv, checkEngines, cleanupGrokHomeBins, createAgent, engineCommand, engineMode, getEngine, grokAuthSource, grokHome, grokLaunch, grokProcessEnv, isAvailable, isRequired, modeAllowed, permissionOptions, resolveEngine, setAvailability, isAuthError, needsLogin, setNeedsLogin, opencodeConfig, opencodeGoogleKey, parseCatalog, parseOpencodeModels, vendorName,
 } from '../src/engines.mjs';
 import { parseTool } from '../src/tools.mjs';
 
@@ -210,6 +211,66 @@ test('grokLaunch: если bin пакета не найден, остаётся 
     existsFile: (p) => p === npmCli,
     run: () => `${join(tmpdir(), 'grok-npm-root-test')}\n`,
   }), null);
+});
+
+test('grokLaunch: распаковывает один общий нативный бинарник из .br в data/bin и переиспользует его', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'acpgram-grok-bin-'));
+  try {
+    const root = join(tmp, 'npm-root');
+    const data = join(tmp, 'data');
+    const pkgDir = join(root, '@xai-official', 'grok');
+    const platBinDir = join(pkgDir, 'node_modules', '@xai-official', 'grok-win32-x64', 'bin');
+    const npmCli = join(tmp, 'npm-cli.js');
+    mkdirSync(platBinDir, { recursive: true });
+    writeFileSync(npmCli, '');
+    writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ version: '1.0.92' }));
+    writeFileSync(join(platBinDir, 'grok.exe.br'), brotliCompressSync(Buffer.from('fake-grok-binary')));
+
+    const deps = {
+      platform: 'win32',
+      arch: 'x64',
+      execPath: process.execPath,
+      env: { npm_execpath: npmCli },
+      base: data,
+      run: () => `${root}\n`,
+    };
+    const first = grokLaunch('grok', deps);
+    const expected = join(data, 'bin', 'grok-1.0.92.exe');
+    assert.deepEqual(first, { command: expected, args: [], noShell: true });
+    assert.equal(readFileSync(expected, 'utf8'), 'fake-grok-binary');
+
+    // Повторный вызов переиспользует уже распакованный файл без .br
+    rmSync(join(platBinDir, 'grok.exe.br'));
+    writeFileSync(join(platBinDir, 'grok.exe'), 'ignored');
+    const second = grokLaunch('grok', deps);
+    assert.deepEqual(second, { command: expected, args: [], noShell: true });
+    assert.equal(readFileSync(expected, 'utf8'), 'fake-grok-binary');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('cleanupGrokHomeBins: удаляет только .grok/bin и не трогает сессии и auth.json', () => {
+  const base = mkdtempSync(join(tmpdir(), 'acpgram-grok-clean-'));
+  try {
+    const user1 = join(base, 'homes', '101', '.grok');
+    const user2 = join(base, 'homes', '202', '.grok');
+    mkdirSync(join(user1, 'bin'), { recursive: true });
+    mkdirSync(join(user1, 'sessions'), { recursive: true });
+    mkdirSync(join(user2, 'sessions'), { recursive: true });
+    writeFileSync(join(user1, 'bin', 'grok.exe'), 'x');
+    writeFileSync(join(user1, 'auth.json'), '{}');
+    writeFileSync(join(user1, 'sessions', 's1.json'), '{}');
+    writeFileSync(join(user2, 'sessions', 's2.json'), '{}');
+
+    assert.equal(cleanupGrokHomeBins(base), 1);
+    assert.equal(existsSync(join(user1, 'bin')), false);
+    assert.equal(existsSync(join(user1, 'auth.json')), true);
+    assert.equal(existsSync(join(user1, 'sessions', 's1.json')), true);
+    assert.equal(existsSync(join(user2, 'sessions', 's2.json')), true);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });
 
 test('createAgent: прямой запуск Grok не собирает cmd-строку', () => {
@@ -734,6 +795,7 @@ test('grokProcessEnv: каталог Grok создаётся отдельно д
     const env = grokProcessEnv({ userId: 7 }, base);
     assert.equal(env.GROK_HOME, join(base, 'homes', '7', '.grok'));
     assert.equal(env.GROK_DISABLE_AUTOUPDATER, '1');
+    assert.equal(env.GROK_MANAGED_BY_NPM, '1');
     assert.ok(existsSync(env.GROK_HOME));
     const probe = grokProcessEnv({}, base);
     assert.equal(probe.GROK_HOME, join(base, 'homes', '0', '.grok'));
