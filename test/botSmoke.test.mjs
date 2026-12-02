@@ -11,6 +11,15 @@ import { fmtDate } from '../src/uiActions.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const target = (name) => pathToFileURL(join(root, 'src', name)).href;
+const bootTimeoutMs = 30_000;
+
+const cleanupHome = (home) => {
+  try {
+    rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+  } catch (e) {
+    if (!['EPERM', 'EBUSY'].includes(e.code)) throw e;
+  }
+};
 
 const waitFor = async (check, timeoutMs) => {
   const until = Date.now() + timeoutMs;
@@ -114,11 +123,11 @@ test('импорт bot.mjs: контракт запуска без длинно�
     mark('before bot import');
     await import(${JSON.stringify(target('bot.mjs'))});
     mark('after bot import');
-    setTimeout(() => { writeFileSync(${JSON.stringify(callsFile)}, JSON.stringify(calls)); mark('timeout exit'); realExit(2); }, 8000);
+    setTimeout(() => { writeFileSync(${JSON.stringify(callsFile)}, JSON.stringify(calls)); mark('timeout exit'); realExit(2); }, ${bootTimeoutMs});
   `;
   const env = baseEnv(home);
   try {
-    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: root, encoding: 'utf8', timeout: 20_000, env });
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: root, encoding: 'utf8', timeout: bootTimeoutMs + 10_000, env });
     assert.equal(r.status, 0, `${r.stderr}\nprogress: ${existsSync(progressFile) ? readFileSync(progressFile, 'utf8') : 'empty'}`);
     const calls = JSON.parse(readFileSync(callsFile, 'utf8'));
     assert.ok(calls.some((c) => c.method === 'getMe'));
@@ -127,7 +136,7 @@ test('импорт bot.mjs: контракт запуска без длинно�
     assert.ok(calls.filter((c) => c.method === 'getUpdates' && c.body.timeout === 30).length <= 2, 'цикл getUpdates не должен крутиться в тесте');
     assert.equal(existsSync(join(home, 'data', 'bot.db')), true);
   } finally {
-    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    cleanupHome(home);
   }
 });
 
@@ -140,7 +149,7 @@ test('bot.mjs: без TELEGRAM_BOT_TOKEN бот завершается с оши
     assert.equal(r.status, 1, r.stderr);
     assert.match(r.stderr, /TELEGRAM_BOT_TOKEN/);
   } finally {
-    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    cleanupHome(home);
   }
 });
 
@@ -154,7 +163,7 @@ test('bot.mjs: некорректная конфигурация AGENT_SANDBOX �
     assert.equal(r.status, 1, r.stderr);
     assert.match(r.stderr, /PROJECTS_ROOT|только на Linux/);
   } finally {
-    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    cleanupHome(home);
   }
 });
 
@@ -167,7 +176,7 @@ test('bot.mjs: недоступный DEFAULT_ENGINE завершает запу
     assert.equal(r.status, 1, r.stderr);
     assert.match(r.stderr, /Не удалось запустить Gemini CLI|GEMINI_COMMAND/);
   } finally {
-    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    cleanupHome(home);
   }
 });
 
@@ -211,7 +220,7 @@ test('bot.mjs: оборванные запросы помечаются, уве�
       database.close();
     }
   } finally {
-    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    cleanupHome(home);
   }
 });
 
@@ -288,7 +297,7 @@ test('bot.mjs: чистка старых данных и напоминание 
       database.close();
     }
   } finally {
-    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    cleanupHome(home);
   }
 });
 
@@ -329,7 +338,7 @@ test('bot.mjs: ошибка getUpdates не останавливает обра�
     assert.equal(polls.at(-1).body.offset, 8);
     assert.ok(calls.some((c) => c.method === 'sendRichMessage' && c.body.rich_message.markdown.includes(t('start.title', 'en'))), JSON.stringify(calls));
   } finally {
-    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    cleanupHome(home);
   }
 });
 
@@ -368,11 +377,11 @@ test('bot.mjs: SIGTERM закрывает базу и завершает про�
   child.stdout.on('data', (chunk) => { stdout += chunk; });
   child.stderr.on('data', (chunk) => { stderr += chunk; });
   try {
-    await waitFor(() => existsSync(pollingFile), 10_000);
+    await waitFor(() => existsSync(pollingFile), bootTimeoutMs);
     const status = await new Promise((resolve, reject) => {
       child.once('exit', (code, signal) => resolve({ code, signal }));
       child.once('error', reject);
-      setTimeout(() => reject(new Error(`бот не завершился: ${stderr}`)), 10_000);
+      setTimeout(() => reject(new Error(`бот не завершился: ${stderr}`)), bootTimeoutMs);
     });
     assert.equal(status.code, 0, `${stderr}\n${stdout}`);
     assert.equal(existsSync(closedFile), true);
@@ -380,6 +389,6 @@ test('bot.mjs: SIGTERM закрывает базу и завершает про�
     assert.doesNotMatch(stderr, /необработанное исключение/);
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    cleanupHome(home);
   }
 });

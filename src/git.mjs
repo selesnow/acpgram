@@ -69,7 +69,10 @@ const SAFE_CONFIG = [
  */
 export function gitEnv({ identity = null, auth = [], base = process.env } = {}) {
   const env = { ...agentEnv({ apiKeys: [] }, base), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ASKPASS: '', GIT_EDITOR: 'true', GIT_PAGER: 'cat', LC_ALL: 'C' };
-  if (!IS_WIN) Object.assign(env, { GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1' });
+  // Где это безопасно, общий и системный конфиги не читаем: в песочнице общий конфиг лежит в папке, куда пишет агент.
+  // На Windows Git для Windows исторически хуже принимает NUL в GIT_CONFIG_GLOBAL, поэтому по умолчанию оставляем
+  // поведение как есть; GIT_ISOLATE_GLOBAL=1 включает изоляцию и на Windows (для серверов с локальным конфигом агента).
+  if (!IS_WIN || base.GIT_ISOLATE_GLOBAL === '1') Object.assign(env, { GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1' });
   if (identity?.name && identity?.email) {
     Object.assign(env, { GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email, GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email });
   }
@@ -153,10 +156,11 @@ export function runGit(args, { cwd, env = gitEnv(), wrap = null, timeoutMs = 120
 }
 
 const DENIED_CONFIG = (key) =>
-  ['core.sshcommand', 'core.askpass', 'gpg.program', 'core.alternaterefscommand'].includes(key) ||
+  ['core.sshcommand', 'core.askpass', 'gpg.program', 'core.alternaterefscommand', 'diff.external'].includes(key) ||
   key === 'include.path' ||
   /^includeif\..*\.path$/.test(key) ||
   /^remote\..+\.(uploadpack|receivepack)$/.test(key) ||
+  /^diff\..+\.(textconv|command)$/.test(key) ||
   (/^filter\./.test(key) && !key.startsWith('filter.lfs.'));
 
 const isFalse = (value) => /^(false|no|off|0)$/i.test(String(value).trim());
@@ -261,6 +265,16 @@ export async function pushRepo(cwd, opts = {}) {
   return runGit(['push', '-u', 'origin', 'HEAD'], { cwd, ...opts });
 }
 
+/** Делит подготовленные файлы на секретные: новые (skipped, уйдут в .gitignore) и уже отслеживаемые (tracked). */
+export function classifyStagedSecrets(staged) {
+  const secrets = staged.filter((f) => f.status !== 'D' && isSecretName(`/${f.name}`));
+  return {
+    secrets,
+    skipped: secrets.filter((f) => f.status === 'A').map((f) => f.name),
+    tracked: secrets.filter((f) => f.status !== 'A').map((f) => f.name),
+  };
+}
+
 /**
  * Коммитит все изменения, кроме файлов с секретами: их из коммита убирает, новые — дописывает в .gitignore.
  * @returns {Promise<{committed: boolean, skipped: string[], tracked: string[], ignoreWarning: boolean}>} committed —
@@ -275,9 +289,7 @@ export async function commitAll(cwd, message, opts = {}) {
     .split(/\r?\n/)
     .filter(Boolean)
     .map((l) => ({ status: l[0], name: l.split('\t').pop() }));
-  const secrets = staged.filter((f) => f.status !== 'D' && isSecretName(`/${f.name}`));
-  const skipped = secrets.filter((f) => f.status === 'A').map((f) => f.name);
-  const tracked = secrets.filter((f) => f.status !== 'A').map((f) => f.name);
+  const { secrets, skipped, tracked } = classifyStagedSecrets(staged);
   const ignored = [];
   let ignoreWarning = false;
   if (secrets.length) {

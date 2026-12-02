@@ -36,7 +36,8 @@ Object.assign(process.env, {
   GIT_CONFIG_VALUE_1: 'always',
 });
 
-const TOKEN = 'ghp_test0123456789secretTOKEN';
+const TOKEN = 'unit-test-access-a';
+const REFRESHED = 'unit-test-access-b';
 const sent = [];
 const apiCalls = [];
 const realFetch = globalThis.fetch;
@@ -45,7 +46,7 @@ globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   if (u.includes('api.github.com')) {
     apiCalls.push(u);
-    if (init.headers?.authorization !== `Bearer ${TOKEN}`) return { ok: false, status: 401, json: async () => ({}), headers: { get: () => null } };
+    if (![TOKEN, REFRESHED].includes(init.headers?.authorization?.replace(/^Bearer /, ''))) return { ok: false, status: 401, json: async () => ({}), headers: { get: () => null } };
     if (u.endsWith('/user')) return json({ login: 'ann-dev', name: 'Ann Dev', email: null, id: 42 }, { 'x-oauth-scopes': 'repo, workflow', 'github-authentication-token-expiration': '2027-03-01 00:00:00 UTC' });
     return json([{ full_name: 'acme/app', clone_url: REPO_URL, private: true }, { full_name: 'evil/x', clone_url: 'https://evil.example/x.git', private: false }]);
   }
@@ -397,6 +398,26 @@ test('/git: клонирование кнопкой, «Сохранить и о�
   await U.onGitCallback(ann, press(ANN, 'gt:pushf'));
   assert.deepEqual(take().map((c) => c.method), ['answerCallbackQuery']);
   ann.busy = false;
+});
+
+test('/git: gt:rt обновляет токен существующего аккаунта', needGit, async () => {
+  assert.equal(ctx.db.getGitAccount(ANN, 'github').token, TOKEN);
+  await U.onGitCallback(ann, press(ANN, 'gt:a:github'));
+  const card = take();
+  assert.ok(buttons(card).some((b) => b.callback_data === 'gt:rt:github'));
+
+  await U.onGitCallback(ann, press(ANN, 'gt:rt:github'));
+  assert.equal(ann.pendingInput.kind, 'gitToken');
+  assert.equal(ann.pendingInput.replace, true);
+  assert.match(texts(take()), /Обновить токен GitHub|токен/i);
+
+  assert.equal(await U.onGitInput(ann, `  ${REFRESHED} `, { messageId: 70 }), true);
+  const calls = take();
+  assert.ok(calls.some((c) => c.method === 'deleteMessage' && c.body.message_id === 70));
+  assert.match(texts(calls), /Токен для GitHub обновлён: ann-dev \(Ann Dev\)/);
+  assert.ok(!JSON.stringify(calls).includes(REFRESHED), 'новый токен не повторяется ботом');
+  assert.equal(ctx.db.getGitAccount(ANN, 'github').token, REFRESHED);
+  assert.equal(ann.pendingInput, null);
 });
 
 test('/git: у другого сотрудника — свои аккаунты и свой проект; отключение удаляет токен', needGit, async () => {

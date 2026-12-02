@@ -68,6 +68,21 @@ test('окружение git: без запроса пароля, только h
   assert.ok(net.hide.some((v) => String(v).includes(account.token)));
 });
 
+test('gitEnv: GIT_ISOLATE_GLOBAL=1 изолирует глобальный и системный конфиг на любой ОС', () => {
+  const base = { PATH: process.env.PATH, GIT_ISOLATE_GLOBAL: '1' };
+  const isolated = G.gitEnv({ base });
+  assert.equal(isolated.GIT_CONFIG_NOSYSTEM, '1');
+  assert.ok(isolated.GIT_CONFIG_GLOBAL, 'GIT_CONFIG_GLOBAL должен быть задан');
+  const auto = G.gitEnv({ base: { PATH: process.env.PATH } });
+  if (process.platform === 'win32') {
+    assert.equal(auto.GIT_CONFIG_GLOBAL, undefined, 'на Windows по умолчанию глобальный конфиг не изолируется');
+    assert.equal(auto.GIT_CONFIG_NOSYSTEM, undefined);
+  } else {
+    assert.ok(auto.GIT_CONFIG_GLOBAL, 'на Linux/macOS глобальный конфиг изолируется всегда');
+    assert.equal(auto.GIT_CONFIG_NOSYSTEM, '1');
+  }
+});
+
 test('assertPlainConfig: отклоняет команды, фильтры, include и отключённую проверку TLS, не показывая значения', needGit, async () => {
   const repo = join(home, 'config-repo');
   mkdirSync(repo);
@@ -78,6 +93,9 @@ test('assertPlainConfig: отклоняет команды, фильтры, incl
     ['include.path', 'C:\\secret\\evil.conf'],
     ['remote.origin.uploadpack', 'secret-uploadpack'],
     ['http.https://h/.sslVerify', 'false'],
+    ['diff.evil.textconv', 'secret-textconv'],
+    ['diff.evil.command', 'secret-command'],
+    ['diff.external', 'secret-external'],
   ];
   for (const [key, value] of bad) {
     await git(repo, 'config', '--local', key, value);
@@ -103,6 +121,7 @@ test('сетевые команды и коммит не выполняются 
   await assert.rejects(() => G.commitAll(repo, 'message', { env }), G.GitConfigError);
   await assert.rejects(() => I.switchBranch(repo, { name: 'main', local: true }, { env }), G.GitConfigError);
   await assert.rejects(() => I.createBranch(repo, 'feature', { env }), G.GitConfigError);
+  await assert.rejects(() => I.listBranches(repo, { env }), G.GitConfigError);
 });
 
 test('одна блокировка git на репозиторий между разными диалогами', () => {

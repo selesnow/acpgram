@@ -77,6 +77,7 @@ async function countLines(file) {
  * added / deleted — число строк (null, если неизвестно). total — сколько всего изменённых файлов (список обрезается).
  */
 export async function changedFiles(cwd, opts = {}) {
+  await assertPlainConfig(cwd, opts);
   const top = (await runGit(['rev-parse', '--show-toplevel'], { cwd, ...opts })).trim();
   const all = parseChanges(await runGit(['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd, ...opts }));
   // в репозитории без коммитов сравнивать не с чем — тогда без числа строк
@@ -94,11 +95,12 @@ export async function changedFiles(cwd, opts = {}) {
  * @param {{path: string, kind: string}} file запись из changedFiles (путь — от корня репозитория)
  */
 export async function fileDiff(cwd, file, opts = {}) {
+  await assertPlainConfig(cwd, opts);
   const top = (await runGit(['rev-parse', '--show-toplevel'], { cwd, ...opts })).trim();
   const base = { cwd: top, maxOut: 300_000, ...opts };
   const raw = file.kind === 'new'
-    ? await runGit(['diff', '--no-color', '--no-ext-diff', '--no-index', '--', '/dev/null', file.path], { ...base, okCodes: [0, 1] })
-    : await runGit(['diff', '--no-color', '--no-ext-diff', 'HEAD', '--', file.path], base);
+    ? await runGit(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-index', '--', '/dev/null', file.path], { ...base, okCodes: [0, 1] })
+    : await runGit(['diff', '--no-color', '--no-ext-diff', '--no-textconv', 'HEAD', '--', file.path], base);
   // «diff --git…», «index…» и подобные строки до первого «---» пользователю ничего не говорят
   const lines = raw.split(/\r?\n/);
   const start = lines.findIndex((l) => l.startsWith('--- ') || l.startsWith('Binary files') || l.startsWith('@@'));
@@ -111,6 +113,7 @@ export async function fileDiff(cwd, file, opts = {}) {
  * @returns {Promise<{hash: string, author: string, date: string, subject: string}[]>}
  */
 export async function commitList(cwd, dir, opts = {}, limit = 20) {
+  await assertPlainConfig(cwd, opts);
   const upstream = await runGit(['rev-parse', '--abbrev-ref', '@{u}'], { cwd, ...opts }).then((s) => s.trim(), () => null);
   if (!upstream && dir === 'in') return [];
   const range = !upstream ? 'HEAD' : dir === 'in' ? 'HEAD..@{u}' : '@{u}..HEAD';
@@ -122,26 +125,48 @@ export async function commitList(cwd, dir, opts = {}, limit = 20) {
 }
 
 /**
- * Ветки: локальные и ветки сервера (origin) одним списком — [{name, local, remote, date, current}], текущая первой,
- * дальше по дате последнего коммита.
+ * Ветки: локальные и ветки всех remote одним списком — [{name, local, remote, remoteName, date, upstream, current}],
+ * текущая первой, дальше по дате последнего коммита. Одноимённая ветка remote привязывается к локальной,
+ * если она указана в её upstream (или это origin у локальной ветки без upstream).
  */
 export async function listBranches(cwd, opts = {}) {
+  await assertPlainConfig(cwd, opts);
   const current = await runGit(['branch', '--show-current'], { cwd, ...opts }).then((s) => s.trim() || null, () => null);
-  const out = await runGit(['for-each-ref', '--format=%(refname)%09%(committerdate:iso-strict)', 'refs/heads', 'refs/remotes/origin'], { cwd, ...opts });
-  const map = new Map();
+  const out = await runGit(['for-each-ref', '--format=%(refname)%09%(committerdate:iso-strict)%09%(upstream:short)', 'refs/heads', 'refs/remotes'], { cwd, ...opts });
+  const locals = new Map();
+  const remotes = [];
   for (const line of out.split(/\r?\n/).filter(Boolean)) {
-    const [ref, date] = line.split('\t');
-    const local = ref.startsWith('refs/heads/');
-    const name = local ? ref.slice('refs/heads/'.length) : ref.slice('refs/remotes/origin/'.length);
+    const [ref, date, upstream = ''] = line.split('\t');
+    if (ref.startsWith('refs/heads/')) {
+      const name = ref.slice('refs/heads/'.length);
+      if (!name) continue;
+      locals.set(name, { name, local: true, remote: false, remoteName: null, date, upstream });
+      continue;
+    }
+    if (!ref.startsWith('refs/remotes/')) continue;
+    const rest = ref.slice('refs/remotes/'.length);
+    const cut = rest.indexOf('/');
+    if (cut < 1) continue;
+    const remoteName = rest.slice(0, cut);
+    const name = rest.slice(cut + 1);
     if (!name || name === 'HEAD') continue;
-    const b = map.get(name) ?? { name, local: false, remote: false, date: '' };
-    if (local) b.local = true;
-    else b.remote = true;
-    if (date > b.date) b.date = date;
-    map.set(name, b);
+    remotes.push({ name, local: false, remote: true, remoteName, date, upstream: '' });
   }
-  const list = [...map.values()].map((b) => ({ ...b, current: b.name === current }));
-  list.sort((a, b) => Number(b.current) - Number(a.current) || b.date.localeCompare(a.date) || a.name.localeCompare(b.name));
+  const separate = [];
+  for (const remote of remotes) {
+    const local = locals.get(remote.name);
+    const upstreamRemote = local?.upstream.split('/')[0] ?? '';
+    const same = local && (upstreamRemote === remote.remoteName || (!upstreamRemote && remote.remoteName === 'origin'));
+    if (!same) {
+      separate.push(remote);
+      continue;
+    }
+    local.remote = true;
+    local.remoteName = remote.remoteName;
+    if (remote.date > local.date) local.date = remote.date;
+  }
+  const list = [...locals.values(), ...separate].map((b) => ({ ...b, current: b.name === current }));
+  list.sort((a, b) => Number(b.current) - Number(a.current) || b.date.localeCompare(a.date) || a.name.localeCompare(b.name) || String(a.remoteName ?? '').localeCompare(String(b.remoteName ?? '')));
   return { current, branches: list };
 }
 
@@ -160,7 +185,9 @@ export async function switchBranch(cwd, branch, opts = {}) {
   if (!branch?.name || branch.name.startsWith('-')) throw new GitError('некорректное название ветки', { i18n: { key: 'err.gitBadBranch' } });
   await assertPlainConfig(cwd, opts);
   if (branch.local) return runGit(['switch', '--quiet', branch.name], { cwd, ...opts });
-  return runGit(['switch', '--quiet', '--track', `origin/${branch.name}`], { cwd, ...opts });
+  const remote = branch.remoteName ?? 'origin';
+  if (remote.startsWith('-') || !/^[A-Za-z0-9._-]+$/.test(remote)) throw new GitError('некорректное название remote', { i18n: { key: 'err.gitBadRemote' } });
+  return runGit(['switch', '--quiet', '--track', `${remote}/${branch.name}`], { cwd, ...opts });
 }
 
 /** Создаёт ветку от текущего коммита и переключается на неё (несохранённые изменения остаются в рабочей папке). */
