@@ -143,11 +143,15 @@ const submit = async (text) => {
 };
 
 const branchKey = async (name) => {
-  const list = await press('adv', 'b');
-  const key = buttons(list.view)
-    .find((b) => b.callback_data?.startsWith('gt:advb:c:') && b.text.includes(name))?.callback_data;
-  assert.ok(key, `в списке должна быть ветка ${name}`);
-  return key.slice('gt:advb:c:'.length);
+  let list = await press('adv', 'b');
+  for (let page = 0; ; page++) {
+    const key = buttons(list.view)
+      .find((b) => b.callback_data?.startsWith('gt:advb:c:') && b.text.includes(name))?.callback_data;
+    if (key) return key.slice('gt:advb:c:'.length);
+    if (!cbs(list.view).includes(`gt:advb:p:${page + 1}`)) break;
+    list = await press('advb', 'p', String(page + 1));
+  }
+  assert.fail(`в списке должна быть ветка ${name}`);
 };
 
 const remoteKey = async (name) => {
