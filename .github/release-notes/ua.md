@@ -1,2 +1,1 @@
-- [high] **Каталог моделей OpenCode оновлюється після зміни авторизації.** Після `opencode auth login` (наприклад, OpenCode Go/Zen) нові моделі з’являються в `/model`, а не залишаються прихованими застарілим кешем.
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
