@@ -5,8 +5,8 @@
 // - Администратору доступно всё.
 // - Каталог (список моделей и уровней рассуждений) присылает сам агент в ответе session/new; бот хранит его в settings.
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ADMIN_ID, db, langOf, log } from './ctx.mjs';
 import { checkCommand } from './acp.mjs';
@@ -40,12 +40,25 @@ export function getCatalog(engineId) {
 export const CATALOG_TTL_MS = 24 * 3600_000;
 
 /**
- * Отпечаток окружения агента: хэш отсортированных имён заданных переменных *_API_KEY (значения не читаются и не хранятся).
- * Модели движков вроде OpenCode зависят от набора ключей провайдеров, поэтому каталог, снятый с другим набором, устарел.
+ * Отпечаток окружения агента: хэш отсортированных имён заданных переменных *_API_KEY (значения не читаются и не хранятся)
+ * и, для OpenCode, хэш имён подключённых провайдеров из его auth-файла. Модели OpenCode зависят и от env-ключей, и от
+ * `opencode auth login` (OpenCode Go/Zen и др.), а auth в env не виден — без него свежий кэш мог скрывать новые модели.
  */
 export function envSignature(env = process.env) {
   const names = Object.keys(env).filter((k) => /_API_KEY$/.test(k) && env[k]).sort();
-  return createHash('sha256').update([invalidateProxyCatalog(env), ...names].join('\n')).digest('hex').slice(0, 12);
+  const parts = [invalidateProxyCatalog(env), ...names, `opencode-auth:${opencodeAuthSig(env)}`];
+  return createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 12);
+}
+
+function opencodeAuthSig(env = process.env) {
+  try {
+    const file = join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'opencode', 'auth.json');
+    const info = statSync(file);
+    const keys = Object.keys(parseJson(readFileSync(file, 'utf8'), {})).sort();
+    return createHash('sha256').update(`${info.mtimeMs}:${info.size}:${keys.join(',')}`).digest('hex').slice(0, 12);
+  } catch {
+    return 'none';
+  }
 }
 
 /** Почему каталог придётся запросить заново (текст для лога); null — каталог свежий. */
@@ -54,7 +67,7 @@ export function catalogStaleReason(catalog, version, now = Date.now(), sig = env
   const age = now - Date.parse(catalog.at);
   if (!(age >= 0 && age < CATALOG_TTL_MS)) return 'каталог старше суток';
   if ((catalog.version ?? null) !== (version ?? null)) return 'версия движка изменилась';
-  if ((catalog.envSig ?? null) !== sig) return 'изменился набор ключей API';
+  if ((catalog.envSig ?? null) !== sig) return 'изменилось окружение ключей/авторизаций';
   return null;
 }
 

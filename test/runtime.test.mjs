@@ -53,9 +53,9 @@ test('catalogFresh: свежий каталог той же версии дви�
   assert.equal(catalogFresh(cat(1, { version: undefined }), '1.2.3', now, 'sig1'), false, 'каталог до 1.16 — без версии');
   assert.equal(catalogFresh(cat(1, { models: [], efforts: [] }), '1.2.3', now, 'sig1'), false, 'пустой');
   assert.equal(catalogFresh(null, '1.2.3', now, 'sig1'), false);
-  assert.equal(catalogFresh(cat(1), '1.2.3', now, 'sig2'), false, 'изменился набор ключей API');
+  assert.equal(catalogFresh(cat(1), '1.2.3', now, 'sig2'), false, 'изменилось окружение ключей/авторизаций');
   assert.equal(catalogFresh(cat(1, { envSig: undefined }), '1.2.3', now, 'sig1'), false, 'каталог до 1.20.1 — без отпечатка ключей');
-  assert.match(catalogStaleReason(cat(1), '1.2.3', now, 'sig2'), /ключей/);
+  assert.match(catalogStaleReason(cat(1), '1.2.3', now, 'sig2'), /ключей|авторизац/);
   assert.equal(catalogStaleReason(cat(1), '1.2.3', now, 'sig1'), null);
 });
 
