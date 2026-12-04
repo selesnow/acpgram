@@ -23,9 +23,9 @@ function fakeEngine(id) {
     envVar: 'ACPGRAM_TEST_PROBE_CMD',
     defaultCommand: process.execPath,
     args: [PROBE],
-    processArgs: id === 'grok' ? (who) => {
+    processArgs: id === 'grok' ? (who, argv) => {
       grokProbeWho = who;
-      return { before: [], after: [] };
+      return argv;
     } : base.processArgs,
     modelMeta: base.modelMeta ? { ...base.modelMeta, args: [PROBE, 'meta'] } : base.modelMeta,
   };
@@ -84,7 +84,7 @@ test('probeCatalog: зонд Grok использует отдельный вре
   const envLog = messages(logPath).find((m) => m.grokHome !== undefined);
   assert.match(envLog?.grokHome ?? '', /acpgram-grok-probe-/);
   assert.deepEqual(grokProbeWho, { level: 'read' });
-  assert.deepEqual(ENGINES.grok.processArgs({ level: 'read' }).before, ['--tools', 'read_file,grep,list_dir', '--permission-mode', 'dontAsk']);
+  assert.deepEqual(ENGINES.grok.processArgs({ level: 'read' }, ['agent', 'stdio']), ['--tools', 'read_file,grep,list_dir', '--permission-mode', 'dontAsk', 'agent', 'stdio']);
   assert.equal(existsSync(join(home, 'homes', '0', '.grok', 'session_search.sqlite')), false);
   setNeedsLogin('grok', false);
 });

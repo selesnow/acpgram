@@ -23,9 +23,9 @@ export const STATE_FIELDS = Object.freeze([
 
 export const AGENT_FIELDS = Object.freeze([
   'quietStderr', 'quietStderrBlock', 'cwd', 'name', 'command',
-  'args', 'env', 'who', 'onPermission', 'onQuestion', 'onPlan', 'onUpdate', 'onExit',
+  'args', 'env', 'who', 'reverseRequests', 'onPermission', 'onQuestion', 'onPlan', 'onUpdate', 'onExit',
   'nextId', 'pending', 'sessionId', 'proc', 'closed',
-  'caps', '#finished', 'mode', 'lastUpdateAt', 'engine',
+  'caps', 'authMethods', '#finished', 'mode', 'lastUpdateAt', 'engine',
   'startedAt', 'ready', 'commands', 'lastCostTotal', 'lastModel',
   'applied', 'costBaseUnknown', 'dbSessionId', 'sessionRules', 'costSoFar',
   'resumeFailed', 'promptCount', 'noShell',

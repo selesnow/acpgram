@@ -49,7 +49,7 @@ test('canApprovePlan: read и неизвестный уровень не одо�
 
 test('AGENT_FIELDS: Contains every agent field used in the source', () => {
   const methods = new Set(['start', 'init', 'close', 'request', 'prompt', 'cancel']);
-  const filesWithAgents = ['acp.mjs', 'access.mjs', 'engines.mjs', 'state.mjs', 'turn.mjs'];
+  const filesWithAgents = ['acp.mjs', 'access.mjs', 'engines/core.mjs', 'state.mjs', 'turn.mjs'];
   const used = new Set();
   for (const name of filesWithAgents) {
     const text = source(name);

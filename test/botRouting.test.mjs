@@ -503,7 +503,7 @@ test('configureBotRouting: публичный handleUpdate работает на
 });
 
 test('/help: для Grok добавляется короткая справка по отличиям от TUI', async () => {
-  const { deps, calls } = depsFor({ engineOf: () => ({ id: 'grok' }) });
+  const { deps, calls } = depsFor({ engineOf: () => ({ id: 'grok', chatNoteKey: 'grok.note' }) });
   const routing = createBotRouting(deps);
   const st = deps.getState(USER, USER, null);
   await routing.handleText(st, '/help');

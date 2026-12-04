@@ -1,6 +1,6 @@
 // Модули, которые при загрузке открывают базу бота (ctx.mjs, access.mjs): каталог данных — временный.
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -21,6 +21,12 @@ globalThis.fetch = async () => ({ json: async () => ({ ok: true, result: { messa
 const ctx = await import('../src/ctx.mjs');
 const { CATALOG_TTL_MS, catalogFresh, catalogStaleReason, envSignature } =await import('../src/access.mjs');
 const PROBE = fileURLToPath(new URL('./fixtures/probe-agent.mjs', import.meta.url));
+// Обёртка запускает фикстуру независимо от аргументов адаптера: адаптеры заморожены контрактом, менять их args нельзя.
+const PROBE_COMMAND = join(home, process.platform === 'win32' ? 'probe-agent.cmd' : 'probe-agent.sh');
+writeFileSync(PROBE_COMMAND, process.platform === 'win32'
+  ? `@echo off\r\n"${process.execPath}" "${PROBE}" %*\r\n`
+  : `#!/bin/sh\nexec "${process.execPath}" "${PROBE}"\n`);
+if (process.platform !== 'win32') chmodSync(PROBE_COMMAND, 0o755);
 after(() => {
   globalThis.fetch = realFetch;
   ctx.db.close();
@@ -305,8 +311,6 @@ test('/model: устаревший каталог обновляется по з
   const { ENGINES } = await import('../src/engines.mjs');
   const calls = [];
   const originalFetch = globalThis.fetch;
-  const originalClaudeArgs = ENGINES.claude.args;
-  const originalGeminiArgs = ENGINES.gemini.args;
   const originalClaudeCommand = process.env.CLAUDE_COMMAND;
   const originalGeminiCommand = process.env.GEMINI_COMMAND;
   const originalProbe = process.env.FAKE_PROBE;
@@ -316,11 +320,9 @@ test('/model: устаревший каталог обновляется по з
     return { json: async () => ({ ok: true, result: { message_id: 1 } }) };
   };
   try {
-    process.env.CLAUDE_COMMAND = process.execPath;
-    process.env.GEMINI_COMMAND = process.execPath;
+    process.env.CLAUDE_COMMAND = PROBE_COMMAND;
+    process.env.GEMINI_COMMAND = PROBE_COMMAND;
     process.env.FAKE_PROBE = 'normal';
-    ENGINES.claude.args = [PROBE];
-    ENGINES.gemini.args = [PROBE];
     const seeded = A.saveCatalog(ENGINES.claude, { configOptions: [{ id: 'model', currentValue: 'opencode/old', options: [{ value: 'opencode/old', name: 'Old' }] }] });
     seeded.at = new Date(Date.now() - 2 * 24 * 3600_000).toISOString();
     ctx.db.setSetting('lang:1', 'en');
@@ -331,8 +333,6 @@ test('/model: устаревший каталог обновляется по з
   } finally {
     A.killProbes();
     globalThis.fetch = originalFetch;
-    ENGINES.claude.args = originalClaudeArgs;
-    ENGINES.gemini.args = originalGeminiArgs;
     restoreEnv('CLAUDE_COMMAND', originalClaudeCommand);
     restoreEnv('GEMINI_COMMAND', originalGeminiCommand);
     restoreEnv('FAKE_PROBE', originalProbe);
@@ -345,8 +345,6 @@ test('/model: если обновить каталог не вышло, пока
   const { ENGINES } = await import('../src/engines.mjs');
   const calls = [];
   const originalFetch = globalThis.fetch;
-  const originalClaudeArgs = ENGINES.claude.args;
-  const originalGeminiArgs = ENGINES.gemini.args;
   const originalClaudeCommand = process.env.CLAUDE_COMMAND;
   const originalGeminiCommand = process.env.GEMINI_COMMAND;
   const originalProbe = process.env.FAKE_PROBE;
@@ -356,11 +354,9 @@ test('/model: если обновить каталог не вышло, пока
     return { json: async () => ({ ok: true, result: { message_id: 1 } }) };
   };
   try {
-    process.env.CLAUDE_COMMAND = process.execPath;
-    process.env.GEMINI_COMMAND = process.execPath;
+    process.env.CLAUDE_COMMAND = PROBE_COMMAND;
+    process.env.GEMINI_COMMAND = PROBE_COMMAND;
     process.env.FAKE_PROBE = 'auth';
-    ENGINES.claude.args = [PROBE];
-    ENGINES.gemini.args = [PROBE];
     const seeded = A.saveCatalog(ENGINES.gemini, { models: { currentModelId: 'gemini-old', availableModels: [{ modelId: 'gemini-old', name: 'Old Gemini' }] } });
     seeded.at = new Date(Date.now() - 2 * 24 * 3600_000).toISOString();
     ctx.db.setSetting('lang:1', 'en');
@@ -371,8 +367,6 @@ test('/model: если обновить каталог не вышло, пока
   } finally {
     A.killProbes();
     globalThis.fetch = originalFetch;
-    ENGINES.claude.args = originalClaudeArgs;
-    ENGINES.gemini.args = originalGeminiArgs;
     restoreEnv('CLAUDE_COMMAND', originalClaudeCommand);
     restoreEnv('GEMINI_COMMAND', originalGeminiCommand);
     restoreEnv('FAKE_PROBE', originalProbe);

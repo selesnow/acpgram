@@ -1,0 +1,234 @@
+// Контракт адаптера движка: обязательные поля, необязательные hooks и безопасные значения по умолчанию.
+// Ядро не знает id конкретных движков: всё, что относится к CLI, объявляет адаптер в src/engines/adapters.
+export const ENGINE_CONTRACT_VERSION = 1;
+
+/** Провайдеры, которых умеет прокси ключей API (apiKeyProxy.mjs). */
+export const ENGINE_PROXY_PROVIDERS = Object.freeze(['google', 'anthropic', 'openai', 'openrouter']);
+
+export const ENGINE_LEVEL_KEYS = Object.freeze(['read', 'normal', 'full']);
+const MODEL_SOURCES = new Set(['models', 'config']);
+const REVERSE_HANDLERS = new Set(['onQuestion', 'onPlan']);
+const ENGINE_ID = /^[a-z][a-z0-9_-]*$/;
+const RESERVED_IDS = new Set(['constructor', 'prototype', 'tostring', 'valueof', 'hasownproperty']);
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+const REQUIRED_STRINGS = ['id', 'label', 'short', 'envVar', 'defaultCommand', 'install'];
+const OPTIONAL_STRINGS = ['installKey', 'chatNoteKey', 'authNoteKey', 'levelI18nPrefix'];
+const HOOK_FUNCTIONS = [
+  'launch', 'processArgs', 'processEnv', 'sessionParams', 'permanentOption', 'optionMode',
+  'toolDescription', 'formatError', 'modelFilter', 'proxyProvider', 'proxyEnv', 'authStatus', 'catalogEnvSig',
+];
+
+function fail(id, field, message) {
+  throw new Error(`ENGINE_CONTRACT v${ENGINE_CONTRACT_VERSION}: ${id || '<без id>'} — ${field}: ${message}`);
+}
+
+const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const isFilledString = (value) => typeof value === 'string' && value.trim() !== '';
+
+function requireString(id, spec, field) {
+  if (!isFilledString(spec[field])) fail(id, field, 'ожидается непустая строка');
+}
+
+function optionalString(id, spec, field) {
+  if (spec[field] !== undefined && typeof spec[field] !== 'string') fail(id, field, 'ожидается строка');
+}
+
+function stringArray(id, field, value, { allowEmpty = true } = {}) {
+  if (!Array.isArray(value)) fail(id, field, 'ожидается массив строк');
+  if (!allowEmpty && value.length === 0) fail(id, field, 'массив не должен быть пустым');
+  for (const item of value) if (typeof item !== 'string' || item === '') fail(id, field, 'элементы — непустые строки');
+}
+
+function validateModes(id, spec) {
+  if (!isObject(spec.modes)) fail(id, 'modes', 'ожидается объект { read, normal, full }');
+  for (const level of ENGINE_LEVEL_KEYS) {
+    if (!isFilledString(spec.modes[level])) fail(id, `modes.${level}`, 'ожидается непустая строка');
+  }
+  if (!isFilledString(spec.adminMode)) fail(id, 'adminMode', 'ожидается непустая строка');
+}
+
+function validateModeRank(id, spec) {
+  stringArray(id, 'modeRank', spec.modeRank, { allowEmpty: false });
+  const used = new Set([...Object.values(spec.modes), spec.adminMode]);
+  for (const mode of used) {
+    if (!spec.modeRank.includes(mode)) fail(id, 'modeRank', `нет режима «${mode}»`);
+  }
+  if (spec.denyPermissionsInModes !== undefined) {
+    stringArray(id, 'denyPermissionsInModes', spec.denyPermissionsInModes);
+    for (const mode of spec.denyPermissionsInModes) {
+      if (!spec.modeRank.includes(mode)) fail(id, 'denyPermissionsInModes', `нет режима «${mode}»`);
+    }
+  }
+}
+
+function validateApiKeys(id, spec) {
+  if (spec.apiKeys === null) return;
+  if (!Array.isArray(spec.apiKeys)) fail(id, 'apiKeys', 'ожидается null или массив строк');
+  for (const key of spec.apiKeys) {
+    if (!isFilledString(key) || !ENV_NAME.test(key)) fail(id, 'apiKeys', 'элементы — имена переменных окружения');
+  }
+}
+
+function validateRegExp(id, field, re) {
+  if (!(re instanceof RegExp)) fail(id, field, 'ожидается RegExp');
+  if (/[gy]/.test(re.flags)) fail(id, field, 'флаги g/y запрещены: lastIndex делает проверки нестабильными');
+}
+
+function validateHooks(id, spec) {
+  for (const field of HOOK_FUNCTIONS) {
+    if (spec[field] !== undefined && typeof spec[field] !== 'function') fail(id, field, 'ожидается функция');
+  }
+  for (const field of ['cleanText', 'toolName']) {
+    if (typeof spec[field] !== 'function') fail(id, field, 'ожидается функция');
+  }
+  if (spec.quietStderr !== undefined) validateRegExp(id, 'quietStderr', spec.quietStderr);
+  if (spec.quietStderrBlock !== undefined) {
+    const block = spec.quietStderrBlock;
+    if (!isObject(block)) fail(id, 'quietStderrBlock', 'ожидается { start: RegExp, end: RegExp }');
+    validateRegExp(id, 'quietStderrBlock.start', block.start);
+    validateRegExp(id, 'quietStderrBlock.end', block.end);
+  }
+}
+
+function validateLists(id, spec) {
+  for (const field of ['configDirs', 'configFiles', 'sandboxEnv', 'hiddenEnv', 'agentCommands']) {
+    if (spec[field] !== undefined) stringArray(id, field, spec[field]);
+  }
+  if (spec.hiddenEnv !== undefined) {
+    for (const key of spec.hiddenEnv) if (!ENV_NAME.test(key)) fail(id, 'hiddenEnv', `не имя переменной: ${key}`);
+  }
+  if (spec.reverseRequests !== undefined) {
+    if (!isObject(spec.reverseRequests)) fail(id, 'reverseRequests', 'ожидается объект { метод: обработчик }');
+    for (const [method, handler] of Object.entries(spec.reverseRequests)) {
+      if (!isFilledString(method) || !REVERSE_HANDLERS.has(handler)) fail(id, `reverseRequests.${method}`, 'обработчик — onQuestion или onPlan');
+    }
+  }
+}
+
+function validateSetupKeys(id, keys) {
+  if (!Array.isArray(keys)) fail(id, 'setup.keys', 'ожидается массив { name, label?, hintKey? }');
+  for (const key of keys) {
+    if (!isObject(key) || !isFilledString(key.name)) fail(id, 'setup.keys', 'элемент — объект с непустым name');
+    for (const field of ['label', 'hintKey']) {
+      if (key[field] !== undefined && typeof key[field] !== 'string') fail(id, `setup.keys.${field}`, 'ожидается строка');
+    }
+  }
+}
+
+function validateSetupInstall(id, install) {
+  if (!isObject(install)) fail(id, 'setup.install', 'ожидается объект');
+  stringArray(id, 'setup.install.args', install.args, { allowEmpty: false });
+  for (const field of ['bin', 'envVar', 'offerKey', 'installingKey', 'failKey']) {
+    if (!isFilledString(install[field])) fail(id, `setup.install.${field}`, 'ожидается непустая строка');
+  }
+}
+
+function validateSetup(id, spec) {
+  if (spec.setup === undefined) return;
+  const setup = spec.setup;
+  if (!isObject(setup)) fail(id, 'setup', 'ожидается объект');
+  for (const field of ['noteKey', 'keysAskKey', 'keysLaterKey']) {
+    if (setup[field] !== undefined && !isFilledString(setup[field])) fail(id, `setup.${field}`, 'ожидается непустая строка');
+  }
+  if (setup.configure !== undefined && typeof setup.configure !== 'function') fail(id, 'setup.configure', 'ожидается функция');
+  if (setup.keys !== undefined && typeof setup.keys !== 'function') validateSetupKeys(id, setup.keys);
+  if (setup.keysAskKey && !setup.keysLaterKey) fail(id, 'setup.keysLaterKey', 'нужен при setup.keysAskKey');
+  if (setup.install !== undefined) validateSetupInstall(id, setup.install);
+}
+
+function validateModel(id, spec) {
+  if (!MODEL_SOURCES.has(spec.modelSource)) fail(id, 'modelSource', 'ожидается models или config');
+  if (spec.modelMeta !== undefined) {
+    if (!isObject(spec.modelMeta) || typeof spec.modelMeta.parse !== 'function') fail(id, 'modelMeta', 'ожидается { args, parse }');
+    stringArray(id, 'modelMeta.args', spec.modelMeta.args ?? []);
+  }
+}
+
+function validateProbe(id, spec) {
+  if (spec.probe !== undefined) {
+    if (!isObject(spec.probe)) fail(id, 'probe', 'ожидается объект');
+    if (spec.probe.tempHomeEnv !== undefined && !isFilledString(spec.probe.tempHomeEnv)) fail(id, 'probe.tempHomeEnv', 'ожидается имя переменной');
+    if (spec.probe.who !== undefined && !isObject(spec.probe.who)) fail(id, 'probe.who', 'ожидается объект');
+  }
+  if (spec.proxyProvider !== undefined) {
+    let provider;
+    try {
+      provider = spec.proxyProvider({});
+    } catch (error) {
+      fail(id, 'proxyProvider', `ошибка вызова: ${error.message}`);
+    }
+    if (provider !== null && !ENGINE_PROXY_PROVIDERS.includes(provider)) fail(id, 'proxyProvider', `неизвестный провайдер «${provider}»`);
+  }
+}
+
+/**
+ * Проверяет описание движка по контракту v1. Бросает ошибку с id и полем, если адаптер нарушает договорённость.
+ * @param {object} spec
+ * @returns {object} тот же объект (для удобства цепочки)
+ */
+export function validateEngine(spec) {
+  if (!isObject(spec)) fail('', 'engine', 'ожидается объект');
+  const id = spec.id;
+  for (const field of REQUIRED_STRINGS) requireString(id, spec, field);
+  if (!ENGINE_ID.test(id) || RESERVED_IDS.has(id)) fail(id, 'id', 'ожидается ^[a-z][a-z0-9_-]*$ и не имя свойства прототипа');
+  for (const field of OPTIONAL_STRINGS) optionalString(id, spec, field);
+  stringArray(id, 'args', spec.args);
+  stringArray(id, 'versionArgs', spec.versionArgs);
+  validateModes(id, spec);
+  validateModeRank(id, spec);
+  validateApiKeys(id, spec);
+  validateHooks(id, spec);
+  validateLists(id, spec);
+  validateModel(id, spec);
+  validateSetup(id, spec);
+  if (spec.defaultAllowed !== undefined && typeof spec.defaultAllowed !== 'boolean') fail(id, 'defaultAllowed', 'ожидается boolean');
+  if (spec.defaultOrder !== undefined && !Number.isFinite(spec.defaultOrder)) fail(id, 'defaultOrder', 'ожидается число');
+  validateProbe(id, spec);
+  return spec;
+}
+
+/**
+ * Режим администратора из переменной окружения с безопасным откатом на значение по умолчанию:
+ * опечатка в .env не должна ронять бота, а неизвестное значение — попадать в ACP.
+ * @param {string|string[]} names переменные по приоритету
+ * @param {string} fallback режим по умолчанию (обязан быть в modeRank)
+ * @param {string[]} allowed допустимые режимы (modeRank)
+ */
+export function envMode(names, fallback, allowed) {
+  const list = (Array.isArray(names) ? names : [names]).filter(Boolean);
+  const values = new Set(allowed);
+  for (const name of list) {
+    const value = process.env[name]?.trim();
+    if (!value) continue;
+    if (values.has(value)) return value;
+    console.warn(`[engines] ${name}=${value} не поддерживается (${allowed.join(', ')}), используется ${fallback}`);
+  }
+  return fallback;
+}
+
+function deepFreeze(value, seen = new WeakSet()) {
+  if (!value || typeof value !== 'object' || value instanceof RegExp || seen.has(value)) return value;
+  seen.add(value);
+  for (const item of Object.values(value)) deepFreeze(item, seen);
+  return Object.freeze(value);
+}
+
+/**
+ * Заполняет безопасные значения по умолчанию, проверяет и замораживает описание движка.
+ * reverseRequests пересобирается без прототипа: method от агента не должен находить toString/constructor.
+ * @param {object} spec
+ * @returns {object} замороженный адаптер
+ */
+export function defineEngine(spec) {
+  const filled = {
+    args: [],
+    versionArgs: ['--version'],
+    modelSource: 'config',
+    defaultAllowed: true,
+    ...spec,
+  };
+  validateEngine(filled);
+  if (filled.reverseRequests) filled.reverseRequests = Object.assign(Object.create(null), filled.reverseRequests);
+  return deepFreeze(filled);
+}

@@ -5,3 +5,5 @@ node_modules/
 !.env.example
 *.log
 data/
+# локальные планы и настройки Kilo
+.kilo/

@@ -14,6 +14,8 @@ import { ENGINES, checkEngines } from './engines.mjs';
 import { prompter } from './prompt.mjs';
 import { findOnPath } from './winsvc.mjs';
 
+export { opencodeKeysToAsk } from './engines/helpers/opencode.mjs';
+
 const IS_WIN = process.platform === 'win32';
 
 // ---------- .env: чтение и запись ----------
@@ -45,13 +47,8 @@ const LAYOUT = [
   ['AGENT_SANDBOX', 'env.c.sandbox'],
   ['GIT_AGENT_AUTH', 'env.c.gitAgentAuth'],
   ['DEFAULT_ENGINE', 'env.c.engine'],
-  ['GEMINI_COMMAND', null],
-  ['CLAUDE_COMMAND', null],
-  ['AGY_COMMAND', null],
-  ['CODEX_COMMAND', null],
-  ['OPENCODE_COMMAND', null],
-  ['QWEN_COMMAND', null],
-  ['GROK_COMMAND', null],
+  // команды движков — из реестра адаптеров, без отдельного списка
+  ...Object.values(ENGINES).map((engine) => [engine.envVar, null]),
   ['GEMINI_API_KEY', 'env.c.keys'],
   ['ANTHROPIC_API_KEY', null],
   ['OPENAI_API_KEY', null],
@@ -62,30 +59,9 @@ const LAYOUT = [
   ['XAI_API_KEY', null],
 ];
 
-/**
- * Ключи провайдеров для OpenCode (имена переменных — как в справочнике провайдеров OpenCode, models.dev).
- * Каждый ключ добавляет модели своего провайдера — отдельной группой в /model.
- */
-const OPENCODE_KEYS = [
-  ['GEMINI_API_KEY', 'Google Gemini'],
-  ['ANTHROPIC_API_KEY', 'Anthropic Claude'],
-  ['OPENAI_API_KEY', 'OpenAI'],
-  ['OPENROUTER_API_KEY', 'OpenRouter'],
-  ['GROQ_API_KEY', 'Groq'],
-  ['DEEPSEEK_API_KEY', 'DeepSeek'],
-  ['MISTRAL_API_KEY', 'Mistral'],
-];
-
 export function applySetupDefaults(env) {
   if (env.GIT_AGENT_AUTH == null || env.GIT_AGENT_AUTH === '') env.GIT_AGENT_AUTH = '1';
   return env;
-}
-
-/** Ключи для OpenCode, которые мастер ещё не спросил: ключи Gemini, Claude Code и Codex уже спрошены, если те установлены. */
-export function opencodeKeysToAsk(available, skip = []) {
-  const askedFor = { GEMINI_API_KEY: 'gemini', ANTHROPIC_API_KEY: 'claude', OPENAI_API_KEY: 'codex' };
-  const skipped = new Set(skip);
-  return OPENCODE_KEYS.filter(([name]) => !available.includes(askedFor[name]) && !skipped.has(name));
 }
 
 /**
@@ -172,19 +148,20 @@ async function api(token, method, body = {}) {
   return data.result;
 }
 
-/** Предпочтение мастера для движка по умолчанию: OpenCode работает сразу, без ключей (бесплатные модели), затем остальные. */
-const DEFAULT_ENGINE_ORDER = ['opencode', 'gemini', 'claude', 'codex', 'agy', 'qwen'];
-
 /**
  * Движок, который мастер предлагает по умолчанию: уже выбранный (повторный запуск не меняет настройку), иначе первый
- * установленный по DEFAULT_ENGINE_ORDER, иначе первый установленный.
+ * установленный по defaultOrder среди разрешённых (defaultAllowed), иначе первый установленный.
  * @param {string[]} available установленные движки
  * @param {string} [current] DEFAULT_ENGINE из .env
  */
 export function suggestDefaultEngine(available, current) {
   if (current && available.includes(current)) return current;
-  // Grok не предлагаем как движок по умолчанию: он выбирается только через /engine.
-  return DEFAULT_ENGINE_ORDER.find((id) => available.includes(id)) ?? available.find((id) => id !== 'grok') ?? available[0] ?? null;
+  const engines = Object.values(ENGINES);
+  const ordered = engines
+    .filter((engine) => available.includes(engine.id) && engine.defaultAllowed !== false)
+    .sort((a, b) => (a.defaultOrder ?? Number.MAX_SAFE_INTEGER) - (b.defaultOrder ?? Number.MAX_SAFE_INTEGER))
+    .map((engine) => engine.id);
+  return ordered[0] ?? available.find((id) => ENGINES[id]?.defaultAllowed !== false) ?? available[0] ?? null;
 }
 
 /** Автор первого личного сообщения боту (не бота) из списка обновлений, или null. */
@@ -248,15 +225,15 @@ function runNpm(args, opts = {}) {
 }
 
 /**
- * Ставит OpenCode (`npm i -g opencode-ai`) — движок, который работает сразу, без ключей, на бесплатных моделях.
- * Возвращает полный путь к команде opencode или null, если установить не удалось.
+ * Ставит движок, который объявил setup.install (сейчас так мастер предлагает OpenCode — он работает сразу,
+ * без ключей, на бесплатных моделях). Возвращает полный путь к команде или null, если установить не удалось.
  */
-function installOpencode() {
-  const r = runNpm(['install', '-g', 'opencode-ai'], { stdio: 'inherit' });
+function installEngine({ args, bin }) {
+  const r = runNpm(args, { stdio: 'inherit' });
   if (r.status !== 0) return null;
   const prefix = runNpm(['prefix', '-g'], { encoding: 'utf8' }).stdout?.trim();
-  const full = prefix ? join(globalBinDir(prefix), IS_WIN ? 'opencode.cmd' : 'opencode') : null;
-  return full && existsSync(full) ? full : resolveCommandPath('opencode');
+  const full = prefix ? join(globalBinDir(prefix), IS_WIN ? `${bin}.cmd` : bin) : null;
+  return full && existsSync(full) ? full : resolveCommandPath(bin);
 }
 
 // ---------- диалог (prompt.mjs) ----------
@@ -434,16 +411,18 @@ export async function setupEngines(p, env) {
       warn(tc('setup.engineOld', { label: e.label, error: c.errorI18n ? tc(c.errorI18n.key, c.errorI18n.vars) : c.error }));
     } else console.log(tc('setup.engineMissing', { label: e.label, install: e.installKey ? tc(e.installKey) : e.install }));
   }
-  // ни одного движка: предлагаем поставить OpenCode — бот заработает сразу, без ключей (бесплатные модели)
-  if (!available.length && (await p.yes(tc('setup.opencodeOffer')))) {
-    console.log(tc('setup.opencodeInstalling'));
-    const full = installOpencode();
-    const [c] = full ? await checkEngines([{ ...ENGINES.opencode, defaultCommand: full, envVar: '__SETUP_NONE__' }], 60_000) : [];
+  // ни одного движка: если адаптер объявил установку в один шаг — предлагаем её (OpenCode работает сразу, без ключей)
+  const installer = engines.find((engine) => engine.setup?.install);
+  if (!available.length && installer && (await p.yes(tc(installer.setup.install.offerKey)))) {
+    const meta = installer.setup.install;
+    console.log(tc(meta.installingKey));
+    const full = installEngine(meta);
+    const [c] = full ? await checkEngines([{ ...installer, defaultCommand: full, envVar: '__SETUP_NONE__' }], 60_000) : [];
     if (c?.ok || c?.timeout) {
-      available.push('opencode');
-      env.OPENCODE_COMMAND = full;
-      ok(tc('setup.engineOk', { label: ENGINES.opencode.label, version: c.version ?? '', path: full }));
-    } else warn(tc('setup.opencodeFail', { install: ENGINES.opencode.installKey ? tc(ENGINES.opencode.installKey) : ENGINES.opencode.install }));
+      available.push(installer.id);
+      env[meta.envVar] = full;
+      ok(tc('setup.engineOk', { label: installer.label, version: c.version ?? '', path: full }));
+    } else warn(tc(meta.failKey, { install: installer.installKey ? tc(installer.installKey) : installer.install }));
   }
   if (!available.length) warn(tc('setup.noEngine'));
   else {
@@ -456,63 +435,45 @@ export async function setupEngines(p, env) {
   return available;
 }
 
+/** setup.keys — единый формат { name, label?, hintKey? }; пары [name, label] из старых адаптеров тоже понимаем. */
+const normalizeSetupKeys = (keys) => (keys ?? [])
+  .map((key) => (Array.isArray(key) ? { name: key[0], label: key[1] } : key))
+  .filter((key) => key?.name);
+const setupKeyHint = (key) => (key.hintKey ? tc(key.hintKey) : key.label ? ` — ${key.label}` : '');
+
 export async function setupApiKeys(p, env, available) {
-  // 5. ключи API
+  // 5. ключи API — по метаданным адаптеров: обычные keys, особые сценарии configure, установка на лету — install
   step(5, tc('setup.s5'));
+  const askedKeys = new Set();
   const askKey = async (name, hint) => {
+    askedKeys.add(name);
     const v = await p.secret(`  ${name}${hint}${env[name] ? tc('setup.keySet') : process.env[name] ? tc('setup.keyEnv') : ''}`);
     if (v) env[name] = v;
     // Ключ есть только в переменных окружения пользователя: служба (Windows) их не видит, даже работая от этого
     // пользователя, — предлагаем сохранить в .env.
     else if (!env[name] && process.env[name] && (await p.yes(tc('setup.keySave', { name })))) env[name] = process.env[name];
   };
-  if (available.includes('gemini')) await askKey('GEMINI_API_KEY', '');
-  if (available.includes('claude')) await askKey('ANTHROPIC_API_KEY', tc('setup.keyClaude'));
-  if (available.includes('codex')) await askKey('OPENAI_API_KEY', tc('setup.keyCodex'));
-  // Qwen Code: AcpGram использует ACP + OpenAI-compatible API. Нативный Qwen OAuth в этом режиме не используется.
-  if (available.includes('qwen')) {
-    const { existsSync: exists } = await import('node:fs');
-    const { join } = await import('node:path');
-    const { homedir } = await import('node:os');
-    const globalQwen = env.QWEN_SETTINGS_FILE || process.env.QWEN_SETTINGS_FILE || join(homedir(), '.qwen', 'settings.json');
-    const hasGlobal = exists(globalQwen);
-    console.log(tc('setup.qwenNote'));
-    if (hasGlobal) console.log(tc('setup.qwenFound', { path: globalQwen }));
-    const hasOpenRouter = !!(env.OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY);
-    const hasOpenAi = !!(env.OPENAI_API_KEY || process.env.OPENAI_API_KEY);
-    const hasBase = !!(env.QWEN_BASE_URL || process.env.QWEN_BASE_URL);
-    const detected = [hasOpenRouter ? 'OpenRouter' : null, hasOpenAi ? 'OPENAI_API_KEY' : null, hasBase ? 'QWEN_BASE_URL' : null].filter(Boolean);
-    if (detected.length) console.log(tc('setup.qwenDetected', { list: detected.join(', ') }));
-    const def = hasOpenRouter ? '1' : (hasOpenAi || hasBase) ? '2' : hasGlobal ? '3' : '1';
-    let mode = (await p.ask(tc('setup.qwenModeAsk'), def)).trim();
-    if (!['1', '2', '3'].includes(mode)) mode = def;
-    if (mode === '1') {
-      await askKey('OPENROUTER_API_KEY', tc('setup.keyQwen'));
-    } else if (mode === '2') {
-      await askKey('OPENAI_API_KEY', tc('setup.keyQwenOpenAi'));
-      const base = await p.ask(tc('setup.qwenBaseUrlOptional'), env.QWEN_BASE_URL || process.env.QWEN_BASE_URL || '');
-      if (base) env.QWEN_BASE_URL = base;
+  for (const engine of Object.values(ENGINES)) {
+    if (!available.includes(engine.id)) continue;
+    const config = engine.setup;
+    if (!config) continue;
+    if (config.noteKey) console.log(tc(config.noteKey));
+    if (config.configure) {
+      await config.configure({ prompt: p, env, tc, askKey, askedKeys });
+      continue;
+    }
+    const keys = normalizeSetupKeys(typeof config.keys === 'function' ? config.keys({ available, askedKeys }) : config.keys);
+    if (!keys.length) continue;
+    if (config.keysAskKey) {
+      if (await p.yes(tc(config.keysAskKey), false)) {
+        for (const key of keys) await askKey(key.name, setupKeyHint(key));
+      } else {
+        console.log(tc(config.keysLaterKey, { path: ENV_PATH, list: keys.map((key) => key.name).join(', ') }));
+      }
     } else {
-      console.log(tc('setup.qwenSkip'));
+      for (const key of keys) await askKey(key.name, setupKeyHint(key));
     }
   }
-  if (available.includes('grok')) {
-    const hasKey = !!(env.XAI_API_KEY || process.env.XAI_API_KEY);
-    console.log(tc('setup.grokNote'));
-    const def = hasKey ? '1' : '2';
-    let mode = (await p.ask(tc('setup.grokModeAsk'), def)).trim();
-    if (!['1', '2'].includes(mode)) mode = def;
-    if (mode === '1') await askKey('XAI_API_KEY', tc('setup.keyGrok'));
-    else console.log(tc('setup.grokSkip'));
-  }
-  // OpenCode работает с моделями тех провайдеров, чьи ключи есть в окружении: ключи — сейчас или позже в .env
-  if (available.includes('opencode')) {
-    console.log(tc('setup.opencodeNote'));
-    const keys = opencodeKeysToAsk(available, available.includes('qwen') ? ['OPENROUTER_API_KEY'] : []);
-    if (await p.yes(tc('setup.opencodeKeysAsk'), false)) for (const [name, label] of keys) await askKey(name, ` — ${label}`);
-    else console.log(tc('setup.opencodeKeysLater', { path: ENV_PATH, list: keys.map(([name]) => name).join(', ') }));
-  }
-  if (available.includes('agy')) console.log(tc('setup.agyNote'));
 }
 
 export async function saveEnvAndDb(env) {

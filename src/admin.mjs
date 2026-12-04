@@ -36,8 +36,8 @@ export function sweepUnknownUsers(maxAgeMs = 24 * 3600_000) {
 /** Язык администратора: все его экраны и уведомления ему. */
 const adminLang = () => langOf(ADMIN_ID);
 const userName = (u) => (u.username ? `@${u.username}` : u.first_name || `id ${u.user_id}`);
-const levelButtons = (prefix, current, lang, engineId = null) => [
-  LEVEL_KEYS.map((key) => ({ text: `${key === current ? '✓ ' : ''}${levelLabel(key, lang, engineId)}`, callback_data: `${prefix}:${key}` })),
+const levelButtons = (prefix, current, lang, engine = null) => [
+  LEVEL_KEYS.map((key) => ({ text: `${key === current ? '✓ ' : ''}${levelLabel(key, lang, engine)}`, callback_data: `${prefix}:${key}` })),
 ];
 
 /** Приветствие-примечание для сотрудника: запросы журналируются. */
@@ -172,7 +172,11 @@ export async function adminCommand(chatId, command) {
   }
 }
 
-const levelEngine = (userId) => (grantedEngines(userId).includes('grok') ? 'grok' : null);
+/** Движок для подписей уровней доступа сотрудника: берём выданный движок со своим levelI18nPrefix. */
+const levelEngine = (userId) => {
+  const granted = grantedEngines(userId);
+  return Object.values(ENGINES).find((engine) => engine.levelI18nPrefix && granted.includes(engine.id)) ?? null;
+};
 
 function usersView() {
   const al = adminLang();

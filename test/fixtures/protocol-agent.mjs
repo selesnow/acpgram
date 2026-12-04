@@ -21,7 +21,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   }
   log(msg);
 
-  if (msg.id !== undefined && !msg.method && pendingPromptId !== null && [9001, 9002, 9003, 9004].includes(msg.id)) {
+  if (msg.id !== undefined && !msg.method && pendingPromptId !== null && [9001, 9002, 9003, 9004, 9005].includes(msg.id)) {
     const promptId = pendingPromptId;
     pendingPromptId = null;
     return send({
@@ -72,6 +72,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       }
       if (scenario === 'unknown_method') {
         return send({ jsonrpc: '2.0', id: 9002, method: 'custom/ask', params: { question: '?' } });
+      }
+      if (scenario === 'proto_method') {
+        return send({ jsonrpc: '2.0', id: 9005, method: 'toString', params: {} });
       }
       if (scenario === 'question') {
         return send({

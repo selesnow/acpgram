@@ -321,10 +321,10 @@ test('npmCommand / globalBinDir: npm той же установки Node, куд
 });
 
 test('opencodeKeysToAsk: ключи провайдеров для OpenCode без уже спрошенных для других движков', () => {
-  const names = (list) => list.map(([n]) => n);
-  assert.deepEqual(names(opencodeKeysToAsk(['opencode'])), ['GEMINI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'DEEPSEEK_API_KEY', 'MISTRAL_API_KEY']);
-  assert.deepEqual(names(opencodeKeysToAsk(['gemini', 'claude', 'codex', 'opencode'])), ['OPENROUTER_API_KEY', 'GROQ_API_KEY', 'DEEPSEEK_API_KEY', 'MISTRAL_API_KEY']);
-  assert.deepEqual(names(opencodeKeysToAsk(['claude', 'opencode'])), ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'DEEPSEEK_API_KEY', 'MISTRAL_API_KEY']);
+  const names = (list) => list.map((key) => key.name);
+  assert.deepEqual(names(opencodeKeysToAsk([])), ['GEMINI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'DEEPSEEK_API_KEY', 'MISTRAL_API_KEY']);
+  assert.deepEqual(names(opencodeKeysToAsk(['GEMINI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'])), ['OPENROUTER_API_KEY', 'GROQ_API_KEY', 'DEEPSEEK_API_KEY', 'MISTRAL_API_KEY']);
+  assert.deepEqual(names(opencodeKeysToAsk(['ANTHROPIC_API_KEY'])), ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'DEEPSEEK_API_KEY', 'MISTRAL_API_KEY']);
   // ключи провайдеров идут в .env сразу после основных, а не в конец
   const text = serializeEnv({ TELEGRAM_BOT_TOKEN: 't', ALLOWED_USER_ID: '1', OPENROUTER_API_KEY: 'or', MISTRAL_API_KEY: 'm', ZZZ: 'z' }, { lang: 'en' });
   assert.ok(text.indexOf('OPENROUTER_API_KEY=or') < text.indexOf('MISTRAL_API_KEY=m') && text.indexOf('MISTRAL_API_KEY=m') < text.indexOf('ZZZ=z'));
@@ -494,7 +494,7 @@ test('setupApiKeys: OpenCode без ключей печатает путь .env 
     secret: async (prompt) => (asked.push(prompt), ''),
     yes: async (prompt) => (answered.push(prompt), false),
   }, {}, ['opencode']));
-  const keys = opencodeKeysToAsk(['opencode']).map(([name]) => name).join(', ');
+  const keys = opencodeKeysToAsk([]).map((key) => key.name).join(', ');
   assert.ok(answered.includes(tc('setup.opencodeKeysAsk')));
   assert.deepEqual(asked, []);
   assert.ok(output.includes(tc('setup.opencodeNote')));

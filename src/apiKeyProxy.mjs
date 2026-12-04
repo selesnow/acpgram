@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import { ENGINES } from './engines.mjs';
 
 const ENABLED = new Set(['1', 'true', 'yes', 'on']);
 const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'content-length', 'host']);
@@ -14,7 +15,10 @@ const PROVIDER_CREDENTIAL_HEADERS = Object.freeze({
 
 export const API_KEY_PROXY_PATH = '/api-key-proxy';
 export const API_KEY_PROXY_TTL_MS = 12 * 3600_000;
-export const PROXY_SUPPORTED_ENGINES = Object.freeze(['gemini', 'claude', 'agy', 'codex', 'qwen']);
+/** Движки, которые умеют работать через прокси ключей: объявили proxyProvider. */
+export const PROXY_SUPPORTED_ENGINES = Object.freeze(
+  Object.values(ENGINES).filter((engine) => typeof engine.proxyProvider === 'function').map((engine) => engine.id),
+);
 
 const GOOGLE_KEYS = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'];
 
@@ -27,26 +31,24 @@ export const PROVIDERS = Object.freeze({
 
 export const proxyEnabled = (env = process.env) => ENABLED.has(String(env.API_KEY_PROXY ?? '').trim().toLowerCase());
 
+const specOf = (engine) => engine?.proxyProvider ? engine : ENGINES[engine?.id] ?? engine;
 const providerOf = (engine, env) => {
-  if (engine?.id === 'gemini' || engine?.id === 'agy') return 'google';
-  if (engine?.id === 'claude') return 'anthropic';
-  if (engine?.id === 'codex') return 'openai';
-  if (engine?.id === 'qwen') return env.OPENROUTER_API_KEY ? 'openrouter' : env.OPENAI_API_KEY ? 'openai' : null;
-  return null;
+  const provider = specOf(engine)?.proxyProvider?.(env) ?? null;
+  return provider && Object.hasOwn(PROVIDERS, provider) ? provider : null;
 };
 
 const keyOf = (provider, env) => provider.keys.map((name) => env[name]).find(Boolean) ?? null;
 
 export function proxySupported(engineId, env = process.env) {
-  if (!PROXY_SUPPORTED_ENGINES.includes(engineId)) return false;
-  const engine = { id: engineId };
+  const engine = ENGINES[engineId];
+  if (!engine || typeof engine.proxyProvider !== 'function') return false;
   const provider = providerOf(engine, env);
   return Boolean(provider && keyOf(PROVIDERS[provider], env));
 }
 
 export function proxyBlockedEngineIds(env = process.env) {
   if (!proxyEnabled(env)) return [];
-  return ['gemini', 'claude', 'agy', 'codex', 'qwen', 'grok', 'opencode'].filter((id) => !proxySupported(id, env));
+  return Object.values(ENGINES).map((engine) => engine.id).filter((id) => !proxySupported(id, env));
 }
 
 const credentialCandidates = (req, provider, providerName, url) => {
@@ -151,7 +153,8 @@ export function createApiKeyProxy({ env = process.env, hostname = '127.0.0.1', p
   };
 
   const issue = ({ engine, ttl = ttlMs, who } = {}) => {
-    const providerName = providerOf(engine, env);
+    const spec = specOf(engine);
+    const providerName = providerOf(spec, env);
     if (!providerName) throw new Error(`API_KEY_PROXY: движок ${engine?.id ?? '?'} не поддерживается`);
     const provider = providers[providerName];
     const key = keyOf(provider, env);
@@ -162,11 +165,9 @@ export function createApiKeyProxy({ env = process.env, hostname = '127.0.0.1', p
     const base = `${baseUrl}${API_KEY_PROXY_PATH}/${providerName}${provider.suffix}`;
     const proxyEnv = { [provider.baseEnv]: base };
     for (const name of provider.keys) proxyEnv[name] = token;
-    if (engine?.id === 'qwen') {
-      proxyEnv.OPENAI_API_KEY = token;
-      proxyEnv.QWEN_BASE_URL = base;
-    }
-    return { token, provider: providerName, baseUrl: base, env: proxyEnv };
+    const result = { token, provider: providerName, baseUrl: base, env: proxyEnv };
+    if (spec?.proxyEnv) Object.assign(result.env, spec.proxyEnv(result));
+    return result;
   };
 
   const revoke = (token) => {

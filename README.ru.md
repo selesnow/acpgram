@@ -449,7 +449,13 @@ src/
   service.mjs     служба: nssm (Windows), systemd --user (Linux), launchd (macOS)
   app.mjs         имя приложения и пути установки
   bot.mjs         маршрутизация сообщений и кнопок, проверка доступа
-  engines.mjs     реестр движков (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code, Grok): команды, режимы по уровням, проверка при старте
+  engines.mjs     фасад движков: реэкспорт src/engines/ (прежние импорты продолжают работать)
+  engines/
+    contract.mjs  контракт адаптера v1: обязательные поля, безопасные значения по умолчанию, defineEngine
+    core.mjs      ядро: реестр, доступность, режимы и права, каталог моделей, createAgent, проверка версий
+    index.mjs     статический список адаптеров и сборка ENGINES (без dynamic import)
+    adapters/     по файлу на движок: gemini, claude, agy, codex, qwen, grok, opencode
+    helpers/      grok.mjs (запуск и вход), opencode.mjs (права, модели, ключи и отпечаток входа)
   qwen.mjs        Qwen Code: список моделей, settings.json в QWEN_HOME, ключ API в окружении
   acp.mjs         универсальный клиент Agent Client Protocol (подпроцесс агента)
   turn.mjs        один запрос: черновик со стримингом, ход работы, разрешения, итог
@@ -497,11 +503,23 @@ src/
   db.mjs          SQLite: сессии, запросы, инструменты, разрешения, сотрудники
   ctx.mjs         общие настройки, база, логирование
   log.mjs         вывод в журнал с отметкой времени (общий для всех модулей)
-test/             тесты node:test и фиктивный ACP-агент (fixtures/)
+test/             тесты node:test и фиктивный ACP-агент (fixtures/); контракт и общий прогон всех адаптеров
+scripts/
+  engine-smoke.mjs opt-in живая проверка установленных движков (ENGINE_SMOKE=1)
 Dockerfile        образ: Node 24, семь движков (Gemini CLI, Claude Code, Codex, Antigravity CLI, OpenCode, Qwen Code, Grok; набор задаёт ENGINES), git, ripgrep, tini
 docker-compose.yml запуск в Docker: .env, папка проектов, тома для базы и настроек движков
 data/             (не в Git) bot.db, debug.log, service.log
 ```
+
+## Как добавить движок
+
+1. Создайте `src/engines/adapters/<id>.mjs` с `defineEngine({...})`: `id` совпадает с именем файла, обязательны `id`, `label`, `short`, `envVar`, `defaultCommand`, `install`, `apiKeys` (массив или `null`), `modes` для `read`/`normal`/`full`, `adminMode`, `modeRank`, `cleanText`, `toolName`. Необязательные hooks (`proxyProvider`, `reverseRequests`, `setup`, `processArgs`, `formatError`, `configDirs`, `sandboxEnv` и др.) описаны в `src/engines/contract.mjs`.
+2. Добавьте адаптер в статический список `src/engines/index.mjs` — порядок списка задаёт порядок движков в интерфейсе.
+3. Добавьте i18n-ключи в `src/i18n.mjs` и `src/cli-i18n.mjs` на en/ru/uk: `install.<id>` (если задан `installKey`), заметки и подписи уровней — только если движок их переопределяет (`chatNoteKey`, `authNoteKey`, `levelI18nPrefix`).
+4. Прогоните `npm test` (контракт, режимы, каталог, общий прогон через фиктивный ACP-агент) и `npm run lint`.
+5. Живая проверка установленных CLI (opt-in, тратит время; `ENGINE_SMOKE_PROMPT=1` добавляет короткий запрос к модели): `ENGINE_SMOKE=1 npm run smoke:engines`. Код возврата 0 — движок по умолчанию ответил и ни один установленный движок не упал в ACP; неустановленные пропускаются.
+
+`src/engines.mjs` остаётся фасадом: снаружи не должно быть проверок `engine.id` и списков конкретных движков — всё это объявляет адаптер.
 
 ## База данных
 

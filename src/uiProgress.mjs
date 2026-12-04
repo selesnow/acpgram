@@ -229,7 +229,7 @@ export const fmtCost = (usd) => (Number.isFinite(usd) ? (usd < 0.01 ? usd.toFixe
  * @param {{steps: object[], elapsedMs: number, project?: string, engine?: string,
  *   usage?: {model?: string|null, effort?: string|null, total?: number|null, contextPct?: number|null, cost?: number|null}|null, lang?: string}} o
  */
-export function finalExtras({ steps = [], elapsedMs = 0, project, engine, auth, usage, lang = DEFAULT_LANG }) {
+export function finalExtras({ steps = [], elapsedMs = 0, project, engine, auth, authKey = null, usage, lang = DEFAULT_LANG }) {
   const parts = [];
   if (steps.length) {
     const lines = steps.slice(0, MAX_STEPS_FINAL).map((s) => `- ${stepLine(s, { lang })}`);
@@ -239,7 +239,7 @@ export function finalExtras({ steps = [], elapsedMs = 0, project, engine, auth, 
   const who = [engine, usage?.model, usage?.effort].filter(Boolean).map(escHtml).join(' · ');
   const meta = [
     who ? `🤖 ${who}` : null,
-    auth ? t('final.grokAuth', lang, { kind: auth }) : null,
+    auth && authKey ? t(authKey, lang, { kind: t(`${authKey}.${auth}`, lang) }) : auth ? t('final.grokAuth', lang, { kind: auth }) : null,
     Number.isFinite(usage?.total) ? t('final.tokens', lang, { n: fmtTokens(usage.total) }) : null,
     Number.isFinite(usage?.contextPct) ? t('final.context', lang, { n: usage.contextPct }) : null,
     Number.isFinite(usage?.cost) ? `💲${fmtCost(usage.cost)}` : null,

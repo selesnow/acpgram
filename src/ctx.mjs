@@ -26,8 +26,9 @@ export const LEVEL_KEYS = ['read', 'normal', 'full'];
 export const isLevel = (key) => LEVEL_KEYS.includes(key);
 export const levelName = (key, lang) => t(`level.${key}.label`, lang);
 export const levelHint = (key, lang) => t(`level.${key}.hint`, lang);
-export const levelLabel = (key, lang, engineId = null) => (engineId === 'grok' ? t(`level.grok.${key}.label`, lang) : levelName(key, lang));
-export const levelDescription = (key, lang, engineId = null) => (engineId === 'grok' ? t(`level.grok.${key}.hint`, lang) : levelHint(key, lang));
+const levelKey = (engine, key, kind, lang) => (engine && typeof engine === 'object' && engine.levelI18nPrefix ? t(`${engine.levelI18nPrefix}.${key}.${kind}`, lang) : null);
+export const levelLabel = (key, lang, engine = null) => levelKey(engine, key, 'label', lang) ?? levelName(key, lang);
+export const levelDescription = (key, lang, engine = null) => levelKey(engine, key, 'hint', lang) ?? levelHint(key, lang);
 
 // Язык из настроек Telegram пользователя (language_code): userId -> en | ru | uk | null (язык не поддерживается).
 // В памяти — для всех, кто пишет боту (в том числе без доступа); в базу (tglang:<id>) — для пользователей с доступом,

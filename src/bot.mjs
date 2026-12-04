@@ -2,7 +2,7 @@
 // Доступ: главный администратор (ALLOWED_USER_ID) и сотрудники, которым он выдал доступ. Остальным бот не отвечает,
 // кроме запроса доступа администратору.
 import { closeApiKeyProxy, proxyBlockedEngineIds, proxyEnabled, startApiKeyProxy } from './apiKeyProxy.mjs';
-import { DEFAULT_ENGINE, agentEnv, checkEngines, isRequired, setAvailability, setSandboxBroken } from './engines.mjs';
+import { DEFAULT_ENGINE, ENGINES, agentEnv, checkEngines, isRequired, setAvailability, setSandboxBroken } from './engines.mjs';
 import { SANDBOX, checkInSandbox, probeSandbox } from './sandbox.mjs';
 import { choiceName, effectiveSelection, killProbes, refreshCatalogs } from './access.mjs';
 import { cleanupAsks } from './asks.mjs';
@@ -217,7 +217,13 @@ async function main() {
   }
   if (blocked.length) log(`API_KEY_PROXY=1: движки без прокси ключей API недоступны: ${blocked.join(', ')}`);
   const asked = process.env.DEFAULT_ENGINE?.trim().toLowerCase();
-  if (asked && asked !== DEFAULT_ENGINE) log(asked === 'grok' ? `⚠️ DEFAULT_ENGINE=grok не поддерживается: Grok выдаётся только через /engine, используется ${DEFAULT_ENGINE}` : `⚠️ DEFAULT_ENGINE=${asked} не распознан (gemini | claude | agy | codex | opencode | qwen), используется ${DEFAULT_ENGINE}`);
+  if (asked && asked !== DEFAULT_ENGINE) {
+    const askedEngine = ENGINES[asked];
+    const allowed = Object.values(ENGINES).filter((engine) => engine.defaultAllowed !== false).map((engine) => engine.id).join(' | ');
+    log(askedEngine && askedEngine.defaultAllowed === false
+      ? `⚠️ DEFAULT_ENGINE=${asked} не поддерживается: ${askedEngine.label} выдаётся только через /engine, используется ${DEFAULT_ENGINE}`
+      : `⚠️ DEFAULT_ENGINE=${asked} не распознан (${allowed}), используется ${DEFAULT_ENGINE}`);
+  }
   const checks = await checkEngines();
   setAvailability(checks, blocked);
   for (const r of checks) {

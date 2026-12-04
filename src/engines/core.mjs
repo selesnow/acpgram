@@ -1,0 +1,368 @@
+// Ядро движков: реестр, доступность, режимы доступа, каталог моделей, создание ACP-клиента и проверка версий.
+// Описания конкретных CLI — в src/engines/adapters; ядро не знает их id и не содержит веток по движку.
+import { AcpAgent, checkCommand } from '../acp.mjs';
+
+const GOOGLE_KEYS = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'];
+
+/** Базовые ключи провайдеров плюс ключи всех установленных адаптеров: новый *_API_KEY не должен теряться. */
+const BASE_PROVIDER_KEYS = Object.freeze([...GOOGLE_KEYS, 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'DEEPSEEK_API_KEY', 'MISTRAL_API_KEY', 'XAI_API_KEY']);
+export const PROVIDER_KEYS = new Set(BASE_PROVIDER_KEYS);
+
+/** Полный набор ключей провайдеров для реестра: базовые (OpenCode) + apiKeys адаптеров в верхнем регистре. */
+export function engineProviderKeys(adapters) {
+  const keys = new Set(BASE_PROVIDER_KEYS);
+  for (const adapter of adapters) for (const key of adapter.apiKeys ?? []) keys.add(key.toUpperCase());
+  return keys;
+}
+
+/** Переменные самого бота: процессу агента не нужны, а токен даёт полный контроль над ботом. */
+const BOT_ONLY_ENV = new Set(['TELEGRAM_BOT_TOKEN', 'ALLOWED_USER_ID', 'ALLOWED_USERNAME']);
+const SECRET_ENV = /(?:^|_)(TOKEN|SECRET|PASSWORD|PWD|PAT|KEY)$/i;
+const PROXY_ENABLED = new Set(['1', 'true', 'yes', 'on']);
+const proxyMode = (env) => PROXY_ENABLED.has(String(env?.API_KEY_PROXY ?? '').trim().toLowerCase());
+const envList = (value) => new Set(String(value ?? '').split(/[,\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean));
+
+// ---- реестр ----
+let ENGINES = Object.freeze(Object.create(null));
+let DEFAULT_ENGINE_ID = null;
+
+/**
+ * Собирает и замораживает реестр из статического списка адаптеров.
+ * @param {object[]} adapters
+ * @returns {{engines: Record<string, object>, defaultEngine: string}}
+ */
+export function installEngines(adapters) {
+  const registry = Object.create(null);
+  for (const adapter of adapters) {
+    if (Object.hasOwn(registry, adapter.id)) throw new Error(`ENGINES: повторяющийся id «${adapter.id}»`);
+    registry[adapter.id] = adapter;
+  }
+  ENGINES = Object.freeze(registry);
+  PROVIDER_KEYS.clear();
+  for (const key of engineProviderKeys(adapters)) PROVIDER_KEYS.add(key);
+  const configured = process.env.DEFAULT_ENGINE?.trim().toLowerCase();
+  const explicit = configured && ENGINES[configured] && ENGINES[configured].defaultAllowed !== false ? configured : null;
+  const fallback = adapters.find((adapter) => adapter.defaultAllowed !== false)?.id ?? adapters[0]?.id ?? null;
+  DEFAULT_ENGINE_ID = explicit ?? fallback;
+  return { engines: ENGINES, defaultEngine: DEFAULT_ENGINE_ID };
+}
+
+/** Движок по умолчанию обязателен: без него бот не запускается. Остальные — по возможности. */
+export const isRequired = (engine) => engine.id === DEFAULT_ENGINE_ID;
+
+/** Движок по id; неизвестный id — движок по умолчанию. */
+export const getEngine = (id) => ENGINES[id] ?? ENGINES[DEFAULT_ENGINE_ID];
+
+// ---- доступность движков (заполняется проверкой при старте) ----
+const unavailable = new Set();
+const versions = new Map(); // движок → версия из проверки при старте
+
+/** Отмечает движки, которые не запустились при старте; таймаут проверки считаем доступным (медленный, но есть). */
+export function setAvailability(results, blockedIds = []) {
+  unavailable.clear();
+  versions.clear();
+  for (const r of results) {
+    if (!r.ok && !r.timeout) unavailable.add(r.engine.id);
+    if (r.ok && r.version) versions.set(r.engine.id, r.version);
+  }
+  for (const id of blockedIds) unavailable.add(id);
+}
+
+/** Версия движка по проверке при старте (вывод `--version`) или null. */
+export const engineVersion = (id) => versions.get(id) ?? null;
+
+export const isAvailable = (id) => Boolean(ENGINES[id]) && !unavailable.has(id);
+
+// ---- песочница (AGENT_SANDBOX): движки, которые при проверке на старте не запустились внутри неё ----
+const sandboxBroken = new Set();
+
+/** Отмечает движки, не запустившиеся в песочнице: сотрудникам (их агенты работают в ней) они не предлагаются. */
+export function setSandboxBroken(ids) {
+  sandboxBroken.clear();
+  for (const id of ids) sandboxBroken.add(id);
+}
+
+/** Движок не запускается в песочнице (администратору, работающему без неё, он доступен). */
+export const brokenInSandbox = (id) => sandboxBroken.has(id);
+
+// ---- вход и ключи API (определяется по ошибке запуска сессии при получении каталога моделей) ----
+const loginNeeded = new Set();
+
+/** Ошибка запуска агента из-за отсутствия входа или ключа API («Authentication required», «API key is missing», 401…). */
+export const isAuthError = (err) => /auth(?!or\b)|api[ _-]?key|log ?in|sign ?in|unauthori[sz]ed|credential|\b401\b/i.test(String(err?.message ?? err ?? ''));
+
+/** Отмечает движок, которому нужен вход или ключ API (on = true), или снимает отметку. */
+export function setNeedsLogin(id, on) {
+  if (on) loginNeeded.add(id);
+  else loginNeeded.delete(id);
+}
+
+/** Движок запускается, но не авторизован: выбор не блокируется, пользователю показывается предупреждение. */
+export const needsLogin = (id) => loginNeeded.has(id);
+
+/**
+ * Движок, в котором работает пользователь: его выбор, если такой движок есть и доступен, иначе движок по умолчанию.
+ * @param {string|null|undefined} preferred
+ */
+export const resolveEngine = (preferred) => (preferred && isAvailable(preferred) ? ENGINES[preferred] : ENGINES[DEFAULT_ENGINE_ID]);
+
+/** Команда запуска движка: из переменной окружения или по умолчанию. */
+export const engineCommand = (engine) => process.env[engine.envVar] || engine.defaultCommand;
+
+/** Режим сессии для уровня доступа. Администратор — adminMode; неизвестный уровень — самый безопасный (чтение). */
+export function engineMode(engine, { admin = false, level } = {}) {
+  if (admin) return engine.adminMode;
+  return (Object.hasOwn(engine.modes, level ?? '') && engine.modes[level]) || engine.modes.read;
+}
+
+/**
+ * Режим не выше разрешённого (по порядку modeRank движка). Неизвестный режим допустим только если совпадает с разрешённым.
+ * @param {object} engine
+ */
+export function modeAllowed(engine, mode, allowed) {
+  if (mode === allowed) return true;
+  const r = engine.modeRank ?? [];
+  const i = r.indexOf(mode);
+  const max = r.indexOf(allowed);
+  return i >= 0 && max >= 0 && i <= max;
+}
+
+/**
+ * Какие варианты ответа на запрос разрешения показать пользователю. Убираем:
+ * - постоянные правила (сохраняются в настройках агента или проекта для всех будущих сессий);
+ * - варианты, которые переключают сессию в режим выше разрешённого уровнем доступа (выход из плана у Claude Code и Qwen Code).
+ * @param {object} engine
+ * @param {{optionId: string, kind: string, name: string}[]} options
+ * @param {string} allowed режим, разрешённый пользователю (engineMode)
+ */
+export function permissionOptions(engine, options, allowed) {
+  if (engine.denyPermissionsInModes?.includes(allowed)) return [];
+  return options.filter((o) => {
+    if (engine.permanentOption?.(o)) return false;
+    const target = engine.optionMode?.(o);
+    return !target || modeAllowed(engine, target, allowed);
+  });
+}
+
+// ---- модели, уровень рассуждений, расход ----
+
+/** Варианты настройки сессии (плоский список; группы вариантов разворачиваются). */
+const configValues = (opt) =>
+  (opt?.options ?? [])
+    .flatMap((o) => (Array.isArray(o?.options) ? o.options : [o]))
+    .filter((o) => o && o.value != null)
+    .map((o) => ({ id: String(o.value), name: o.name || String(o.value) }));
+
+/** Названия вендоров OpenRouter, которые не получаются из id простой заглавной буквой. */
+const VENDOR_NAMES = {
+  openai: 'OpenAI', 'z-ai': 'Z.ai', 'x-ai': 'xAI', mistralai: 'Mistral AI', deepseek: 'DeepSeek', nvidia: 'NVIDIA', meta: 'Meta',
+  'meta-llama': 'Meta Llama', moonshotai: 'Moonshot AI', minimax: 'MiniMax', 'bytedance-seed': 'ByteDance Seed', stepfun: 'StepFun',
+  'aion-labs': 'Aion Labs', inclusionai: 'inclusionAI', thinkingmachines: 'Thinking Machines', ai21: 'AI21', 'arcee-ai': 'Arcee AI',
+  baidu: 'Baidu', ibm: 'IBM', microsoft: 'Microsoft', nousresearch: 'Nous Research',
+};
+
+/** Название вендора по id: известное или с заглавной буквы («qwen» → «Qwen»). */
+export const vendorName = (id) => VENDOR_NAMES[id] ?? `${id.charAt(0).toUpperCase()}${id.slice(1)}`;
+
+/**
+ * Модель с группой (движки с modelGroups): id «провайдер/модель», название «Провайдер/Модель».
+ * group — id провайдера, groupLabel — его название, short — название модели без провайдера (для кнопок внутри группы).
+ * У агрегаторов (OpenRouter: «openrouter/anthropic/claude-…») ещё и вендор: sub — его id, subLabel — название
+ * (из «Anthropic: Claude …» в названии модели, иначе id).
+ * meta — сведения из modelMeta: free (бесплатная). Модели, которые не умеют вызывать инструменты (tools: false), отсеиваются.
+ */
+function groupModels(models, meta) {
+  return models
+    .filter((m) => meta?.get(m.id)?.tools !== false)
+    .map((m) => {
+      const slash = m.id.indexOf('/');
+      if (slash < 1) return { ...m, ...(meta?.get(m.id)?.free ? { free: true } : {}) };
+      const group = m.id.slice(0, slash);
+      const nameSlash = m.name.indexOf('/');
+      const short = nameSlash > 0 ? m.name.slice(nameSlash + 1) : m.name;
+      const rest = m.id.slice(slash + 1);
+      // «~openai/gpt-latest» — псевдоним OpenRouter «последняя версия»: тот же вендор
+      const sub = rest.includes('/') ? rest.slice(0, rest.indexOf('/')).replace(/^~/, '') || null : null;
+      return {
+        ...m,
+        group,
+        groupLabel: nameSlash > 0 ? m.name.slice(0, nameSlash) : group,
+        short,
+        ...(sub ? { sub, subLabel: /^([^:/]{1,40}):\s/.exec(short)?.[1] ?? vendorName(sub) } : {}),
+        ...(meta?.get(m.id)?.free ? { free: true } : {}),
+      };
+    });
+}
+
+/**
+ * Каталог движка из ответа session/new: модели, уровни рассуждений и значения агента по умолчанию.
+ * «Авто» агента (auto у Gemini, default у Claude Code) в списки не входит — это отдельная кнопка «Авто».
+ * @param {object} engine
+ * @param {Map<string,{free:boolean,tools:boolean}>} [meta] сведения о моделях (modelMeta движка), если удалось получить
+ * @returns {{models: {id,name,group?,groupLabel?,short?,free?}[], efforts: {id,name}[], defaultModel: string|null, defaultEffort: string|null}}
+ */
+export function parseCatalog(engine, res, meta = null) {
+  const cfg = (id) => res?.configOptions?.find((o) => o.id === id);
+  let models;
+  let defaultModel;
+  if (engine.modelSource === 'models') {
+    models = (res?.models?.availableModels ?? []).map((m) => ({ id: String(m.modelId), name: m.name || String(m.modelId), raw: m }));
+    // Grok кладёт текущую модель в configOptions, currentModelId может отсутствовать.
+    defaultModel = res?.models?.currentModelId ?? cfg('model')?.currentValue ?? null;
+  } else {
+    models = configValues(cfg('model'));
+    defaultModel = cfg('model')?.currentValue ?? null;
+  }
+  const effort = engine.effortConfig ? cfg(engine.effortConfig) : null;
+  models = models.filter((m) => m.id !== engine.autoModel);
+  if (engine.modelFilter) models = models.filter(engine.modelFilter);
+  models = models.map(({ raw: _raw, ...m }) => m);
+  const efforts = configValues(effort).filter((e) => e.id !== engine.autoEffort);
+  return {
+    models: engine.modelGroups ? groupModels(models, meta) : models,
+    efforts: efforts.length ? efforts : (engine.efforts ?? []),
+    defaultModel: defaultModel == null ? null : String(defaultModel),
+    defaultEffort: effort?.currentValue == null ? null : String(effort.currentValue),
+  };
+}
+
+/** Значение «Авто» для возврата к настройке агента по умолчанию: auto/default движка или то, что агент выставил сам. */
+export function autoValue(engine, catalog, kind) {
+  if (kind === 'model') return engine.autoModel ?? catalog?.defaultModel ?? null;
+  return engine.autoEffort ?? catalog?.defaultEffort ?? null;
+}
+
+/**
+ * Запрос ACP для смены модели или уровня рассуждений: [метод, параметры].
+ * @param {'model'|'effort'} kind
+ */
+export function selectionRequest(engine, sessionId, kind, value) {
+  if (kind === 'model' && engine.modelSource === 'models') return ['session/set_model', { sessionId, modelId: value }];
+  return ['session/set_config_option', { sessionId, configId: kind === 'model' ? 'model' : engine.effortConfig, value }];
+}
+
+export function actualModelFromUpdate(update) {
+  const meta = update?._meta;
+  return meta?.['_claude/model'] || (Array.isArray(meta?.quota?.model_usage) && meta.quota.model_usage[0]?.model) || null;
+}
+
+/**
+ * Расход запроса из ответа session/prompt и последнего usage_update.
+ * Реальная модель: _meta.quota.model_usage (Gemini CLI, Claude Code) или _meta._claude/model.
+ */
+export function parseUsage(res, usageUpdate) {
+  const u = res?.usage ?? {};
+  const num = (v) => (Number.isFinite(v) ? v : null);
+  const usageModels = res?._meta?.quota?.model_usage;
+  // у Claude Code в model_usage бывают и модели субагентов — основная модель сессии в _claude/model
+  const model = actualModelFromUpdate(usageUpdate) || (Array.isArray(usageModels) && usageModels[0]?.model) || null;
+  const used = num(usageUpdate?.used);
+  const size = num(usageUpdate?.size);
+  const contextPct = used !== null && used >= 0 && size > 0 ? Math.min(100, Math.round((used / size) * 100)) : null;
+  return {
+    model,
+    input: num(u.inputTokens),
+    output: num(u.outputTokens),
+    cachedRead: num(u.cachedReadTokens),
+    thought: num(u.thoughtTokens),
+    total: num(u.totalTokens),
+    contextPct,
+  };
+}
+
+/**
+ * Окружение процесса агента: окружение бота без переменных самого бота (BOT_ONLY_ENV) и без ключей API чужих
+ * провайдеров. Агент выполняет команды пользователя, и раньше любой сотрудник мог попросить его показать
+ * TELEGRAM_BOT_TOKEN или ключ провайдера, к движку которого у него нет доступа. Остальные переменные (PATH, прокси,
+ * переменные скриптов проекта) передаются как есть. Имена сравниваются без учёта регистра (Windows).
+ * @param {{apiKeys?: string[]|null}} engine
+ */
+export function agentEnv(engine, env = process.env) {
+  const own = engine.apiKeys ? new Set(engine.apiKeys.map((k) => k.toUpperCase())) : null;
+  const hidden = new Set((engine.hiddenEnv ?? []).map((k) => k.toUpperCase()));
+  const hide = envList(env.AGENT_ENV_HIDE);
+  const pass = envList(env.AGENT_ENV_PASS);
+  const proxy = proxyMode(env);
+  const out = {};
+  for (const [name, value] of Object.entries(env)) {
+    const key = name.toUpperCase();
+    if (BOT_ONLY_ENV.has(key) || hidden.has(key) || hide.has(key) || key === 'AGENT_ENV_HIDE' || key === 'AGENT_ENV_PASS') continue;
+    const provider = PROVIDER_KEYS.has(key);
+    if (provider && (proxy || (own && !own.has(key)))) continue;
+    if (!provider && !pass.has(key) && SECRET_ENV.test(key)) continue;
+    out[name] = value;
+  }
+  return out;
+}
+
+export function stripProviderKeys(env) {
+  const out = {};
+  for (const [name, value] of Object.entries(env ?? {})) {
+    if (!PROVIDER_KEYS.has(name.toUpperCase())) out[name] = value;
+  }
+  return out;
+}
+
+/**
+ * Создаёт клиент агента (AgentClient) для движка.
+ * @param {object} engine
+ * @param {{cwd: string, who?: {admin?: boolean, level?: string, userId?: number|string}, onUpdate?: Function, onPermission?: Function, onExit?: Function}} opts
+ *   who — кто работает в сессии: от этого зависят переменные окружения движка (processEnv; у OpenCode — конфиг прав).
+ *   Без who (запуск за списком моделей) — только общее окружение агента (agentEnv).
+ *   wrap — запуск через программу-обёртку (песочница, sandbox.agentSandbox): {command, args, env}; её аргументы уже
+ *   заканчиваются командой движка, аргументы движка добавляются следом, а окружение проходит через wrap.env.
+ */
+export function createAgent(engine, { who, wrap = null, extraEnv = null, proxy = null, launch, ...opts }) {
+  const base = { ...agentEnv(engine), ...(who && engine.processEnv ? engine.processEnv(who, proxy) : {}), ...(extraEnv ?? {}) };
+  const withProxy = proxy ? { ...stripProviderKeys(base), ...(proxy?.env ?? {}) } : base;
+  const env = wrap ? wrap.env(withProxy) : withProxy;
+  let command = wrap ? wrap.command : engineCommand(engine);
+  // processArgs видит только аргументы движка: аргументы обёртки (песочницы) идут впереди без изменений.
+  const engineArgs = engine.processArgs ? (engine.processArgs(who ?? null, [...engine.args]) ?? [...engine.args]) : [...engine.args];
+  let args = wrap ? [...wrap.args, ...engineArgs] : engineArgs;
+  const direct = launch === false ? null : (launch ?? (engine.launch && !wrap ? engine.launch(command) : null));
+  if (direct) {
+    command = direct.command;
+    args = [...direct.args, ...args];
+  }
+  const agent = new AcpAgent({ ...opts, who: who ?? null, env, command, args, noShell: Boolean(direct?.noShell), name: engine.label, quietStderr: engine.quietStderr ?? null, quietStderrBlock: engine.quietStderrBlock ?? null, reverseRequests: engine.reverseRequests ?? null });
+  agent.engine = engine;
+  return agent;
+}
+
+/** Номер версии x.y.z из вывода `--version` («1.5.5», «agy 1.0.13», «v24.1.0») или null. */
+export function parseVersion(text) {
+  const m = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(text ?? ''));
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)] : null;
+}
+
+/** a >= b для версий x.y.z (строки или массивы). Неизвестная версия подходит, кроме strict-движков. */
+export function versionAtLeast(a, b, strict = false) {
+  const x = Array.isArray(a) ? a : parseVersion(a);
+  const y = Array.isArray(b) ? b : parseVersion(b);
+  if (!x || !y) return !strict;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return true;
+}
+
+/**
+ * Проверяет при старте, какие движки запускаются (`<команда> --version`), параллельно.
+ * Движок с версией ниже minVersion — недоступен (ok: false, tooOld: true): он запускается, но по ACP работать не может.
+ * При strictVersion недоступен и ответ без разбираемой версии.
+ * @returns {Promise<Array<{engine: object, command: string, tooOld?: boolean} & Awaited<ReturnType<typeof checkCommand>>>>}
+ */
+export function checkEngines(engines = Object.values(ENGINES), timeoutMs) {
+  return Promise.all(
+    engines.map(async (engine) => {
+      const command = engineCommand(engine);
+      const r = { engine, command, ...(await checkCommand(command, engine.versionArgs, timeoutMs, agentEnv(engine))) };
+      if (r.ok && engine.minVersion && !versionAtLeast(r.version, engine.minVersion, Boolean(engine.strictVersion))) {
+        const errorI18n = engine.update
+          ? { key: 'err.engineOld.update', vars: { version: r.version, min: engine.minVersion, update: engine.update } }
+          : { key: 'err.engineOld.noUpdate', vars: { version: r.version, min: engine.minVersion } };
+        return { ...r, ok: false, tooOld: true, error: `версия ${r.version}, нужна ${engine.minVersion}+${engine.update ? ` — обновите: ${engine.update}` : ''}`, errorI18n };
+      }
+      return r;
+    }),
+  );
+}

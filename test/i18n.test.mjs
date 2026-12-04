@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { DEFAULT_LANG, LANGS, LANG_CODES, MESSAGES, maskErrorPaths, normLang, pickLang, plural, t, errText, grokError, i18nError } from '../src/i18n.mjs';
+import { ENGINES } from '../src/engines.mjs';
 
 const placeholders = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
 
@@ -80,7 +81,7 @@ test('errText: ошибка нижнего слоя показывается н�
 });
 
 test('grokError: ошибки входа и старой версии Grok получают отдельные строки', () => {
-  const grok = { id: 'grok', minVersion: '1.0.92' };
+  const grok = ENGINES.grok;
   const noKey = grokError(new Error('XAI_API_KEY is not set'), grok);
   assert.equal(errText(noKey, 'en'), '⚠️ Grok is not signed in: set XAI_API_KEY in the bot .env or sign in on the server. Do not send the key in chat.');
   const browser = grokError(new Error('please sign in with browser'), grok);

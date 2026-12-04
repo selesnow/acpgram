@@ -95,6 +95,8 @@ test('finalExtras и finalMessages: свёрнутый ход работы и п
   assert.ok(ex.includes('- ✅ 📖 **Чтение файла**') && ex.includes('- ❌ ⚙️ **Команда** — тест'));
   assert.ok(ex.endsWith('<footer>📁 team/proj · ⏱ 12 с</footer>'));
   assert.equal(finalExtras({ elapsedMs: 1000, project: 'p', engine: 'Grok', auth: 'ключ API задан', ...RU }), '<footer>🤖 Grok · 🔑 настройка входа: ключ API задан · 📁 p · ⏱ 1 с</footer>');
+  const authKind = t('final.grokAuth.apiKey', 'ru');
+  assert.equal(finalExtras({ elapsedMs: 1000, project: 'p', engine: 'Grok', auth: 'apiKey', authKey: 'final.grokAuth', ...RU }), `<footer>🤖 Grok · ${t('final.grokAuth', 'ru', { kind: authKind })} · 📁 p · ⏱ 1 с</footer>`);
   assert.ok(!finalExtras({ steps: [], elapsedMs: 1000, ...RU }).includes('details'), 'без шагов — только подвал');
   // английский
   const enEx = finalExtras({ steps, elapsedMs: 12_000, project: 'team/proj' });

@@ -1,0 +1,99 @@
+// Права и провайдерские ключи OpenCode: конфиг прав по уровню доступа, ключ Google и разбор каталога моделей.
+// Режима ACP «без подтверждений» у OpenCode нет (build / plan), права задаются конфигом:
+// бот передаёт его процессу агента в OPENCODE_CONFIG_CONTENT. Без него в build правки и команды идут без вопросов,
+// а в plan запрещены только правки (bash остаётся) — поэтому конфиг передаётся всегда, на любом уровне.
+// deny — инструмент вообще не доступен модели; ask — запрос разрешения кнопками в Telegram.
+import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+const OPENCODE_PERMISSIONS = {
+  read: { edit: 'deny', bash: 'deny', webfetch: 'ask' },
+  normal: { edit: 'ask', bash: 'ask', webfetch: 'ask' },
+  full: { edit: 'allow', bash: 'allow', webfetch: 'allow', external_directory: 'allow' },
+};
+
+/** Конфиг прав OpenCode для уровня доступа (администратор — «Полный»; неизвестный уровень — «Чтение»). */
+export function opencodeConfig({ admin = false, level } = {}) {
+  const key = admin ? 'full' : Object.hasOwn(OPENCODE_PERMISSIONS, level ?? '') ? level : 'read';
+  return { permission: OPENCODE_PERMISSIONS[key] };
+}
+
+/**
+ * Ключ Google для OpenCode. Провайдера Google OpenCode находит по GEMINI_API_KEY / GOOGLE_API_KEY и показывает его модели,
+ * но запросы его библиотека шлёт только с GOOGLE_GENERATIVE_AI_API_KEY — без неё «provider authentication required»
+ * (проверено на 1.19.5). Если эта переменная не задана, передаём в неё имеющийся ключ.
+ */
+export function opencodeGoogleKey(env = process.env) {
+  if (env.GOOGLE_GENERATIVE_AI_API_KEY) return {};
+  const key = env.GEMINI_API_KEY || env.GOOGLE_API_KEY;
+  return key ? { GOOGLE_GENERATIVE_AI_API_KEY: key } : {};
+}
+
+/**
+ * Сведения о моделях из `opencode models --verbose`: блоки «провайдер/модель» + JSON с ценой и возможностями.
+ * free — нулевая цена ввода и вывода; tools — модель умеет вызывать инструменты (без этого агент работать не может:
+ * так отсеиваются модели генерации картинок и музыки, у которых цена тоже 0).
+ * @returns {Map<string, {free: boolean, tools: boolean}>}
+ */
+export function parseOpencodeModels(text) {
+  const meta = new Map();
+  let id = null;
+  let buf = [];
+  const flush = () => {
+    if (!id) return;
+    try {
+      const j = JSON.parse(buf.join('\n'));
+      const c = j.cost ?? {};
+      meta.set(id, {
+        free: Number(c.input) === 0 && Number(c.output) === 0 && c.input != null && c.output != null,
+        tools: j.capabilities?.toolcall !== false && j.status !== 'deprecated',
+      });
+    } catch {
+      /* блок не разобрался — о модели ничего не знаем, она остаётся без пометок */
+    }
+  };
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    if (/^[^\s{}"[\]]+\/[^\s{}"[\]]+$/.test(line)) {
+      flush();
+      id = line;
+      buf = [];
+    } else if (id) buf.push(line);
+  }
+  flush();
+  return meta;
+}
+
+/**
+ * Ключи провайдеров для OpenCode (имена переменных — как в справочнике провайдеров OpenCode, models.dev).
+ * Каждый ключ добавляет модели своего провайдера — отдельной группой в /model.
+ */
+export const OPENCODE_KEYS = [
+  { name: 'GEMINI_API_KEY', label: 'Google Gemini' },
+  { name: 'ANTHROPIC_API_KEY', label: 'Anthropic Claude' },
+  { name: 'OPENAI_API_KEY', label: 'OpenAI' },
+  { name: 'OPENROUTER_API_KEY', label: 'OpenRouter' },
+  { name: 'GROQ_API_KEY', label: 'Groq' },
+  { name: 'DEEPSEEK_API_KEY', label: 'DeepSeek' },
+  { name: 'MISTRAL_API_KEY', label: 'Mistral' },
+];
+
+/** Ключи для OpenCode, которые мастер ещё не спрашивал у других движков. */
+export function opencodeKeysToAsk(asked = []) {
+  const askedSet = new Set(asked);
+  return OPENCODE_KEYS.filter((key) => !askedSet.has(key.name));
+}
+
+/** Отпечаток имён подключённых провайдеров из auth.json OpenCode: `opencode auth login` не виден в окружении. */
+export function opencodeAuthSig(env = process.env) {
+  try {
+    const file = join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'opencode', 'auth.json');
+    const info = statSync(file);
+    const keys = Object.keys(JSON.parse(readFileSync(file, 'utf8'))).sort();
+    return createHash('sha256').update(`${info.mtimeMs}:${info.size}:${keys.join(',')}`).digest('hex').slice(0, 12);
+  } catch {
+    return 'none';
+  }
+}
+

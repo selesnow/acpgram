@@ -9,12 +9,6 @@ const IS_WIN = process.platform === 'win32';
 const ALREADY_AUTHENTICATED = /already authenticated|already logged in|already signed in|already authorized|уже авторизован|уже вошёл|уже выполнен вход/i;
 const AUTH_REQUIRED = /authentication required|not authenticated|unauthorized|требуется (?:вход|аутентификация)|не авторизован/i;
 
-const REVERSE_REQUESTS = new Map([
-  ['x.ai/ask_user_question', 'onQuestion'],
-  ['_x.ai/ask_user_question', 'onQuestion'],
-  ['x.ai/exit_plan_mode', 'onPlan'],
-  ['_x.ai/exit_plan_mode', 'onPlan'],
-]);
 const reverseFallback = () => ({ outcome: 'cancelled' });
 
 export const isAlreadyAuthenticatedError = (error) => ALREADY_AUTHENTICATED.test(String(error?.message ?? error ?? ''));
@@ -192,7 +186,7 @@ export class AcpAgent {
    * @param {(u:object)=>void} [o.onUpdate]                 обработчик session/update
    * @param {(code:number|null)=>void} [o.onExit]
    */
-  constructor({ cwd, command, args = [], name = command, env = null, who = null, noShell = false, quietStderr = null, quietStderrBlock = null, onPermission, onQuestion, onPlan, onUpdate, onExit }) {
+  constructor({ cwd, command, args = [], name = command, env = null, who = null, noShell = false, quietStderr = null, quietStderrBlock = null, reverseRequests = null, onPermission, onQuestion, onPlan, onUpdate, onExit }) {
     this.quietStderr = quietStderr; // RegExp служебных строк stderr, которые не пишем в лог бота
     this.quietStderrBlock = quietStderrBlock; // {start, end}: многострочный служебный блок stderr (трассировка), пропускается целиком
     this.noShell = noShell;
@@ -205,6 +199,7 @@ export class AcpAgent {
     this.onPermission = onPermission;
     this.onQuestion = onQuestion;
     this.onPlan = onPlan;
+    this.reverseRequests = reverseRequests;
     this.onUpdate = onUpdate;
     this.onExit = onExit;
     this.nextId = 1;
@@ -322,6 +317,7 @@ export class AcpAgent {
       clientCapabilities: this.engine?.clientCapabilities ?? { fs: { readTextFile: false, writeTextFile: false } },
     });
     this.caps = init?.agentCapabilities ?? {}; // что принимает агент (promptCapabilities.image и др.)
+    this.authMethods = Array.isArray(init?.authMethods) ? init.authMethods : []; // способы входа из initialize
     const lazy = Boolean(this.engine?.lazyAuth);
     if (!lazy) await this.#authenticate(init);
     const openSession = async () => {
@@ -429,8 +425,10 @@ export class AcpAgent {
     }
     // запрос от агента
     if (msg.id !== undefined && msg.method) {
-      const reverse = REVERSE_REQUESTS.get(msg.method);
-      if (reverse) {
+      const own = (map) => (map && Object.hasOwn(map, msg.method) ? map[msg.method] : null);
+      const reverse = own(this.reverseRequests) ?? own(this.engine?.reverseRequests);
+      if (reverse === 'onQuestion' || reverse === 'onPlan') {
+        // Обработчика может не быть (план без onPlan) — fail-closed cancelled, а не -32601.
         let result = reverseFallback();
         const handler = this[reverse];
         if (handler) {

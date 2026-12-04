@@ -8,6 +8,7 @@ import { closeSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, un
 import { lstat as lstatAsync, readdir as readdirAsync } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AgentFileError, openVerified, verifyStable } from './agentFiles.mjs';
+import { ENGINES } from './engines.mjs';
 import { isWithin } from './projects.mjs';
 
 /** Наибольшая длина одного имени в пути и наибольшая вложенность. */
@@ -16,8 +17,9 @@ export const DEPTH_MAX = 8;
 
 // В эти папки бот не пишет и их не показывает: служебные данные git и тяжёлые каталоги зависимостей
 const SKIP_DIRS = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', 'renv', 'packrat', 'site-packages']);
-const CONFIG_DIRS = new Set(['.claude', '.gemini', '.codex', '.opencode', '.qwen', '.grok']);
-const CONFIG_FILES = new Set(['opencode.json']);
+// Служебные каталоги и файлы движков — из метаданных адаптеров (configDirs/configFiles), без списка id.
+const CONFIG_DIRS = new Set(Object.values(ENGINES).flatMap((engine) => engine.configDirs ?? []));
+const CONFIG_FILES = new Set(Object.values(ENGINES).flatMap((engine) => engine.configFiles ?? []));
 
 /** Ошибка операции с файлом проекта: code — причина для сообщения пользователю (ключ files.err.<code>). */
 export class FileError extends Error {

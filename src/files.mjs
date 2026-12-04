@@ -8,6 +8,7 @@ import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { readStable } from './agentFiles.mjs';
 import { SEND_DRAFT, SEND_MARK, extractAgentMarks, markPlaceholder, stripAgentMarks } from './agentMarks.mjs';
 import { DATA_DIR, ENV_PATH, positiveEnv } from './app.mjs';
+import { ENGINES } from './engines.mjs';
 import { isWithin } from './projects.mjs';
 import { PHOTO_MAX, mediaBlock } from './telegram.mjs';
 
@@ -330,8 +331,11 @@ const real = (p) => {
   }
 };
 
-// Папки с ключами и входами: SSH, облака, менеджеры пакетов и сами AI-агенты (токены Claude Code, Gemini CLI, Codex)
-const SECRET_DIRS = /[\\/](?:\.git|\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.claude|\.gemini|\.codex|\.acpgram|\.config[\\/](?:gh|gcloud))[\\/]/i;
+// Папки с ключами и входами: SSH, облака, менеджеры пакетов и каталоги движков из configDirs адаптеров
+const agentConfigDirs = [...new Set(Object.values(ENGINES).flatMap((engine) => engine.configDirs ?? []))]
+  .map((dir) => dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  .join('|');
+const SECRET_DIRS = new RegExp(`[\\\\/](?:\\.git|\\.ssh|\\.gnupg|\\.aws|\\.azure|\\.kube|\\.docker|\\.acpgram|\\.config[\\\\/](?:gh|gcloud)${agentConfigDirs ? `|${agentConfigDirs}` : ''})[\\\\/]`, 'i');
 // Файлы с секретами: .env*, .Renviron (пароли и токены в R-проектах), закрытые ключи и сертификаты, входы npm/pip/git
 const SECRET_FILES = /^(?:\.env(?:\..*)?|\.Renviron|\.npmrc|\.pypirc|\.netrc|_netrc|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|.*\.(?:pem|key|p12|pfx|jks|keystore|ppk)|credentials(?:\.json)?|client_secret.*\.json)$/i;
 

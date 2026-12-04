@@ -54,7 +54,7 @@ export const ENGINES = {
   claude: { id: 'claude', label: 'Claude', envVar: 'CLAUDE_COMMAND', defaultCommand: 'claude', install: 'install claude' },
   codex: { id: 'codex', label: 'Codex', envVar: 'CODEX_COMMAND', defaultCommand: 'codex', install: 'install codex' },
   agy: { id: 'agy', label: 'Antigravity', envVar: 'AGY_COMMAND', defaultCommand: 'agy', install: 'install agy' },
-  opencode: { id: 'opencode', label: 'OpenCode', envVar: 'OPENCODE_COMMAND', defaultCommand: 'opencode', install: 'install opencode' },
+  opencode: { id: 'opencode', label: 'OpenCode', envVar: 'OPENCODE_COMMAND', defaultCommand: 'opencode', install: 'install opencode', defaultOrder: 0, setup: { install: { args: ['install', '-g', 'opencode-ai'], bin: 'opencode', envVar: 'OPENCODE_COMMAND', offerKey: 'setup.opencodeOffer', installingKey: 'setup.opencodeInstalling', failKey: 'setup.opencodeFail' } } },
 };
 export function checkEngines(list, timeout) {
   const n = globalThis.__ENGINE_CALLS__ = (globalThis.__ENGINE_CALLS__ || 0) + 1;

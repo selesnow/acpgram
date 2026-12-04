@@ -43,7 +43,7 @@ export async function callAgent({ st, text, files, quote, lang, naming, stream, 
     const noteNow = (a.promptCount ?? 0) % OUTBOX_NOTE_EVERY === 0;
     a.promptCount = (a.promptCount ?? 0) + 1;
     const notes = [ASK_NOTE, SECRETS_NOTE, gitNote(st.userId)];
-    if (a.engine.id === 'grok') notes.push(generatedFileNote(outbox));
+    if (a.engine.generatedFiles) notes.push(generatedFileNote(outbox));
     if (topicsOn(st.userId)) notes.push(TOPIC_NOTE);
     const blocks = buildPromptBlocks({ text, files, caps: a.caps, outbox: noteNow ? outbox : null, quote, notes: noteNow ? notes.filter(Boolean) : [] });
     if (naming) blocks.push({ type: 'text', text: TITLE_NOTE });

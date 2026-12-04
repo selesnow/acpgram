@@ -372,8 +372,14 @@ src/
   setup.mjs       setup wizard
   service.mjs     service: nssm (Windows), systemd --user (Linux), launchd (macOS)
   bot.mjs         message and button routing, access checks
-  engines.mjs     engine registry (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code, Grok): commands, modes per level, catalogs, usage parsing
-qwen.mjs        Qwen Code: model list, settings.json in QWEN_HOME, API key in the environment
+  engines.mjs     engine facade: re-exports src/engines/ (existing imports keep working)
+  engines/
+    contract.mjs  adapter contract v1: required fields, safe defaults, defineEngine
+    core.mjs      core: registry, availability, modes and permissions, model catalog, createAgent, version checks
+    index.mjs     static adapter list and ENGINES assembly (no dynamic import)
+    adapters/     one file per engine: gemini, claude, agy, codex, qwen, grok, opencode
+    helpers/      grok.mjs (launch and login), opencode.mjs (permissions, models, keys, login fingerprint)
+  qwen.mjs        Qwen Code: model list, settings.json in QWEN_HOME, API key in the environment
   acp.mjs         Agent Client Protocol client (agent subprocess)
   access.mjs      per-user engines and models, model catalogs, applying the choice
   turn.mjs        one request: streaming draft, work log, permissions, final answer
@@ -399,13 +405,25 @@ qwen.mjs        Qwen Code: model list, settings.json in QWEN_HOME, API key in th
   widgetHost.mjs  sending a widget with a fallback to the plain menu, memory of widget messages
   widgetsUi.mjs   widget queries: model and reasoning level choice, resuming a session
   db.mjs          SQLite: sessions, requests, tool calls, permissions, users, usage
-test/             node:test tests and a fake ACP agent
+test/             node:test tests and a fake ACP agent; adapter contract and common run of every engine
+scripts/
+  engine-smoke.mjs opt-in live check of installed engines (ENGINE_SMOKE=1)
 Dockerfile        image: Node 24, seven engines (Gemini CLI, Claude Code, Codex, Antigravity CLI, OpenCode, Qwen Code, Grok; the set is chosen by ENGINES), git, ripgrep, tini
 docker-compose.yml Docker run: .env, projects folder, volumes for the database and engine settings
 .github/workflows CI (tests on Windows / Linux / macOS) and releases (archives, checksums, installer checks)
 ```
 
 Releases are built by GitHub Actions on a version tag: tests on all three OSes, `.zip` / `.tar.gz` archives with `SHA256SUMS`, then both installers are verified on Windows, Linux and macOS against the published release. Installers can be tested against a local build with `ACPGRAM_RELEASE_URL=file:///path/to/dist`, `ACPGRAM_VERSION`, `ACPGRAM_NO_SETUP=1`, `ACPGRAM_YES=1`, `ACPGRAM_HOME`.
+
+## Adding an engine
+
+1. Create `src/engines/adapters/<id>.mjs` with `defineEngine({...})`: `id` matches the file name; required fields are `id`, `label`, `short`, `envVar`, `defaultCommand`, `install`, `apiKeys` (array or `null`), `modes` for `read`/`normal`/`full`, `adminMode`, `modeRank`, `cleanText`, `toolName`. Optional hooks (`proxyProvider`, `reverseRequests`, `setup`, `processArgs`, `formatError`, `configDirs`, `sandboxEnv` and others) are documented in `src/engines/contract.mjs`.
+2. Add the adapter to the static list in `src/engines/index.mjs` — list order is the engine order in the UI.
+3. Add i18n keys to `src/i18n.mjs` and `src/cli-i18n.mjs` for en/ru/uk: `install.<id>` (when `installKey` is set), notes and level labels — only if the engine overrides them (`chatNoteKey`, `authNoteKey`, `levelI18nPrefix`).
+4. Run `npm test` (contract, modes, catalog, common run through the fake ACP agent) and `npm run lint`.
+5. Live check of installed CLIs (opt-in, takes time; `ENGINE_SMOKE_PROMPT=1` adds a short model request): `ENGINE_SMOKE=1 npm run smoke:engines`. Exit code 0 means the default engine answered and no installed engine failed ACP; missing CLIs are skipped.
+
+`src/engines.mjs` stays a facade: no `engine.id` checks or concrete engine lists should appear outside it — the adapter declares them.
 
 ## License
 

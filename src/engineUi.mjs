@@ -30,7 +30,7 @@ function switchEngine(st, id) {
   saveEngine(st, id);
   // не блокируем выбор: только предупреждаем, что движок не авторизован на сервере
   const warn = hRaw(needsLogin(id) ? `\n\n${th('eng.needLogin', lang, { engine: e.label })}` : '');
-  const note = id === 'grok' ? `\n\n${th('grok.note', lang)}` : '';
+  const note = e.chatNoteKey ? `\n\n${th(e.chatNoteKey, lang)}` : '';
   if (before.id === id) return th('eng.already', lang, { engine, warn }) + note;
   endAgent(st, 'engine');
   log('движок переключён:', st.userId, id);
@@ -55,7 +55,8 @@ export async function handleEngine(st, arg) {
     lang,
   });
   const more = !isAdmin(st.userId) && grantedEngines(st.userId).length < Object.keys(ENGINES).length ? `\n\n${th('engine.more', lang)}` : '';
-  const note = engineOf(st).id === 'grok' ? `\n\n${th('grok.note', lang)}` : '';
+  const current = engineOf(st);
+  const note = current.chatNoteKey ? `\n\n${th(current.chatNoteKey, lang)}` : '';
   return say(st.to, v.text + more + note, { ...HTML, reply_markup: v.markup });
 }
 

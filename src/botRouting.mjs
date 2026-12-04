@@ -54,7 +54,7 @@ const sendStart = async (d, st) => {
 
 const helpCommand = (d, st) => {
   const lang = d.langOf(st.userId);
-  const note = d.engineOf(st).id === 'grok' ? `\n\n${d.t('grok.note', lang)}` : '';
+  const note = d.engineOf(st).chatNoteKey ? `\n\n${d.t(d.engineOf(st).chatNoteKey, lang)}` : '';
   return d.say(st.to, d.t('help.text', lang, { url: d.DOCS_URL }) + note, { reply_markup: d.helpMarkup(lang) });
 };
 

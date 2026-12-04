@@ -841,19 +841,23 @@ test('publish-public: xAI-ключ ловится проверкой секре�
 test('publish-public: белый список сохраняет публичные пути и блокирует новые внутренние', async (t) => {
   const url = new URL('../scripts/publish-public.mjs', import.meta.url);
   if (!existsSync(fileURLToPath(url))) return t.skip('internal-only script');
-  const { INCLUDE } = await import(url.href);
+  const { EXCLUDE, INCLUDE } = await import(url.href);
   const publicPaths = [
     '.dockerignore', '.env.example', '.gitattributes', '.gitignore', 'CONTRIBUTING.md', 'Dockerfile', 'LICENSE',
     'README.md', 'README.en.md', 'SECURITY.md', 'docker-compose.yml', 'eslint.config.mjs', 'install.ps1',
     'install.sh', 'package.json', 'package-lock.json', '.github/dependabot.yml', '.github/release-notes/en.md',
     '.github/scripts/clear-release-notes.mjs', '.github/workflows/ci.yml', 'docs/images/npm-provenance.png',
-    'logo/acpgram-logo-dark.svg', 'src/bot.mjs', 'test/turn.test.mjs', 'test/fixtures/fake-agent.mjs',
+    'logo/acpgram-logo-dark.svg', 'src/bot.mjs', 'src/engines/index.mjs', 'src/engines/adapters/gemini.mjs',
+    'src/engines/helpers/grok.mjs', 'scripts/engine-smoke.mjs', 'test/turn.test.mjs', 'test/fixtures/fake-agent.mjs',
     'test/fixtures/live/grok-cheap-model.live.json',
   ];
   const internalPaths = [
-    'secrets.md', 'ops/keys.txt', 'src/internal-notes.txt', 'scripts/publish-public.mjs', 'AGENTS.md', '.gitlab-ci.yml',
+    'secrets.md', 'ops/keys.txt', 'src/internal-notes.txt', 'scripts/publish-public.mjs', 'scripts/sync-github.mjs', 'AGENTS.md', '.gitlab-ci.yml',
   ];
-  for (const p of publicPaths) assert.ok(INCLUDE.some((r) => r.test(p)), `должен быть публичным: ${p}`);
+  for (const p of publicPaths) {
+    assert.ok(INCLUDE.some((r) => r.test(p)), `должен быть публичным: ${p}`);
+    assert.ok(!EXCLUDE.some((r) => r.test(p)), `не должен исключаться: ${p}`);
+  }
   for (const p of internalPaths) assert.ok(!INCLUDE.some((r) => r.test(p)), `должен быть закрыт: ${p}`);
 });
 

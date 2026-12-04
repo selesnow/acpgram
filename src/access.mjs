@@ -5,8 +5,8 @@
 // - Администратору доступно всё.
 // - Каталог (список моделей и уровней рассуждений) присылает сам агент в ответе session/new; бот хранит его в settings.
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ADMIN_ID, db, langOf, log } from './ctx.mjs';
 import { checkCommand } from './acp.mjs';
@@ -46,19 +46,9 @@ export const CATALOG_TTL_MS = 24 * 3600_000;
  */
 export function envSignature(env = process.env) {
   const names = Object.keys(env).filter((k) => /_API_KEY$/.test(k) && env[k]).sort();
-  const parts = [invalidateProxyCatalog(env), ...names, `opencode-auth:${opencodeAuthSig(env)}`];
+  const engineSigs = Object.values(ENGINES).map((engine) => engine.catalogEnvSig?.(env)).filter(Boolean);
+  const parts = [invalidateProxyCatalog(env), ...names, ...engineSigs];
   return createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 12);
-}
-
-function opencodeAuthSig(env = process.env) {
-  try {
-    const file = join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'opencode', 'auth.json');
-    const info = statSync(file);
-    const keys = Object.keys(parseJson(readFileSync(file, 'utf8'), {})).sort();
-    return createHash('sha256').update(`${info.mtimeMs}:${info.size}:${keys.join(',')}`).digest('hex').slice(0, 12);
-  } catch {
-    return 'none';
-  }
 }
 
 /** Почему каталог придётся запросить заново (текст для лога); null — каталог свежий. */
@@ -130,8 +120,9 @@ export function probeCatalog(engine, timeoutMs = 120_000) {
   if (probes.has(engine.id)) return probes.get(engine.id);
   if (Date.now() - (probeFailedAt.get(engine.id) ?? 0) < PROBE_RETRY_MS) return Promise.reject(new Error('недавняя попытка не удалась, повтор позже'));
   const run = (async () => {
-    const probeWho = engine.id === 'grok' ? { level: 'read' } : {};
-    const probeHome = engine.id === 'grok' ? mkdtempSync(join(tmpdir(), 'acpgram-grok-probe-')) : null;
+    const probeWho = engine.probe?.who ?? {};
+    const tempHomeEnv = engine.probe?.tempHomeEnv ?? null;
+    const probeHome = tempHomeEnv ? mkdtempSync(join(tmpdir(), `acpgram-${engine.id}-probe-`)) : null;
     let proxy = null;
     let a = null;
     try {
@@ -139,7 +130,7 @@ export function probeCatalog(engine, timeoutMs = 120_000) {
       a = createAgent(engine, {
         cwd: tmpdir(),
         who: probeWho,
-        extraEnv: probeHome ? { GROK_HOME: probeHome } : null,
+        extraEnv: probeHome ? { [tempHomeEnv]: probeHome } : null,
         proxy,
         onPermission: async () => ({ outcome: 'cancelled' }),
       });

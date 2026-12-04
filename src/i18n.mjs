@@ -63,18 +63,11 @@ export function t(key, lang = DEFAULT_LANG, vars = {}) {
  */
 export const i18nError = (message, key, vars = {}, extra = {}, opts = undefined) => Object.assign(new Error(message, opts), extra, { i18n: { key, vars } });
 
-const GROK_OLD = /(version|версия).{0,80}(old|стар|below|ниже|required|нужна)|protocol version|too old|unsupported version/i;
-const GROK_BROWSER = /browser|sign[ -]?in|log[ -]?in|grok\.com|oauth/i;
-const GROK_NO_KEY = /\bXAI_API_KEY\b|api[ _-]?key|unauthori[sz]ed|credential|auth\.json|\b401\b/i;
-
-export function grokError(e, engine = null) {
-  if (engine?.id !== 'grok' || e?.i18n) return e;
-  const message = String(e?.message ?? e ?? '');
-  if (GROK_OLD.test(message)) return i18nError(message, 'err.grok.old', { min: engine.minVersion ?? '' }, {}, { cause: e });
-  if (GROK_BROWSER.test(message)) return i18nError(message, 'err.grok.browser', {}, {}, { cause: e });
-  if (GROK_NO_KEY.test(message)) return i18nError(message, 'err.grok.noKey', {}, {}, { cause: e });
-  return e;
-}
+/**
+ * Ошибка движка с переводом: адаптер объявляет форматтер (engine.formatError), ядро только применяет его.
+ * Оставлено как обёртка, чтобы не ломать прежние импорты.
+ */
+export const grokError = (e, engine = null) => (typeof engine?.formatError === 'function' ? engine.formatError(e) : e);
 
 /** Нормализация пути для сравнения по правилам текущей ОС (без обращения к projects.mjs: этот модуль не зависит от состояния бота). */
 const normFsPath = (p) => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p);

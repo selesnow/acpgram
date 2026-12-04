@@ -20,6 +20,7 @@ function makeAgent({ scenario, onPermission, onQuestion, onPlan, onUpdate } = {}
     args: [PROTOCOL],
     env: { ...process.env, ACPGRAM_HOME: dir, FAKE_PROTOCOL: scenario, FAKE_LOG: log },
     name: 'Protocol',
+    reverseRequests: ENGINES.grok.reverseRequests,
     onPermission,
     onQuestion,
     onPlan,
@@ -393,6 +394,19 @@ test('AcpAgent: неизвестный метод агента получает 
     console.log = oldLog;
     if (oldDebug === undefined) delete process.env.ACPGRAM_DEBUG;
     else process.env.ACPGRAM_DEBUG = oldDebug;
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: method из Object.prototype (toString) — -32601, не cancelled', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'proto_method' });
+  try {
+    await agent.init();
+    const res = await agent.prompt('вопрос');
+    assert.deepEqual(res.botError, { code: -32601, message: 'Method not supported' });
+    const reply = messages().find((msg) => msg.id === 9005 && !msg.method && msg.error);
+    assert.deepEqual(reply.error, { code: -32601, message: 'Method not supported' });
+  } finally {
     await closeAgent(agent);
   }
 });

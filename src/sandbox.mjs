@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { accessSync, constants, mkdirSync, realpathSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, sep } from 'node:path';
 import { checkCommand } from './acp.mjs';
-import { PROVIDER_KEYS } from './engines.mjs';
+import { ENGINES, PROVIDER_KEYS } from './engines.mjs';
 import { DATA_DIR, ENV_PATH } from './app.mjs';
 import { outboxDir, uploadsDir } from './files.mjs';
 import { isWithin } from './projects.mjs';
@@ -131,7 +131,12 @@ export function bwrapArgs({ cwd, rw, ro = [], system = SYSTEM_DIRS }) {
 
 // Переменные, указывающие на домашнюю папку и службы учётной записи бота: в песочнице их нет
 const HOST_ONLY_ENV = /^(XDG_(CONFIG|DATA|CACHE|STATE)_HOME|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS|SSH_AUTH_SOCK|ACPGRAM_HOME)$/;
-const SANDBOX_ENV_EXACT = new Set(['PATH', 'PATHEXT', 'TMP', 'TEMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OPENAI_BASE_URL', 'GOOGLE_GEMINI_BASE_URL', 'ANTHROPIC_BASE_URL', 'QWEN_BASE_URL', 'QWEN_HOME', 'GROK_HOME']);
+const SANDBOX_ENV_EXACT = new Set([
+  'PATH', 'PATHEXT', 'TMP', 'TEMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'COMSPEC',
+  'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OPENAI_BASE_URL', 'GOOGLE_GEMINI_BASE_URL', 'ANTHROPIC_BASE_URL',
+  // переменные движков (QWEN_HOME, GROK_HOME, QWEN_BASE_URL…) — из метаданных адаптеров
+  ...Object.values(ENGINES).flatMap((engine) => engine.sandboxEnv ?? []),
+]);
 const SANDBOX_ENV_MATCH = /^(LANG(UAGE)?|LC_|TERM|TZ|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE)/i;
 const SANDBOX_GIT_ENV = /^GIT_(?:AUTHOR_(?:NAME|EMAIL|DATE)|COMMITTER_(?:NAME|EMAIL|DATE)|CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|GLOBAL|NOSYSTEM)|TERMINAL_PROMPT|ASKPASS|EDITOR|PAGER)$/;
 const envList = (value) => new Set(String(value ?? '').split(/[,\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean));
