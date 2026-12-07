@@ -359,7 +359,7 @@ With `API_KEY_PROXY=1` the bot starts a local proxy on `127.0.0.1` and the agent
 
 ```bash
 npm test     # node:test, no dependencies, no Telegram
-npm ci && npm run lint   # ESLint (development-only), warnings are errors
+npm ci && npm run lint && npm run typecheck   # ESLint and gradual TypeScript checks, warnings are errors
 ```
 
 ```
@@ -435,7 +435,7 @@ Releases are built by GitHub Actions on a version tag: tests on all three OSes, 
 1. Create `src/engines/adapters/<id>.mjs` with `defineEngine({...})`: `id` matches the file name; required fields are `id`, `label`, `short`, `envVar`, `defaultCommand`, `install`, `apiKeys` (array or `null`), `modes` for `read`/`normal`/`full`, `adminMode`, `modeRank`, `cleanText`, `toolName`. Optional hooks (`proxyProvider`, `reverseRequests`, `setup`, `processArgs`, `formatError`, `configDirs`, `sandboxEnv` and others) are documented in `src/engines/contract.mjs`.
 2. Add the adapter to the static list in `src/engines/index.mjs` — list order is the engine order in the UI.
 3. Add i18n keys for en/ru/uk to the domain file in `src/i18n/messages/` and, for the terminal, `src/i18n/cli/messages/`: `install.<id>` (when `installKey` is set), notes and level labels — only if the engine overrides them (`chatNoteKey`, `authNoteKey`, `levelI18nPrefix`). The `src/i18n.mjs` and `src/cli-i18n.mjs` facades do not grow: they only re-export the new layer.
-4. Run `npm test` (contract, modes, catalog, common run through the fake ACP agent) and `npm run lint`.
+4. Run `npm test` (contract, modes, catalog, common run through the fake ACP agent), `npm run lint` and `npm run typecheck`.
 5. Live check of installed CLIs (opt-in, takes time; `ENGINE_SMOKE_PROMPT=1` adds a short model request): `ENGINE_SMOKE=1 npm run smoke:engines`. Exit code 0 means the default engine answered and no installed engine failed ACP; missing CLIs are skipped.
 
 `src/engines.mjs` stays a facade: no `engine.id` checks or concrete engine lists should appear outside it — the adapter declares them.

@@ -432,7 +432,7 @@ journalctl -u gemini-bot -f
 npm test
 ```
 
-Проверка кода линтером: `npm ci && npm run lint` (ESLint, только для разработки, предупреждения считаются ошибками).
+Проверка кода линтером и типами: `npm ci && npm run lint && npm run typecheck` (ESLint и постепенная проверка TypeScript-модулей с `// @ts-check`; предупреждения считаются ошибками).
 
 Встроенный `node:test`, без зависимостей и без Telegram: проверка выхода за корень проектов, учёта регистра в путях по правилам ОС, обмена с агентом (фиктивный ACP-агент) и завершения всего дерева его процессов, реестра движков (режимы по уровням доступа, проверка команд при старте), экранов `/start`, `/active` и карточки сотрудника.
 
@@ -529,7 +529,7 @@ data/             (не в Git) bot.db, debug.log, service.log
 1. Создайте `src/engines/adapters/<id>.mjs` с `defineEngine({...})`: `id` совпадает с именем файла, обязательны `id`, `label`, `short`, `envVar`, `defaultCommand`, `install`, `apiKeys` (массив или `null`), `modes` для `read`/`normal`/`full`, `adminMode`, `modeRank`, `cleanText`, `toolName`. Необязательные hooks (`proxyProvider`, `reverseRequests`, `setup`, `processArgs`, `formatError`, `configDirs`, `sandboxEnv` и др.) описаны в `src/engines/contract.mjs`.
 2. Добавьте адаптер в статический список `src/engines/index.mjs` — порядок списка задаёт порядок движков в интерфейсе.
 3. Добавьте i18n-ключи на en/ru/uk в доменный файл `src/i18n/messages/` и, для терминала, `src/i18n/cli/messages/`: `install.<id>` (если задан `installKey`), заметки и подписи уровней — только если движок их переопределяет (`chatNoteKey`, `authNoteKey`, `levelI18nPrefix`). Фасады `src/i18n.mjs` и `src/cli-i18n.mjs` не разрастаются: они только реэкспортируют новый слой.
-4. Прогоните `npm test` (контракт, режимы, каталог, общий прогон через фиктивный ACP-агент) и `npm run lint`.
+4. Прогоните `npm test` (контракт, режимы, каталог, общий прогон через фиктивный ACP-агент), `npm run lint` и `npm run typecheck`.
 5. Живая проверка установленных CLI (opt-in, тратит время; `ENGINE_SMOKE_PROMPT=1` добавляет короткий запрос к модели): `ENGINE_SMOKE=1 npm run smoke:engines`. Код возврата 0 — движок по умолчанию ответил и ни один установленный движок не упал в ACP; неустановленные пропускаются.
 
 `src/engines.mjs` остаётся фасадом: снаружи не должно быть проверок `engine.id` и списков конкретных движков — всё это объявляет адаптер.
