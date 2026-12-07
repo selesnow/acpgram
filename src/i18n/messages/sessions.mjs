@@ -1,0 +1,43 @@
+// @ts-check
+// Домен словаря: сессии
+export const messages_sessions = {
+  'menu.new': { en: 'Start a new conversation (new agent session)', ru: 'Начать новый диалог (новая сессия агента)', uk: 'Почати новий діалог (нова сесія агента)' },
+  'menu.sessions': { en: 'Return to a previous session in this project', ru: 'Вернуться к прошлой сессии в этом проекте', uk: 'Повернутися до попередньої сесії в цьому проєкті' },
+  'start.btn.new': { en: '🆕 New session', ru: '🆕 Новая сессия', uk: '🆕 Нова сесія' },
+  'start.btn.sessions': { en: '↩️ Sessions', ru: '↩️ Сессии', uk: '↩️ Сесії' },
+  'help.new': { en: '/new — new session', ru: '/new — новая сессия', uk: '/new — нова сесія' },
+  'help.sessions': { en: '/sessions — return to a previous session in this project', ru: '/sessions — вернуться к прошлой сессии в этом проекте', uk: '/sessions — повернутися до попередньої сесії в цьому проєкті' },
+  'session.active': { en: '🟢 Session active ({details})', ru: '🟢 Сессия активна ({details})', uk: '🟢 Сесія активна ({details})' },
+  'session.idle': { en: '⚪ Inactive', ru: '⚪ Неактивен', uk: '⚪ Неактивна' },
+  'session.busy': { en: ', running a request', ru: ', выполняет запрос', uk: ', виконує запит' },
+  'active.summary': { en: 'Active sessions ({n}), employee slots in use: {busy} of {max}:', ru: 'Активные сессии ({n}), слотов сотрудников занято {busy} из {max}:', uk: 'Активні сесії ({n}), слотів співробітників зайнято {busy} з {max}:' },
+  'active.none': { en: 'No active sessions, all {max} employee slots are free.', ru: 'Активных сессий нет, все {max} слота сотрудников свободны.', uk: 'Активних сесій немає, усі {max} слоти співробітників вільні.' },
+  'active.kill': { en: '🛑 End: {name}', ru: '🛑 Завершить: {name}', uk: '🛑 Завершити: {name}' },
+  'active.owner': { en: 'Administrator (you)', ru: 'Администратор (вы)', uk: 'Адміністратор (ви)' },
+  // ---------- сессии (/sessions) ----------
+  'ses.none': { en: 'There are no saved sessions in project {p} yet. They appear after the first request.', ru: 'В проекте {p} пока нет сохранённых сессий. Они появятся после первого запроса.', uk: 'У проєкті {p} ще немає збережених сесій. Вони з’являться після першого запиту.' },
+  'ses.list': { en: 'Sessions of project {p}.\nChoose which one to return to:', ru: 'Сессии проекта {p}.\nВыберите, к какой вернуться:', uk: 'Сесії проєкту {p}.\nОберіть, до якої повернутися:' },
+  'ses.reqs': { en: '{n} req.', ru: '{n} запр.', uk: '{n} запит.' },
+  'ses.alreadyActive': { en: 'This session is already active', ru: 'Эта сессия уже активна', uk: 'Ця сесія вже активна' },
+  'ses.movedAway': {
+    en: '↪️ This session was continued in another dialog, so it was closed here. The next request here starts a new session.',
+    ru: '↪️ Эту сессию продолжили в другом диалоге, поэтому здесь она закрыта. Следующий запрос здесь начнёт новую сессию.',
+    uk: '↪️ Цю сесію продовжили в іншому діалозі, тому тут її закрито. Наступний запит тут почне нову сесію.',
+  },
+  'ses.busyElsewhere': {
+    en: '⏳ This session is answering a request in another dialog right now. Wait for the answer or /stop it there, then try again.',
+    ru: '⏳ Эта сессия сейчас отвечает на запрос в другом диалоге. Дождитесь ответа или остановите его там (/stop) и повторите.',
+    uk: '⏳ Ця сесія зараз відповідає на запит в іншому діалозі. Дочекайтеся відповіді або зупиніть його там (/stop) і повторіть.',
+  },
+  'ses.notFound': { en: 'The session was not found or belongs to another project. Run /sessions again.', ru: 'Сессия не найдена или относится к другому проекту. Вызовите /sessions заново.', uk: 'Сесію не знайдено або вона належить іншому проєкту. Викличте /sessions знову.' },
+  'ses.engineDown': { en: '{engine} is unavailable on the server right now — the session cannot be resumed.', ru: '{engine} сейчас недоступен на сервере — сессию не возобновить.', uk: '{engine} зараз недоступний на сервері — сесію не відновити.' },
+  'ses.engineOff': { en: 'The {engine} engine is not granted to you right now — the session cannot be resumed. Contact the administrator.', ru: 'Движок {engine} вам сейчас не выдан — сессию не возобновить. Обратитесь к администратору.', uk: 'Рушій {engine} вам зараз не видано — сесію не відновити. Зверніться до адміністратора.' },
+  'ses.resuming': { en: '↩️ Returning to the session from {when}: «{label}»\nLoading takes about 15 seconds…', ru: '↩️ Возвращаюсь к сессии от {when}: «{label}»\nЗагрузка занимает около 15 секунд…', uk: '↩️ Повертаюся до сесії від {when}: «{label}»\nЗавантаження триває близько 15 секунд…' },
+  'ses.resumed': { en: '✅ Session resumed: «{label}»\nContinue writing — {engine} remembers this conversation.{switched}', ru: '✅ Сессия возобновлена: «{label}»\nПишите продолжение — {engine} помнит этот диалог.{switched}', uk: '✅ Сесію відновлено: «{label}»\nПишіть продовження — {engine} пам’ятає цей діалог.{switched}' },
+  'ses.switched': { en: '\n🤖 Engine switched to {engine}.', ru: '\n🤖 Движок переключён на {engine}.', uk: '\n🤖 Рушій перемкнено на {engine}.' },
+  'ses.cancelled': { en: '🛑 Resume cancelled: the session was closed. You can return to it via /sessions.', ru: '🛑 Возобновление отменено: сессия закрыта. Вернуться к ней можно через /sessions.', uk: '🛑 Відновлення скасовано: сесію закрито. Повернутися до неї можна через /sessions.' },
+  'ses.failed': { en: '⚠️ Could not resume the session: {msg}\nYou can start a new one with a regular request.', ru: '⚠️ Не удалось возобновить сессию: {msg}\nМожно начать новую обычным запросом.', uk: '⚠️ Не вдалося відновити сесію: {msg}\nМожна почати нову звичайним запитом.' },
+  'ses.historyLost': { en: '⚠️ The old history is unavailable, so a new session has been started. Send your request again.', ru: '⚠️ Старая история недоступна — начата новая сессия. Отправьте запрос заново.', uk: '⚠️ Стару історію недоступно — почато нову сесію. Надішліть запит заново.' },
+  'ses.widTitle': { en: 'Sessions of project {p}: {n}', ru: 'Сессии проекта {p}: {n}', uk: 'Сесії проєкту {p}: {n}' },
+  'ses.widCaption': { en: '🗂 Tap a session to return to it.', ru: '🗂 Нажмите на сессию, чтобы вернуться к ней.', uk: '🗂 Натисніть на сесію, щоб повернутися до неї.' },
+};

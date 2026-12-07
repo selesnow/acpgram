@@ -367,7 +367,16 @@ install.ps1       one-line installer for Windows
 install.sh        one-line installer for Linux and macOS
 src/
   cli.mjs         the acpgram command: start, setup, service, update, version
-  cli-i18n.mjs    terminal language (detected from the system) and the texts of the acpgram commands in en, ru, uk
+  cli-i18n.mjs    terminal i18n facade: re-exports src/i18n/cli/ (existing imports keep working)
+  i18n.mjs        bot texts facade: re-exports src/i18n/ (existing imports keep working)
+  i18n/
+    index.mjs     public re-export of the i18n layer
+    lang.mjs      languages, locales, language picking, plural forms
+    t.mjs         t(): text by key and language
+    errors.mjs    i18nError, errText, server path masking
+    messages.mjs  MESSAGES assembly and duplicate-key check
+    messages/     texts by UI domain: common, menu, start, engine, model, project, files, git, sessions, turn, topics, admin, errors
+    cli/          terminal i18n: language, tc(), messages/ by command group
   main.mjs        entry point: loads .env, runs the setup wizard on first start
   setup.mjs       setup wizard
   service.mjs     service: nssm (Windows), systemd --user (Linux), launchd (macOS)
@@ -388,6 +397,12 @@ src/
   projects.mjs    project paths (inside the root or anywhere), recent projects, search
   *Ui.mjs         /project, /files, /git, /sessions, /engine, /model screens
   git*.mjs        git commands run by the bot, GitHub / GitLab clients, accounts and what the agent gets from them
+  gitAdvanced.mjs safe Git operations facade: re-exports src/git/advanced/domain/
+  gitAdvancedUi.mjs advanced /git screens facade: re-exports src/git/advanced/ui/
+  git/
+    advanced/
+      domain/     operations by feature: validation, refs, commits, branches, stash, merge, tags, remotes, submodules, lfs, security
+      ui/         screens and actions: shared, views, commits, stash, branches, tags, remotes, extras, merge-requests, dispatch
   projectFiles.mjs project files bypassing the agent: safe writes and deletes inside the project, no links
   ui.mjs          rendering: drafts, steps, final message, screens
   telegram.mjs    Bot API calls, rich messages, long text splitting, file download and upload
@@ -419,7 +434,7 @@ Releases are built by GitHub Actions on a version tag: tests on all three OSes, 
 
 1. Create `src/engines/adapters/<id>.mjs` with `defineEngine({...})`: `id` matches the file name; required fields are `id`, `label`, `short`, `envVar`, `defaultCommand`, `install`, `apiKeys` (array or `null`), `modes` for `read`/`normal`/`full`, `adminMode`, `modeRank`, `cleanText`, `toolName`. Optional hooks (`proxyProvider`, `reverseRequests`, `setup`, `processArgs`, `formatError`, `configDirs`, `sandboxEnv` and others) are documented in `src/engines/contract.mjs`.
 2. Add the adapter to the static list in `src/engines/index.mjs` — list order is the engine order in the UI.
-3. Add i18n keys to `src/i18n.mjs` and `src/cli-i18n.mjs` for en/ru/uk: `install.<id>` (when `installKey` is set), notes and level labels — only if the engine overrides them (`chatNoteKey`, `authNoteKey`, `levelI18nPrefix`).
+3. Add i18n keys for en/ru/uk to the domain file in `src/i18n/messages/` and, for the terminal, `src/i18n/cli/messages/`: `install.<id>` (when `installKey` is set), notes and level labels — only if the engine overrides them (`chatNoteKey`, `authNoteKey`, `levelI18nPrefix`). The `src/i18n.mjs` and `src/cli-i18n.mjs` facades do not grow: they only re-export the new layer.
 4. Run `npm test` (contract, modes, catalog, common run through the fake ACP agent) and `npm run lint`.
 5. Live check of installed CLIs (opt-in, takes time; `ENGINE_SMOKE_PROMPT=1` adds a short model request): `ENGINE_SMOKE=1 npm run smoke:engines`. Exit code 0 means the default engine answered and no installed engine failed ACP; missing CLIs are skipped.
 

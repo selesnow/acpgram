@@ -27,11 +27,13 @@ export function looksLikeSecret(text) {
 export function createPendingStore(db, { now = Date.now, ttlMs = DEFAULT_TTL_MS } = {}) {
   const keyOf = (userId, topic = 0) => `${PREFIX}${userId}:${topic}`;
   return {
+    /** @param {number|string} userId @param {number|string} topic @param {object} value */
     set(userId, topic, value) {
       const data = { ...value, at: Number.isFinite(value?.at) ? value.at : now() };
       db.setSetting(keyOf(userId, topic), JSON.stringify(data));
       return data;
     },
+    /** @param {number|string} userId @param {number|string} [topic] */
     get(userId, topic = 0) {
       const key = keyOf(userId, topic);
       const data = parse(db.getSetting(key));
@@ -42,6 +44,7 @@ export function createPendingStore(db, { now = Date.now, ttlMs = DEFAULT_TTL_MS 
       }
       return data;
     },
+    /** @param {number|string} userId @param {number|string} [topic] */
     clear(userId, topic = 0) {
       db.setSetting(keyOf(userId, topic), null);
     },

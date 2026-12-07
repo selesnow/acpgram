@@ -1,0 +1,32 @@
+// @ts-check
+// Домен словаря: общее
+export const messages_common = {
+  // ---------- общее ----------
+  'btn.language': { en: '🌐 Language', ru: '🌐 Язык', uk: '🌐 Мова' },
+  'reply.help': { en: '📖 Help', ru: '📖 Справка', uk: '📖 Довідка' },
+  'reply.usage': { en: '📊 Usage', ru: '📊 Расход', uk: '📊 Витрати' },
+  'reply.topic': { en: '💬 New topic', ru: '💬 Новая тема', uk: '💬 Нова тема' },
+  'reply.close': { en: '🛑 Close', ru: '🛑 Закрыть', uk: '🛑 Закрити' },
+  'reply.keyboardOn': { en: '⌨️ Quick command keyboard attached. It folds into the keyboard icon in the input field after use; /keyboard off disables it.', ru: '⌨️ Клавиатура быстрых команд подключена. После нажатия она сворачивается в иконку в поле ввода; отключить — /keyboard off.', uk: '⌨️ Клавіатуру швидких команд підключено. Після натискання вона згортається в іконку в полі введення; вимкнути — /keyboard off.' },
+  'reply.keyboardOff': { en: '⌨️ Quick command keyboard disabled. Bring it back anytime with /keyboard.', ru: '⌨️ Клавиатура быстрых команд отключена. Вернуть в любой момент: /keyboard.', uk: '⌨️ Клавіатуру швидких команд вимкнено. Повернути будь-коли: /keyboard.' },
+  'btn.cancel': { en: 'Cancel', ru: 'Отмена', uk: 'Скасувати' },
+  'btn.back': { en: '← Back', ru: '← Назад', uk: '← Назад' },
+  'btn.reject': { en: '⛔ Reject', ru: '⛔ Отклонить', uk: '⛔ Відхилити' },
+  'btn.refresh': { en: '🔄 Refresh', ru: '🔄 Обновить', uk: '🔄 Оновити' },
+  'auto': { en: 'Auto', ru: 'Авто', uk: 'Авто' },
+  'access.denied': { en: 'No access', ru: 'Нет доступа', uk: 'Немає доступу' },
+  'busy.stop': { en: 'Stop the current request first: /stop', ru: 'Сначала остановите текущий запрос: /stop', uk: 'Спочатку зупиніть поточний запит: /stop' },
+  'busy.running': { en: 'The previous request is still running. /stop — to stop it.', ru: 'Предыдущий запрос ещё выполняется. /stop — остановить.', uk: 'Попередній запит ще виконується. /stop — зупинити.' },
+  'admin.only': { en: 'This command is for the administrator only.', ru: 'Команда доступна только администратору.', uk: 'Команда доступна лише адміністратору.' },
+  'stop.none': { en: 'Nothing is running right now.', ru: 'Сейчас ничего не выполняется.', uk: 'Зараз нічого не виконується.' },
+  'close.none': { en: 'There is no active session — the agent process is not running.', ru: 'Активной сессии нет — процесс агента не запущен.', uk: 'Активної сесії немає — процес агента не запущено.' },
+  'close.slot': { en: ' Slot released.', ru: ' Слот освобождён.', uk: ' Слот звільнено.' },
+  'close.done': { en: '🛑 Session closed, the process is unloaded from server memory.{slot}\nYou can return to the conversation via /sessions.', ru: '🛑 Сессия закрыта, процесс выгружен из памяти сервера.{slot}\nВернуться к диалогу можно через /sessions.', uk: '🛑 Сесію закрито, процес вивантажено з пам’яті сервера.{slot}\nПовернутися до діалогу можна через /sessions.' },
+  'new.done': { en: '🆕 New session. {engine} will start the conversation from a clean slate.\n📁 Project: {project}', ru: '🆕 Новая сессия. {engine} начнёт диалог с чистого листа.\n📁 Проект: {project}', uk: '🆕 Нова сесія. {engine} почне діалог з чистого аркуша.\n📁 Проєкт: {project}' },
+  'lang.set': { en: '🌐 Language: {name}. You can change it at any time with /language.', ru: '🌐 Язык: {name}. Сменить можно в любой момент: /language', uk: '🌐 Мову обрано: {name}. Змінити можна будь-коли: /language' },
+  'proj.root': { en: '{root} (root)', ru: '{root} (корень)', uk: '{root} (корінь)' },
+  'proj.myRoot': { en: 'My workspace', ru: 'Моё пространство', uk: 'Мій простір' },
+  'welcome.note': { en: 'ℹ️ Requests to the bot are logged by the administrator.', ru: 'ℹ️ Запросы к боту журналируются администратором.', uk: 'ℹ️ Запити до бота журналює адміністратор.' },
+  'btn.stop': { en: '⏹ Stop', ru: '⏹ Остановить', uk: '⏹ Зупинити' },
+  'btn.sessions': { en: '🗂 Sessions', ru: '🗂 Сессии', uk: '🗂 Сесії' },
+};

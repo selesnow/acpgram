@@ -1,3 +1,4 @@
+// @ts-check
 // Команды git, которые бот выполняет сам (/git): клонирование, состояние, получение и отправка изменений, коммит.
 // Git — системная программа, не зависимость бота: нет её на сервере — раздел /git не показывается.
 //
@@ -36,6 +37,8 @@ export const setGitAvailable = (on) => {
  * Настройки git через окружение (GIT_CONFIG_COUNT / KEY_n / VALUE_n): действуют как «-c ключ=значение», но не видны
  * в списке процессов. Добавляются к уже заданным в env.
  * @param {[string, string][]} entries
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {Record<string, string|undefined>}
  */
 export function configEnv(entries, env = {}) {
   const out = { ...env };
@@ -100,7 +103,7 @@ export class GitConfigError extends GitError {
 /**
  * Запускает git. Без оболочки: аргументы (описание коммита, имена файлов) передаются как есть.
  * @param {string[]} args
- * @param {{cwd: string, env?: object, wrap?: {command: string, args: string[], env: Function}|null, timeoutMs?: number, hide?: string[]}} o
+ * @param {{cwd?: string, env?: object, wrap?: {command: string, args: string[], env: Function}|null, timeoutMs?: number, hide?: string[], okCodes?: number[], maxOut?: number}} [o]
  *   wrap — песочница (sandbox.agentSandbox с командой git); hide — строки, которые нужно вычистить из вывода (токены)
  * @returns {Promise<string>} stdout
  */

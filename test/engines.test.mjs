@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { brotliCompressSync } from 'node:zlib';
 import {
-  DEFAULT_ENGINE, ENGINES, PROVIDER_KEYS, agentEnv, checkEngines, cleanupGrokHomeBins, createAgent, engineCommand, engineMode, getEngine, grokAuthSource, grokHome, grokLaunch, grokProcessEnv, isAvailable, isRequired, modeAllowed, permissionOptions, resolveEngine, setAvailability, isAuthError, needsLogin, setNeedsLogin, opencodeConfig, opencodeGoogleKey, parseCatalog, parseOpencodeModels, vendorName,
+  DEFAULT_ENGINE, ENGINES, PROVIDER_KEYS, agentEnv, checkEngines, cleanupGrokHomeBins, createAgent, engineCommand, engineMode, getEngine, grokAuthSource, grokHome, grokLaunch, grokProcessEnv, isAvailable, isRequired, modeAllowed, permissionOptions, resolveEngine, setAvailability, isAuthError, needsLogin, setNeedsLogin, opencodeConfig, opencodeGoogleKey, opencodeModelsPath, parseCatalog, parseOpencodeModels, parseOpencodeModelsJson, vendorName,
 } from '../src/engines.mjs';
 import { parseTool } from '../src/tools.mjs';
 
@@ -530,6 +530,38 @@ test('parseOpencodeModels: цена и умение вызывать инстр�
   assert.equal(m.get('x/no-cost').free, false, 'неизвестная цена — не бесплатная');
   assert.equal(m.has('opencode/broken'), false);
   assert.equal(parseOpencodeModels('').size, 0);
+});
+
+test('OpenCode: сведения о моделях берутся из кэша models.json, а не из убранного models --verbose', () => {
+  assert.equal(typeof ENGINES.opencode.modelMeta.file, 'function');
+  assert.deepEqual(ENGINES.opencode.modelMeta.args, []);
+  assert.equal(ENGINES.opencode.modelMeta.fileParse, parseOpencodeModelsJson);
+});
+
+test('opencodeModelsPath: путь к кэшу models.json с учётом XDG_CACHE_HOME', () => {
+  assert.equal(opencodeModelsPath({ XDG_CACHE_HOME: join('D:', 'cache') }), join('D:', 'cache', 'opencode', 'models.json'));
+  assert.equal(opencodeModelsPath({}), join(homedir(), '.cache', 'opencode', 'models.json'));
+});
+
+test('parseOpencodeModelsJson: цена и tool_call из кэша OpenCode models.json', () => {
+  const json = JSON.stringify({
+    'opencode-go': {
+      models: {
+        'step-5-free': { id: 'step-5-free', cost: { input: 0, output: 0 }, tool_call: true },
+        'paid/model': { id: 'paid/model', cost: { input: 1, output: 2 }, tool_call: true },
+        'image-only': { id: 'image-only', cost: { input: 0, output: 0 }, tool_call: false },
+        'no-cost': { id: 'no-cost' },
+      },
+    },
+    'no-models': { id: 'empty' },
+  });
+  const m = parseOpencodeModelsJson(json);
+  assert.deepEqual(m.get('opencode-go/step-5-free'), { free: true, tools: true });
+  assert.deepEqual(m.get('opencode-go/paid/model'), { free: false, tools: true });
+  assert.equal(m.get('opencode-go/image-only').tools, false, 'без вызова инструментов отсеивается');
+  assert.equal(m.get('opencode-go/no-cost').free, false, 'неизвестная цена — не бесплатная');
+  assert.equal(parseOpencodeModelsJson('не json').size, 0);
+  assert.equal(parseOpencodeModelsJson('').size, 0);
 });
 
 test('parseCatalog: модели OpenCode с группами провайдеров, пометкой бесплатных и без моделей без инструментов', () => {

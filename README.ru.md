@@ -443,7 +443,16 @@ npm test
 ```
 src/
   cli.mjs         команда acpgram: start, setup, service, update, version
-  cli-i18n.mjs    язык терминала (определение по системе) и тексты команд acpgram на en, ru, uk
+  cli-i18n.mjs    фасад терминального i18n: реэкспорт src/i18n/cli/ (прежние импорты продолжают работать)
+  i18n.mjs        фасад текстов бота: реэкспорт src/i18n/ (прежние импорты продолжают работать)
+  i18n/
+    index.mjs     публичный реэкспорт i18n-слоя
+    lang.mjs      языки, локали, выбор языка, множественное число
+    t.mjs         t(): текст по ключу и языку
+    errors.mjs    i18nError, errText, маскировка серверных путей
+    messages.mjs  сборка словаря MESSAGES и проверка дублей ключей
+    messages/     тексты по доменам интерфейса: common, menu, start, engine, model, project, files, git, sessions, turn, topics, admin, errors
+    cli/          терминальный i18n: язык, tc(), messages/ по группам команд
   main.mjs        точка входа (npm start, служба): .env из папки бота, мастер настройки при первом запуске
   setup.mjs       мастер настройки (npm run setup)
   service.mjs     служба: nssm (Windows), systemd --user (Linux), launchd (macOS)
@@ -473,8 +482,12 @@ src/
   gitUi.mjs       команда /git: аккаунты, свои серверы, клонирование, получить / отправить / сохранить
   gitInspect.mjs  что изменилось и какие есть ветки: список файлов, изменения по файлу, коммиты, переключение ветки
   gitRepoUi.mjs   экраны /git «Изменения» и «Ветки», отмена изменений
-  gitAdvanced.mjs безопасные локальные операции Git: коммиты, stash, слияние, теги, remote, submodules и LFS
-  gitAdvancedUi.mjs экраны /git «Дополнительно»: коммит, история, stash, ветки, MR, теги и remote
+  gitAdvanced.mjs фасад безопасных Git-операций: реэкспорт src/git/advanced/domain/
+  gitAdvancedUi.mjs фасад экранов /git «Дополнительно»: реэкспорт src/git/advanced/ui/
+  git/
+    advanced/
+      domain/     операции по фичам: validation, refs, commits, branches, stash, merge, tags, remotes, submodules, lfs, security
+      ui/         экраны и действия: shared, views, commits, stash, branches, tags, remotes, extras, merge-requests, dispatch
   gitApi.mjs      GitHub и GitLab: создание репозитория, места для публикации, запрос на слияние
   gitPublishUi.mjs экраны /git «Опубликовать проект» и «Запрос на слияние»
   gitMarks.mjs    метки агента [[git:push]] / [[git:pull]]: отправка и получение по просьбе агента
@@ -515,7 +528,7 @@ data/             (не в Git) bot.db, debug.log, service.log
 
 1. Создайте `src/engines/adapters/<id>.mjs` с `defineEngine({...})`: `id` совпадает с именем файла, обязательны `id`, `label`, `short`, `envVar`, `defaultCommand`, `install`, `apiKeys` (массив или `null`), `modes` для `read`/`normal`/`full`, `adminMode`, `modeRank`, `cleanText`, `toolName`. Необязательные hooks (`proxyProvider`, `reverseRequests`, `setup`, `processArgs`, `formatError`, `configDirs`, `sandboxEnv` и др.) описаны в `src/engines/contract.mjs`.
 2. Добавьте адаптер в статический список `src/engines/index.mjs` — порядок списка задаёт порядок движков в интерфейсе.
-3. Добавьте i18n-ключи в `src/i18n.mjs` и `src/cli-i18n.mjs` на en/ru/uk: `install.<id>` (если задан `installKey`), заметки и подписи уровней — только если движок их переопределяет (`chatNoteKey`, `authNoteKey`, `levelI18nPrefix`).
+3. Добавьте i18n-ключи на en/ru/uk в доменный файл `src/i18n/messages/` и, для терминала, `src/i18n/cli/messages/`: `install.<id>` (если задан `installKey`), заметки и подписи уровней — только если движок их переопределяет (`chatNoteKey`, `authNoteKey`, `levelI18nPrefix`). Фасады `src/i18n.mjs` и `src/cli-i18n.mjs` не разрастаются: они только реэкспортируют новый слой.
 4. Прогоните `npm test` (контракт, режимы, каталог, общий прогон через фиктивный ACP-агент) и `npm run lint`.
 5. Живая проверка установленных CLI (opt-in, тратит время; `ENGINE_SMOKE_PROMPT=1` добавляет короткий запрос к модели): `ENGINE_SMOKE=1 npm run smoke:engines`. Код возврата 0 — движок по умолчанию ответил и ни один установленный движок не упал в ACP; неустановленные пропускаются.
 

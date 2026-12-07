@@ -18,7 +18,13 @@ after(() => {
 });
 
 const srcDir = new URL('../src/', import.meta.url);
-const files = readdirSync(srcDir).filter((name) => name.endsWith('.mjs'));
+const advancedDir = new URL('git/advanced/', srcDir);
+const files = [
+  ...readdirSync(srcDir).filter((name) => name.endsWith('.mjs')),
+  ...readdirSync(advancedDir, { recursive: true })
+    .filter((name) => name.endsWith('.mjs'))
+    .map((name) => `git/advanced/${name.replaceAll('\\', '/')}`),
+];
 const source = (name) => readFileSync(new URL(name, srcDir), 'utf8');
 const names = (text, pattern) => [...new Set([...text.matchAll(pattern)].map((match) => match[1]))];
 

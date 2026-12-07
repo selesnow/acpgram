@@ -1,3 +1,4 @@
+// @ts-check
 // Общие настройки, база, логирование и отправка сообщений — используются всеми модулями бота.
 import { mkdirSync } from 'node:fs';
 import { appendFile, rename, stat } from 'node:fs/promises';

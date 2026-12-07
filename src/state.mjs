@@ -1,3 +1,4 @@
+// @ts-check
 // Состояние по пользователям: у каждого свой процесс агента, движок, проект, флаг «занят» и разрешения.
 import { ADMIN_ID, IDLE_MINUTES, IDLE_MS, LEVEL_KEYS, MAX_AGENTS, db, langOf, levelName, log, pending, say } from './ctx.mjs';
 import { positiveEnv } from './app.mjs';
@@ -344,9 +345,10 @@ export function reserveSlot(st) {
 /**
  * Возвращает работающий процесс агента диалога или запускает новый (в его движке). Если у диалога есть сохранённая
  * сессия (st.resumeId: тема, к которой вернулись, или выгруженный агент), она возобновляется; не вышло — новая.
- * @param {{resume?: string}} [opts] resume — id сессии ACP, которую нужно возобновить вместо новой (/sessions)
+ * options.resume — id сессии ACP, которую нужно возобновить вместо новой (/sessions).
  */
-export async function ensureAgent(st, { resume } = {}) {
+export async function ensureAgent(st, options = /** @type {{resume?: string}} */ ({})) {
+  const { resume } = options;
   if (st.agent && !st.agent.closed) return st.agent;
   const auto = resume ? null : st.resumeId;
   const reportHistoryLost = () => say(st.to, t('ses.historyLost', langOf(st.userId)));
@@ -410,7 +412,8 @@ function sandboxFor(st, cwd, engine) {
   }
 }
 
-async function startAgent(st, { resume } = {}) {
+async function startAgent(st, options = /** @type {{resume?: string}} */ ({})) {
+  const { resume } = options;
   // папка проекта проверяется перед каждым запуском: её могли удалить или подменить ссылкой после выбора,
   // а агент не должен стартовать вне корня пользователя
   const cwd = insideRoot(st.project, rootOf(st.userId));
@@ -431,6 +434,7 @@ async function startAgent(st, { resume } = {}) {
     log('⚠️ токен прокси ключей API не выдан — агент не запущен | пользователь', st.userId, '| причина', e.message);
     throw new ProjectError(t('state.proxyFail', langOf(st.userId), { engine: engine.label }), { cause: e });
   }
+  /** @type {Agent & {startedAt?: number, ready?: boolean, applied?: unknown, costBaseUnknown?: boolean, dbSessionId?: number|null, resumeFailed?: boolean, commands?: Set<string>|null, lastCostTotal?: number, lastModel?: string|null, who?: {admin?: boolean, level?: string, userId?: number}, init: (mode: string, opts?: {resume?: string, timeoutMs?: number}) => Promise<void>}} */
   let a;
   let token = null;
   try {

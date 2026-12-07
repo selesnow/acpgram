@@ -66,6 +66,48 @@ export function parseOpencodeModels(text) {
 }
 
 /**
+ * Путь к кэшу каталога моделей OpenCode (`models.json`). Начиная с 2.x команду `opencode models --verbose`
+ * убрали, но OpenCode сам держит каталог models.dev в этом файле: оттуда берём цену и возможности моделей.
+ */
+export function opencodeModelsPath(env = process.env) {
+  const cache = env.XDG_CACHE_HOME || join(homedir(), '.cache');
+  return join(cache, 'opencode', 'models.json');
+}
+
+/**
+ * Сведения о моделях из кэша OpenCode `models.json`: провайдер → модели, у каждой цена и tool_call.
+ * Формат отличается от старого `models --verbose`: провайдер — ключ верхнего уровня, модели — его `.models`,
+ * а возможности помечены `tool_call` (не `capabilities.toolcall`). free — нулевая цена ввода и вывода;
+ * tools — модель умеет вызывать инструменты (иначе агент работать не может: так отсеиваются эмбеддинги и
+ * генераторы картинок/музыки, у которых цена тоже 0).
+ * @returns {Map<string, {free: boolean, tools: boolean}>} ключ — `провайдер/модель`, как в `/model`
+ */
+export function parseOpencodeModelsJson(text) {
+  const meta = new Map();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return meta;
+  }
+  if (!data || typeof data !== 'object') return meta;
+  for (const [provider, providerData] of Object.entries(data)) {
+    const models = providerData?.models;
+    if (!models || typeof models !== 'object') continue;
+    for (const [key, model] of Object.entries(models)) {
+      if (!model || typeof model !== 'object') continue;
+      const id = typeof model.id === 'string' && model.id ? model.id : key;
+      const cost = model.cost ?? {};
+      meta.set(`${provider}/${id}`, {
+        free: Number(cost.input) === 0 && Number(cost.output) === 0 && cost.input != null && cost.output != null,
+        tools: model.tool_call !== false,
+      });
+    }
+  }
+  return meta;
+}
+
+/**
  * Ключи провайдеров для OpenCode (имена переменных — как в справочнике провайдеров OpenCode, models.dev).
  * Каждый ключ добавляет модели своего провайдера — отдельной группой в /model.
  */

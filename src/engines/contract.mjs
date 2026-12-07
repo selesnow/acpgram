@@ -1,3 +1,4 @@
+// @ts-check
 // Контракт адаптера движка: обязательные поля, необязательные hooks и безопасные значения по умолчанию.
 // Ядро не знает id конкретных движков: всё, что относится к CLI, объявляет адаптер в src/engines/adapters.
 export const ENGINE_CONTRACT_VERSION = 1;
@@ -139,10 +140,18 @@ function validateSetup(id, spec) {
 
 function validateModel(id, spec) {
   if (!MODEL_SOURCES.has(spec.modelSource)) fail(id, 'modelSource', 'ожидается models или config');
-  if (spec.modelMeta !== undefined) {
-    if (!isObject(spec.modelMeta) || typeof spec.modelMeta.parse !== 'function') fail(id, 'modelMeta', 'ожидается { args, parse }');
-    stringArray(id, 'modelMeta.args', spec.modelMeta.args ?? []);
-  }
+  if (spec.modelMeta === undefined) return;
+  const meta = spec.modelMeta;
+  if (!isObject(meta)) fail(id, 'modelMeta', 'ожидается { args, parse } или { file, fileParse }');
+  stringArray(id, 'modelMeta.args', meta.args ?? []);
+  if (meta.parse !== undefined && typeof meta.parse !== 'function') fail(id, 'modelMeta.parse', 'ожидается функция');
+  if (meta.file !== undefined && typeof meta.file !== 'function') fail(id, 'modelMeta.file', 'ожидается функция (env) => путь');
+  if (meta.fileParse !== undefined && typeof meta.fileParse !== 'function') fail(id, 'modelMeta.fileParse', 'ожидается функция');
+  const hasCommand = (meta.args?.length ?? 0) > 0;
+  const hasFile = typeof meta.file === 'function';
+  if (!hasCommand && !hasFile) fail(id, 'modelMeta', 'нужен непустой args (команда) или file (файл)');
+  if (hasCommand && typeof meta.parse !== 'function') fail(id, 'modelMeta.parse', 'ожидается функция');
+  if (hasFile && typeof meta.fileParse !== 'function') fail(id, 'modelMeta.fileParse', 'ожидается функция');
 }
 
 function validateProbe(id, spec) {

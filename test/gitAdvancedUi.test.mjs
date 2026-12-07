@@ -1,7 +1,7 @@
 // Расширенные возможности /git: меню, выборочный коммит и цепочки кнопок на настоящем репозитории.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -230,7 +230,10 @@ test('gt:advh открывает коммит без предварительн�
 });
 
 test('backRow не вкладывается массивом в строку кнопок', () => {
-  const source = readFileSync(new URL('../src/gitAdvancedUi.mjs', import.meta.url), 'utf8');
+  const uiDir = new URL('../src/git/advanced/ui/', import.meta.url);
+  const files = readdirSync(uiDir, { recursive: true }).filter((name) => String(name).endsWith('.mjs'));
+  const source = files.map((name) => readFileSync(new URL(name, uiDir), 'utf8')).join('\n');
+  assert.ok(files.length > 0);
   assert.doesNotMatch(source, /,[ \t]*backRow\(/);
 });
 
@@ -445,6 +448,16 @@ test('gt:advx: update, sync, add submodule и LFS-кнопки', needGit, async 
   assert.match(synced.view.text, /синхронизированы/);
   const add = await press('advx', 'a');
   assert.equal(add.view, undefined);
+});
+
+test('gt:advx:a просит HTTPS-адрес субмодуля и не принимает мусор', needGit, async () => {
+  await press('adv', 'x');
+  await press('advx', 'a');
+  assert.equal(st.pendingInput.kind, 'gitSubmoduleUrl');
+  const bad = await submit('ftp://example.com/sub.git');
+  assert.equal(st.pendingInput.kind, 'gitSubmoduleUrl');
+  assert.match(bad.view.text, /HTTPS/);
+  st.pendingInput = null;
 });
 
 test('gt:advb:C показывает diff выбранных веток', needGit, async () => {

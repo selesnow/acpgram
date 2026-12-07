@@ -109,7 +109,10 @@ export const resolveEngine = (preferred) => (preferred && isAvailable(preferred)
 /** Команда запуска движка: из переменной окружения или по умолчанию. */
 export const engineCommand = (engine) => process.env[engine.envVar] || engine.defaultCommand;
 
-/** Режим сессии для уровня доступа. Администратор — adminMode; неизвестный уровень — самый безопасный (чтение). */
+/**
+ * Режим сессии для уровня доступа. Администратор — adminMode; неизвестный уровень — самый безопасный (чтение).
+ * @param {EngineSpec} engine @param {{admin?: boolean, level?: string}} [opts]
+ */
 export function engineMode(engine, { admin = false, level } = {}) {
   if (admin) return engine.adminMode;
   return (Object.hasOwn(engine.modes, level ?? '') && engine.modes[level]) || engine.modes.read;
@@ -306,7 +309,7 @@ export function stripProviderKeys(env) {
 /**
  * Создаёт клиент агента (AgentClient) для движка.
  * @param {object} engine
- * @param {{cwd: string, who?: {admin?: boolean, level?: string, userId?: number|string}, onUpdate?: Function, onPermission?: Function, onExit?: Function}} opts
+ * @param {{cwd: string, who?: {admin?: boolean, level?: string, userId?: number|string}, wrap?: {command: string, args: string[], env: Function}|null, extraEnv?: object|null, proxy?: object|null, launch?: Function|false, onUpdate?: Function, onPermission?: Function, onQuestion?: Function, onPlan?: Function, onExit?: Function, [key: string]: unknown}} opts
  *   who — кто работает в сессии: от этого зависят переменные окружения движка (processEnv; у OpenCode — конфиг прав).
  *   Без who (запуск за списком моделей) — только общее окружение агента (agentEnv).
  *   wrap — запуск через программу-обёртку (песочница, sandbox.agentSandbox): {command, args, env}; её аргументы уже

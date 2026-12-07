@@ -5,7 +5,7 @@
 // - Администратору доступно всё.
 // - Каталог (список моделей и уровней рассуждений) присылает сам агент в ответе session/new; бот хранит его в settings.
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ADMIN_ID, db, langOf, log } from './ctx.mjs';
@@ -95,17 +95,33 @@ export function killProbes() {
   probeAgents.clear();
 }
 /**
- * Сведения о моделях движка (цена, умеет ли вызывать инструменты) отдельной командой — у OpenCode `opencode models --verbose`.
+ * Сведения о моделях движка (цена, умеет ли вызывать инструменты): отдельной командой (args) или из файла (file).
+ * У OpenCode с 2.x — из кэша models.json, потому что команду `opencode models --verbose` убрали.
  * Не получилось — null: каталог сохраняется без пометок, как раньше.
  */
 async function modelMeta(engine) {
-  if (!engine.modelMeta) return null;
-  const r = await checkCommand(engineCommand(engine), engine.modelMeta.args, 60_000, agentEnv(engine));
-  if (!r.ok) {
-    log(`${engine.label}: сведения о моделях не получены — ${r.error}`);
+  const mm = engine.modelMeta;
+  if (!mm) return null;
+  let text;
+  if ((mm.args?.length ?? 0) > 0) {
+    const r = await checkCommand(engineCommand(engine), mm.args, 60_000, agentEnv(engine));
+    if (!r.ok) {
+      log(`${engine.label}: сведения о моделях не получены — ${r.error}`);
+      return null;
+    }
+    text = r.version; // checkCommand возвращает весь вывод команды в version
+  } else if (typeof mm.file === 'function') {
+    try {
+      text = readFileSync(mm.file(process.env), 'utf8');
+    } catch (e) {
+      log(`${engine.label}: файл сведений о моделях не прочитан — ${e.message}`);
+      return null;
+    }
+  } else {
     return null;
   }
-  const meta = engine.modelMeta.parse(r.version); // checkCommand возвращает весь вывод команды в version
+  const parse = (mm.args?.length ?? 0) > 0 ? mm.parse : mm.fileParse;
+  const meta = parse(text);
   return meta.size ? meta : null;
 }
 

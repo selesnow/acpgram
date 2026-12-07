@@ -1,3 +1,4 @@
+// @ts-check
 // База работы бота (SQLite): сессии, запросы пользователя, вызовы инструментов, разрешения, ответы модели.
 // Используется встроенный в Node модуль node:sqlite — без внешних зависимостей.
 import { DatabaseSync } from 'node:sqlite';
@@ -391,8 +392,12 @@ export function openDb(path = 'data/bot.db') {
       Number(q.startSession.run(acpSessionId, userId, chatId, mode ?? null, cwd ?? null, now(), engine ?? null).lastInsertRowid)),
     endSession: safe((id, reason) => id && q.endSession.run(now(), reason, id)),
     startRequest: safe((sessionId, text) => Number(q.startRequest.run(sessionId, text, now()).lastInsertRowid)),
-    /** usage — расход запроса: {model, effort, input, output, cachedRead, thought, total, cost} (что прислал агент). */
-    finishRequest: safe((id, { stopReason, answer, error, usage = {} }) => {
+    /**
+     * usage — расход запроса: {model, effort, input, output, cachedRead, thought, total, cost} (что прислал агент).
+     * @param {number} id @param {{stopReason?: string, answer?: string, error?: string, usage?: Usage}} args
+     */
+    finishRequest: safe((id, args) => {
+      const { stopReason, answer, error, usage = {} } = args;
       const t = now();
       const n = (v) => (Number.isFinite(v) ? v : null);
       return id && q.finishRequest.run(t, t, stopReason ?? null, answer ?? null, error ?? null, usage.model ?? null, usage.effort ?? null,
@@ -418,8 +423,8 @@ export function openDb(path = 'data/bot.db') {
       const before = new Date(Date.now() - Number(days) * 86400_000).toISOString();
       db.exec('BEGIN');
       try {
-        const removed = q.cleanupPermissions.run(before).changes + q.cleanupTools.run(before).changes +
-          q.cleanupRequests.run(before).changes + q.cleanupSessions.run(before).changes;
+        const removed = Number(q.cleanupPermissions.run(before).changes) + Number(q.cleanupTools.run(before).changes) +
+          Number(q.cleanupRequests.run(before).changes) + Number(q.cleanupSessions.run(before).changes);
         db.exec('COMMIT');
         return removed;
       } catch (e) {
@@ -429,8 +434,12 @@ export function openDb(path = 'data/bot.db') {
     }),
     // --- темы ---
     getTopic: safe((userId, threadId) => q.getTopic.get(userId, threadId) ?? null),
-    /** Создаёт тему, если её нет, и обновляет переданные поля (name, named, project, engine, acpSessionId); остальные не трогает. */
-    saveTopic: safe((userId, threadId, { name, named, project, engine, acpSessionId, hidden } = {}) => {
+    /**
+     * Создаёт тему, если её нет, и обновляет переданные поля (name, named, project, engine, acpSessionId); остальные не трогает.
+     * @param {number} userId @param {number} threadId @param {TopicPatch} [patch]
+     */
+    saveTopic: safe((userId, threadId, patch = {}) => {
+      const { name, named, project, engine, acpSessionId, hidden } = patch;
       const t = now(); // updated_at — последняя активность темы (порядок в списке тем проекта)
       q.insertTopic.run(userId, threadId, t, t);
       const flag = (v) => (v == null ? null : Number(Boolean(v)));

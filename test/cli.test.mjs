@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -12,6 +12,13 @@ setCliLang('ru'); // тесты проверяют русские тексты; 
 
 const CLI = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
+// cli.mjs импортирует фасад cli-i18n.mjs, а тот — весь src/i18n/ и winReg.mjs: в temp-копию кладём всё это.
+const copyI18n = (destSrc) => {
+  cpSync(fileURLToPath(new URL('../src/i18n/', import.meta.url)), join(destSrc, 'i18n'), { recursive: true });
+  copyFileSync(fileURLToPath(new URL('../src/cli-i18n.mjs', import.meta.url)), join(destSrc, 'cli-i18n.mjs'));
+  copyFileSync(fileURLToPath(new URL('../src/winReg.mjs', import.meta.url)), join(destSrc, 'winReg.mjs'));
+};
 
 test('route: команды acpgram', () => {
   assert.deepEqual(route([]), { run: 'main.mjs', args: [] }, 'без команды — запуск бота');
@@ -106,8 +113,7 @@ test('acpgram update при установке через npm: подсказк�
     mkdirSync(join(modDir, 'src'), { recursive: true });
     copyFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), join(modDir, 'package.json'));
     copyFileSync(CLI, join(modDir, 'src', 'cli.mjs'));
-    copyFileSync(fileURLToPath(new URL('../src/cli-i18n.mjs', import.meta.url)), join(modDir, 'src', 'cli-i18n.mjs'));
-    copyFileSync(fileURLToPath(new URL('../src/winReg.mjs', import.meta.url)), join(modDir, 'src', 'winReg.mjs'));
+    copyI18n(join(modDir, 'src'));
     for (const [lang, installed] of [['ru', 'AcpGram установлен через npm'], ['en', 'AcpGram is installed via npm'], ['uk', 'AcpGram встановлено через npm']]) {
       const res = spawnSync(process.execPath, [join(modDir, 'src', 'cli.mjs'), 'update'], { encoding: 'utf8', env: { ...process.env, ACPGRAM_LANG: lang } });
       assert.equal(res.status, 0, lang);
@@ -127,8 +133,7 @@ test('cli.mjs как команда: запуск service и передача к
     mkdirSync(src, { recursive: true });
     copyFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), join(tmp, 'package.json'));
     copyFileSync(CLI, join(src, 'cli.mjs'));
-    copyFileSync(fileURLToPath(new URL('../src/cli-i18n.mjs', import.meta.url)), join(src, 'cli-i18n.mjs'));
-    copyFileSync(fileURLToPath(new URL('../src/winReg.mjs', import.meta.url)), join(src, 'winReg.mjs'));
+    copyI18n(src);
     writeFileSync(join(src, 'service.mjs'), "console.log('SERVICE_OK')\n");
     const ok = spawnSync(process.execPath, [join(src, 'cli.mjs'), 'service', 'status'], { encoding: 'utf8' });
     assert.equal(ok.status, 0, ok.stderr);
@@ -146,8 +151,7 @@ const copyCli = (tmp) => {
   mkdirSync(src, { recursive: true });
   copyFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), join(tmp, 'package.json'));
   copyFileSync(CLI, join(src, 'cli.mjs'));
-  copyFileSync(fileURLToPath(new URL('../src/cli-i18n.mjs', import.meta.url)), join(src, 'cli-i18n.mjs'));
-  copyFileSync(fileURLToPath(new URL('../src/winReg.mjs', import.meta.url)), join(src, 'winReg.mjs'));
+  copyI18n(src);
   return join(src, 'cli.mjs');
 };
 

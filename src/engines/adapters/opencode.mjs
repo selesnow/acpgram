@@ -1,5 +1,5 @@
 import { defineEngine, envMode } from '../contract.mjs';
-import { opencodeAuthSig, opencodeConfig, opencodeGoogleKey, opencodeKeysToAsk, parseOpencodeModels } from '../helpers/opencode.mjs';
+import { opencodeAuthSig, opencodeConfig, opencodeGoogleKey, opencodeKeysToAsk, opencodeModelsPath, parseOpencodeModels, parseOpencodeModelsJson } from '../helpers/opencode.mjs';
 
 export default defineEngine({
   id: 'opencode',
@@ -39,8 +39,9 @@ export default defineEngine({
   effortConfig: null,
   // моделей много (сотни у подключённых провайдеров): в /model — по группам «Бесплатные» и провайдеры
   modelGroups: true,
-  // цена и возможности моделей — отдельной командой (в ACP их нет)
-  modelMeta: { args: ['models', '--verbose'], parse: parseOpencodeModels },
+  // цена и возможности моделей — из кэша OpenCode models.json (с 2.x команду `models --verbose` убрали).
+  // args оставлен пустым: файловый источник основной, командный — запасной для старых версий/тестов.
+  modelMeta: { file: (env) => opencodeModelsPath(env), fileParse: parseOpencodeModelsJson, args: [], parse: parseOpencodeModels },
   adminMode: envMode('OPENCODE_ADMIN_MODE', 'build', ['plan', 'build']),
   processEnv: (who) => ({ OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeConfig(who)), ...opencodeGoogleKey() }),
   cleanText: (s) => s,
