@@ -53,7 +53,7 @@ export function envSignature(env = process.env) {
 
 /** Почему каталог придётся запросить заново (текст для лога); null — каталог свежий. */
 export function catalogStaleReason(catalog, version, now = Date.now(), sig = envSignature()) {
-  if (!catalog || !(catalog.models?.length || catalog.efforts?.length)) return 'каталога нет';
+  if (!catalog || !(catalog.models?.length || catalog.efforts?.length || catalog.defaultModel)) return 'каталога нет';
   const age = now - Date.parse(catalog.at);
   if (!(age >= 0 && age < CATALOG_TTL_MS)) return 'каталог старше суток';
   if ((catalog.version ?? null) !== (version ?? null)) return 'версия движка изменилась';
@@ -66,15 +66,18 @@ export const catalogFresh = (catalog, version, now = Date.now(), sig = envSignat
 
 /**
  * Сохраняет каталог из ответа session/new чистой сессии (probeCatalog). Пустой список не затирает ранее полученный:
- * агент мог ответить урезанно (сбой, другая модель с другим набором уровней рассуждений).
+ * агент мог ответить урезанно (сбой, другая модель с другим набором уровней рассуждений). Каталог только с «Авто»
+ * (например, Copilot Free) сохраняется по defaultModel — иначе /model каждый раз запускал бы probe.
  */
 export function saveCatalog(engine, res, meta = null) {
   const c = parseCatalog(engine, res, meta);
   const old = getCatalog(engine.id);
-  if (!c.models.length && !c.efforts.length) return old;
+  if (!c.models.length && !c.efforts.length && !c.defaultModel) return old;
+  // Только «Авто» (Copilot Free): configOptions явно перечислил модели без конкретных — прежний список не подставляем.
+  const onlyAuto = !c.models.length && engine.modelSource === 'config' && Boolean(c.defaultModel);
   const catalog = {
-    models: c.models.length ? c.models : old?.models ?? [],
-    efforts: c.efforts.length ? c.efforts : old?.efforts ?? [],
+    models: c.models.length || onlyAuto ? c.models : old?.models ?? [],
+    efforts: c.efforts.length || onlyAuto ? c.efforts : old?.efforts ?? [],
     defaultModel: c.defaultModel ?? old?.defaultModel ?? null,
     defaultEffort: c.defaultEffort ?? old?.defaultEffort ?? null,
     at: new Date().toISOString(),

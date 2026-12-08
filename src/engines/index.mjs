@@ -2,6 +2,7 @@
 import agy from './adapters/agy.mjs';
 import claude from './adapters/claude.mjs';
 import codex from './adapters/codex.mjs';
+import copilot from './adapters/copilot.mjs';
 import gemini from './adapters/gemini.mjs';
 import grok from './adapters/grok.mjs';
 import opencode from './adapters/opencode.mjs';
@@ -42,9 +43,10 @@ export {
 } from './core.mjs';
 export * from './helpers/grok.mjs';
 export * from './helpers/opencode.mjs';
+export * from './helpers/copilot.mjs';
 
 /** Порядок адаптеров = порядок движков в интерфейсе. */
-export const ADAPTERS = Object.freeze([gemini, claude, agy, codex, qwen, grok, opencode]);
+export const ADAPTERS = Object.freeze([gemini, claude, agy, codex, qwen, grok, opencode, copilot]);
 
 const installed = installEngines(ADAPTERS);
 

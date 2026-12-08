@@ -4,13 +4,15 @@
 #   docker compose exec -it bot agy acp --login
 # Qwen Code работает через OpenAI-совместимый API: по умолчанию бесплатные модели OpenRouter (ключ OPENROUTER_API_KEY).
 # Grok Build CLI использует XAI_API_KEY; сессии и память хранятся по сотрудникам в bot-data (homes/<id>/.grok).
+# GitHub Copilot CLI использует COPILOT_GITHUB_TOKEN (fine-grained PAT с правом Copilot Requests или токен gh auth token;
+# classic ghp_ не подходит); сессии и настройки — по сотрудникам в bot-data (homes/<id>/.copilot).
 services:
   bot:
     build:
       context: .
       args:
-        # какие движки ставить в образ (через пробел): gemini claude codex agy opencode qwen grok
-        ENGINES: ${ENGINES:-gemini claude codex agy opencode qwen grok}
+        # какие движки ставить в образ (через пробел): gemini claude codex agy opencode qwen grok copilot
+        ENGINES: ${ENGINES:-gemini claude codex agy opencode qwen grok copilot}
     image: acpgram
     restart: unless-stopped
     env_file: .env
@@ -25,6 +27,9 @@ services:
       QWEN_COMMAND: qwen
       GROK_COMMAND: grok
       GROK_DISABLE_AUTOUPDATER: 1
+      COPILOT_COMMAND: copilot
+      COPILOT_AUTO_UPDATE: "false"
+      # COPILOT_GITHUB_TOKEN берётся из .env (env_file) и передаётся только процессу Copilot
     volumes:
       # папка проектов на хосте, с которой работает агент; PROJECTS_DIR задаётся в .env
       - ${PROJECTS_DIR:?Укажите в .env PROJECTS_DIR - папку проектов на хосте}:/projects

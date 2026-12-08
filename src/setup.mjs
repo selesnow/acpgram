@@ -57,6 +57,7 @@ const LAYOUT = [
   ['DEEPSEEK_API_KEY', null],
   ['MISTRAL_API_KEY', null],
   ['XAI_API_KEY', null],
+  ['COPILOT_GITHUB_TOKEN', null],
 ];
 
 export function applySetupDefaults(env) {

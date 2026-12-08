@@ -46,7 +46,7 @@ test('реестр: каждый движок проходит контракт 
 });
 
 test('адаптеры: id совпадает с именем файла и ключом реестра, порядок сохранён', async () => {
-  const names = ['gemini', 'claude', 'agy', 'codex', 'qwen', 'grok', 'opencode'];
+  const names = ['gemini', 'claude', 'agy', 'codex', 'qwen', 'grok', 'opencode', 'copilot'];
   assert.deepEqual(ADAPTERS.map((engine) => engine.id), names);
   assert.deepEqual(Object.keys(ENGINES), names);
   for (const name of names) {

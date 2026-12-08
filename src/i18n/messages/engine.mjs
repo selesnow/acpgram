@@ -9,6 +9,11 @@ export const messages_engine = {
     ru: 'Grok в боте:\n• Подтверждения приходят кнопками.\n• Вопросы и согласование плана приходят кнопками.\n• Картинку агент должен прислать меткой [[send:путь]].\n• Уровень «Чтение» не равен TUI plan.\n• Один ключ xAI общий для всех сотрудников.',
     uk: 'Grok у боті:\n• Підтвердження приходять кнопками.\n• Запитання та схвалення плану приходять кнопками.\n• Зображення агент має надіслати позначкою [[send:шлях]].\n• Рівень «Читання» не дорівнює TUI plan.\n• Один ключ xAI спільний для всіх співробітників.',
   },
+  'copilot.note': {
+    en: 'Copilot in the bot:\n• Confirmations come as buttons; a permanent “always allow” option is not offered by Copilot ACP.\n• Copilot Free: only the Auto model and a shared AI credit quota.\n• Read-only blocks file edits and shell commands.\n• Each employee has their own Copilot settings folder.',
+    ru: 'Copilot в боте:\n• Подтверждения приходят кнопками; постоянный вариант «разрешить всегда» Copilot в ACP не предлагает.\n• Copilot Free: доступна только модель Auto и общая квота AI-кредитов.\n• «Чтение» запрещает правки файлов и команды оболочки.\n• У каждого сотрудника свой каталог настроек Copilot.',
+    uk: 'Copilot у боті:\n• Підтвердження приходять кнопками; постійний варіант «дозволити завжди» Copilot в ACP не пропонує.\n• Copilot Free: доступна лише модель Auto і спільна квота AI-кредитів.\n• «Читання» забороняє правки файлів і команди оболонки.\n• У кожного співробітника свій каталог налаштувань Copilot.',
+  },
   // ---------- выбор движка (/engine) ----------
   'engine.current': { en: '🤖 Engine: {engine}', ru: '🤖 Движок: {engine}', uk: '🤖 Рушій: {engine}' },
   'engine.pick': { en: 'Choose an AI agent. The choice is remembered; switching the engine starts a new session.', ru: 'Выберите AI-агента. Выбор запоминается, смена движка начинает новую сессию.', uk: 'Оберіть AI-агента. Вибір запам’ятовується; зміна рушія починає нову сесію.' },

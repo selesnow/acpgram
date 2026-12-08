@@ -214,7 +214,9 @@ export function parseCatalog(engine, res, meta = null) {
     defaultModel = res?.models?.currentModelId ?? cfg('model')?.currentValue ?? null;
   } else {
     models = configValues(cfg('model'));
-    defaultModel = cfg('model')?.currentValue ?? null;
+    // Агент может не отдавать опцию model на бесплатном тарифе (только Auto), хотя configOptions валиден (mode и т. п.).
+    const hasConfig = Array.isArray(res?.configOptions) && res.configOptions.length > 0;
+    defaultModel = cfg('model')?.currentValue ?? (engine.autoOnlyCatalog && hasConfig ? engine.autoModel : null);
   }
   const effort = engine.effortConfig ? cfg(engine.effortConfig) : null;
   models = models.filter((m) => m.id !== engine.autoModel);

@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { brotliCompressSync } from 'node:zlib';
 import {
-  DEFAULT_ENGINE, ENGINES, PROVIDER_KEYS, agentEnv, checkEngines, cleanupGrokHomeBins, createAgent, engineCommand, engineMode, getEngine, grokAuthSource, grokHome, grokLaunch, grokProcessEnv, isAvailable, isRequired, modeAllowed, permissionOptions, resolveEngine, setAvailability, isAuthError, needsLogin, setNeedsLogin, opencodeConfig, opencodeGoogleKey, opencodeModelsPath, parseCatalog, parseOpencodeModels, parseOpencodeModelsJson, vendorName,
+  DEFAULT_ENGINE, ENGINES, PROVIDER_KEYS, agentEnv, checkEngines, cleanupGrokHomeBins, createAgent, copilotHome, copilotProcessEnv, engineCommand, engineMode, getEngine, grokAuthSource, grokHome, grokLaunch, grokProcessEnv, isAvailable, isRequired, modeAllowed, permissionOptions, resolveEngine, setAvailability, isAuthError, needsLogin, setNeedsLogin, opencodeConfig, opencodeGoogleKey, opencodeModelsPath, parseCatalog, parseOpencodeModels, parseOpencodeModelsJson, vendorName,
 } from '../src/engines.mjs';
 import { parseTool } from '../src/tools.mjs';
 
@@ -52,6 +52,23 @@ test('реестр: у каждого движка полный контракт
   assert.ok(!ENGINES.grok.agentCommands.includes('effort'));
   assert.deepEqual(ENGINES.grok.clientCapabilities, { fs: { readTextFile: false, writeTextFile: false }, terminal: false });
   assert.ok(PROVIDER_KEYS.has('XAI_API_KEY'));
+  assert.deepEqual(ENGINES.copilot.args, ['--acp', '--stdio']);
+  assert.deepEqual(ENGINES.copilot.versionArgs, ['--version']);
+  const acpMode = (name) => `https://agentclientprotocol.com/protocol/session-modes#${name}`;
+  assert.deepEqual(ENGINES.copilot.modes, { read: acpMode('plan'), normal: acpMode('agent'), full: acpMode('agent') });
+  assert.deepEqual(ENGINES.copilot.modeRank, [acpMode('plan'), acpMode('agent'), acpMode('autopilot')]);
+  assert.equal(ENGINES.copilot.adminMode, acpMode('autopilot'));
+  assert.equal(ENGINES.copilot.minVersion, '1.0.122');
+  assert.equal(ENGINES.copilot.strictVersion, true);
+  assert.deepEqual(ENGINES.copilot.apiKeys, []);
+  assert.equal(ENGINES.copilot.autoModel, 'auto');
+  assert.equal(ENGINES.copilot.effortConfig, 'reasoning_effort');
+  assert.equal(ENGINES.copilot.defaultAllowed, true);
+  assert.equal(ENGINES.copilot.defaultOrder, 8);
+  assert.ok(ENGINES.copilot.sandboxEnv.includes('COPILOT_HOME'));
+  assert.ok(ENGINES.copilot.sandboxEnv.includes('COPILOT_AUTO_UPDATE'));
+  assert.ok(ENGINES.copilot.sandboxEnv.includes('COPILOT_GITHUB_TOKEN'));
+  assert.ok(!PROVIDER_KEYS.has('COPILOT_GITHUB_TOKEN'), 'токен Copilot не общий провайдерский ключ');
 });
 
 test('engineMode: уровни Gemini, неизвестный уровень — чтение, администратор — свой режим', () => {
@@ -178,6 +195,39 @@ test('createAgent: Grok ставит флаги доступа у подкома
   });
   assert.deepEqual(wrappedRead.args, ['bwrap', '--', 'grok', '--tools', 'read_file,grep,list_dir', '--permission-mode', 'dontAsk', 'agent', 'stdio']);
   assert.equal(full.env.GROK_DISABLE_AUTOUPDATER, '1');
+});
+
+test('createAgent: Copilot задаёт права флагами CLI и свой COPILOT_HOME', () => {
+  const saved = process.env.COPILOT_GITHUB_TOKEN;
+  process.env.COPILOT_GITHUB_TOKEN = 'cp-token';
+  try {
+    const base = ['--acp', '--stdio'];
+    const secret = '--secret-env-vars=COPILOT_GITHUB_TOKEN';
+    const deny = ['--deny-tool=write', '--deny-tool=shell'];
+    const read = createAgent(ENGINES.copilot, { cwd: process.cwd(), who: { level: 'read' }, launch: false });
+    assert.deepEqual(read.args, [...base, ...deny, secret]);
+    assert.equal(read.env.COPILOT_HOME, copilotHome(0));
+    assert.equal(read.env.COPILOT_GITHUB_TOKEN, 'cp-token');
+    assert.equal(read.env.COPILOT_AUTO_UPDATE, 'false');
+    const normal = createAgent(ENGINES.copilot, { cwd: process.cwd(), who: { level: 'normal' }, launch: false });
+    assert.deepEqual(normal.args, [...base, secret]);
+    const full = createAgent(ENGINES.copilot, { cwd: process.cwd(), who: { level: 'full' }, launch: false });
+    assert.deepEqual(full.args, [...base, '--allow-all-tools', secret]);
+    const admin = createAgent(ENGINES.copilot, { cwd: process.cwd(), who: { admin: true }, launch: false });
+    assert.deepEqual(admin.args, [...base, '--allow-all', secret]);
+    // неизвестный уровень — как «Чтение», а пустой who (пробник) — без флагов доступа
+    const unknown = createAgent(ENGINES.copilot, { cwd: process.cwd(), who: { level: 'нет-такого' }, launch: false });
+    assert.deepEqual(unknown.args, [...base, ...deny, secret]);
+    const probe = createAgent(ENGINES.copilot, { cwd: process.cwd(), who: {}, launch: false });
+    assert.deepEqual(probe.args, [...base, secret], 'пробник каталога без флагов доступа');
+    delete process.env.COPILOT_GITHUB_TOKEN;
+    const noToken = createAgent(ENGINES.copilot, { cwd: process.cwd(), who: {}, launch: false });
+    assert.deepEqual(noToken.args, base);
+    assert.equal(noToken.env.COPILOT_GITHUB_TOKEN, undefined);
+  } finally {
+    if (saved === undefined) delete process.env.COPILOT_GITHUB_TOKEN;
+    else process.env.COPILOT_GITHUB_TOKEN = saved;
+  }
 });
 
 test('grokLaunch: на Windows находит bin пакета и возвращает запуск через node без оболочки', () => {
@@ -622,7 +672,7 @@ test('parseCatalog: у моделей OpenRouter — вендор (sub) и ег�
 
 test('agentEnv: токен бота и ключи чужих провайдеров до процесса агента не доходят', () => {
   const env = {
-    PATH: '/bin', HTTPS_PROXY: 'http://p', PLANFIX_API_KEY: 'pf', GITHUB_TOKEN: 'gh', DEPT_EMAIL_PWD: 'mail', Telegram_Bot_Token: 't', TELEGRAM_BOT_TOKEN: 't', ALLOWED_USER_ID: '1', ALLOWED_USERNAME: 'u',
+    PATH: '/bin', HTTPS_PROXY: 'http://p', PLANFIX_API_KEY: 'pf', GITHUB_TOKEN: 'gh', GH_TOKEN: 'gh2', COPILOT_GITHUB_TOKEN: 'cp', DEPT_EMAIL_PWD: 'mail', Telegram_Bot_Token: 't', TELEGRAM_BOT_TOKEN: 't', ALLOWED_USER_ID: '1', ALLOWED_USERNAME: 'u',
     GEMINI_API_KEY: 'g', GOOGLE_API_KEY: 'gg', ANTHROPIC_API_KEY: 'a', OPENAI_API_KEY: 'o', OPENROUTER_API_KEY: 'r', GROQ_API_KEY: 'q',
   };
   const keys = (id) => Object.keys(agentEnv(ENGINES[id], env)).sort();
@@ -633,7 +683,9 @@ test('agentEnv: токен бота и ключи чужих провайдер�
   assert.deepEqual(keys('agy'), keys('gemini'));
   // OpenCode работает с моделями всех провайдеров — ключи все, но не переменные бота
   assert.deepEqual(keys('opencode'), ['ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GROQ_API_KEY', 'HTTPS_PROXY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'PATH']);
-  for (const hidden of ['GITHUB_TOKEN', 'PLANFIX_API_KEY', 'DEPT_EMAIL_PWD', 'TELEGRAM_BOT_TOKEN']) assert.ok(!Object.keys(agentEnv(ENGINES.gemini, env)).includes(hidden), hidden);
+  // Copilot без провайдерских ключей: токен добавляет только его processEnv, а не agentEnv
+  assert.deepEqual(keys('copilot'), common);
+  for (const hidden of ['GITHUB_TOKEN', 'GH_TOKEN', 'COPILOT_GITHUB_TOKEN', 'PLANFIX_API_KEY', 'DEPT_EMAIL_PWD', 'TELEGRAM_BOT_TOKEN']) assert.ok(!Object.keys(agentEnv(ENGINES.gemini, env)).includes(hidden), hidden);
   assert.equal(env.TELEGRAM_BOT_TOKEN, 't', 'исходное окружение не меняется');
   // у каждого движка ключи заданы явно: забытое поле означало бы «все ключи»
   for (const e of Object.values(ENGINES)) assert.ok(e.apiKeys === null ? e.id === 'opencode' : e.apiKeys.every((k) => PROVIDER_KEYS.has(k)), e.id);
@@ -855,6 +907,76 @@ test('grokAuthSource: конфигурация бота — API-ключ важ�
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
+});
+
+test('copilotProcessEnv: каталог Copilot создаётся отдельно для каждого сотрудника, токен — только процессу', () => {
+  const base = mkdtempSync(join(tmpdir(), 'acpgram-copilot-home-'));
+  try {
+    assert.equal(copilotHome(7, base), join(base, 'homes', '7', '.copilot'));
+    const env = copilotProcessEnv({ userId: 7 }, base, { COPILOT_GITHUB_TOKEN: 'cp-token' });
+    assert.equal(env.COPILOT_HOME, join(base, 'homes', '7', '.copilot'));
+    assert.equal(env.COPILOT_AUTO_UPDATE, 'false');
+    assert.equal(env.COPILOT_GITHUB_TOKEN, 'cp-token');
+    assert.ok(existsSync(env.COPILOT_HOME));
+    const probe = copilotProcessEnv({}, base, {});
+    assert.equal(probe.COPILOT_HOME, join(base, 'homes', '0', '.copilot'));
+    assert.equal(probe.COPILOT_GITHUB_TOKEN, undefined);
+    assert.ok(existsSync(probe.COPILOT_HOME));
+    const existing = join(base, 'homes', '9', '.copilot');
+    mkdirSync(existing, { recursive: true });
+    if (process.platform !== 'win32') chmodSync(existing, 0o777);
+    const existingEnv = copilotProcessEnv({ userId: 9 }, base, {});
+    assert.equal(existingEnv.COPILOT_HOME, existing);
+    if (process.platform !== 'win32') assert.equal(statSync(existing).mode & 0o777, 0o700);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('parseCatalog: Copilot скрывает Auto из списка и оставляет его моделью по умолчанию', () => {
+  const c = parseCatalog(ENGINES.copilot, {
+    configOptions: [
+      { id: 'model', currentValue: 'auto', options: [{ value: 'auto', name: 'Auto' }, { value: 'gpt-5.6-sol', name: 'GPT-5.6 Sol' }] },
+      { id: 'reasoning_effort', currentValue: 'medium', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }] },
+    ],
+  });
+  assert.deepEqual(c.models, [{ id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol' }]);
+  assert.equal(c.defaultModel, 'auto');
+  assert.deepEqual(c.efforts, [{ id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }]);
+  assert.equal(c.defaultEffort, 'medium');
+  // Copilot Free: в ответе только Auto (или в configOptions вообще нет опции model — только mode/allow_all)
+  const free = parseCatalog(ENGINES.copilot, { configOptions: [{ id: 'model', currentValue: 'auto', options: [{ value: 'auto', name: 'Auto' }] }] });
+  assert.deepEqual(free.models, []);
+  assert.deepEqual(free.efforts, []);
+  assert.equal(free.defaultModel, 'auto');
+  const freeNoModel = parseCatalog(ENGINES.copilot, { configOptions: [{ id: 'mode', currentValue: 'agent', options: [] }, { id: 'allow_all', currentValue: 'off', options: [] }] });
+  assert.deepEqual(freeNoModel.models, []);
+  assert.deepEqual(freeNoModel.efforts, []);
+  assert.equal(freeNoModel.defaultModel, 'auto');
+  // Пустой/битый ответ всё равно не даёт ложного каталога
+  assert.equal(parseCatalog(ENGINES.copilot, {}).defaultModel, null);
+});
+
+test('Copilot конфиг: установка и Docker закреплены на одной версии, отдельный COPILOT_HOME', () => {
+  const read = (name) => readFileSync(fileURLToPath(new URL(`../${name}`, import.meta.url)), 'utf8');
+  const docs = ['README.md', 'README.en.md', 'README.ru.md']
+    .map((name) => new URL(`../${name}`, import.meta.url))
+    .filter((url) => existsSync(fileURLToPath(url)))
+    .map((url) => readFileSync(url, 'utf8'));
+  const docker = read('Dockerfile');
+  const compose = read('docker-compose.yml');
+  const env = read('.env.example');
+  assert.ok(docs.length >= 2);
+  assert.match(docker, /ARG COPILOT_VERSION=1\.0\.122/);
+  assert.match(docker, /@github\/copilot@\$\{COPILOT_VERSION\}/);
+  assert.match(ENGINES.copilot.install, /@github\/copilot@1\.0\.122/);
+  assert.equal(ENGINES.copilot.update, 'npm i -g @github/copilot@1.0.122');
+  for (const text of [env, ...docs]) assert.match(text, /@github\/copilot@1\.0\.122/);
+  for (const text of [env, ...docs]) assert.match(text, /homes\/<id>\/\.copilot/);
+  assert.match(compose, /COPILOT_COMMAND/);
+  assert.match(compose, /COPILOT_AUTO_UPDATE/);
+  assert.match(compose, /COPILOT_GITHUB_TOKEN/);
+  assert.doesNotMatch(compose, /COPILOT_HOME/);
 });
 
 test('publish-public: xAI-ключ ловится проверкой секретов, внутренние аудиты исключены', async (t) => {

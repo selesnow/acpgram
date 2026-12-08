@@ -50,8 +50,8 @@ after(async () => {
 test('proxyEnabled и список заблокированных движков', () => {
   assert.equal(proxyEnabled(env), true);
   assert.equal(proxyEnabled({ API_KEY_PROXY: '0' }), false);
-  assert.deepEqual(proxyBlockedEngineIds({ ...env, XAI_API_KEY: 'real-xai' }), ['grok', 'opencode']);
-  assert.deepEqual(proxyBlockedEngineIds({ API_KEY_PROXY: '1', ANTHROPIC_API_KEY: 'real-anthropic', OPENAI_API_KEY: 'real-openai', OPENROUTER_API_KEY: 'real-openrouter' }), ['gemini', 'agy', 'grok', 'opencode']);
+  assert.deepEqual(proxyBlockedEngineIds({ ...env, XAI_API_KEY: 'real-xai' }), ['grok', 'opencode', 'copilot']);
+  assert.deepEqual(proxyBlockedEngineIds({ API_KEY_PROXY: '1', ANTHROPIC_API_KEY: 'real-anthropic', OPENAI_API_KEY: 'real-openai', OPENROUTER_API_KEY: 'real-openrouter' }), ['gemini', 'agy', 'grok', 'opencode', 'copilot']);
   assert.deepEqual(proxyBlockedEngineIds({ API_KEY_PROXY: '0' }), []);
 });
 
