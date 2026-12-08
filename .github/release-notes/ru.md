@@ -1,7 +1,1 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
-- [high] **Новый движок — GitHub Copilot CLI (`copilot`).** Выбирается через `/engine` или задаётся в `DEFAULT_ENGINE=copilot`. Работает на GitHub Copilot Free и платных планах по токену `COPILOT_GITHUB_TOKEN` (fine-grained PAT с правом **Copilot Requests** или токен `gh auth token`; classic `ghp_` не подходит).
-- [normal] **Изоляция и уровни доступа Copilot.** У каждого пользователя своя папка сессий и настроек; «Чтение» запрещает правки и команды оболочки, «Обычный» запрашивает подтверждения кнопками, «Полный» выполняет инструменты без подтверждений, а `/sessions` возобновляет диалоги Copilot.
-- [normal] **Docker, мастер настройки и Copilot Free.** GitHub Copilot CLI (`@github/copilot@1.0.122`) добавлен в Docker-образ (`ENGINES`) и `acpgram setup`, а `/model` корректно работает с режимом «Авто» на Copilot Free без повторных перезагрузок каталога.
-- [skip] Внутреннее: в README проверки разработки теперь включают `npm run typecheck` вместе с тестами и линтером.
-- [skip] Внутреннее: i18n и advanced-Git разнесены по доменным файлам с фасадами совместимости, добавлены тесты экспортов, ключей и границ, включена постепенная проверка типов; изменений для пользователей бота нет.
-- [skip] Внутреннее: модульные адаптеры движков, усиление контракта и smoke-проверки совместимости; изменений для пользователей бота нет.
