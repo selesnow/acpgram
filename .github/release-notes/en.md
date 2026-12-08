@@ -1,7 +1,1 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
-- [high] **New engine: GitHub Copilot CLI (`copilot`).** Switch via `/engine` or set `DEFAULT_ENGINE=copilot`. Works with GitHub Copilot Free and paid plans using `COPILOT_GITHUB_TOKEN` (fine-grained PAT with **Copilot Requests** permission or `gh auth token`; classic `ghp_` tokens are not supported).
-- [normal] **Per-user isolation and access levels for Copilot.** Each user gets their own Copilot settings and session folder; Read mode blocks edits and shell commands, Normal asks via inline buttons, Full runs tools without prompts, and `/sessions` resumes Copilot dialogs.
-- [normal] **Docker & setup wizard support.** GitHub Copilot CLI (`@github/copilot@1.0.122`) is included in the Docker image (`ENGINES`), supported in `acpgram setup`, and `/model` properly handles Copilot Free's Auto-only catalog without repeated reloads.
-- [skip] Internal: README development checks now include `npm run typecheck` alongside tests and lint.
-- [skip] Internal: i18n and advanced Git modules split into domain files with compatibility facades, export/key/boundary regression tests, and gradual TypeScript checking; no user-facing bot changes.
-- [skip] Internal: modular engine adapters, adapter contract hardening, and compatibility smoke tests; no user-facing bot changes.
