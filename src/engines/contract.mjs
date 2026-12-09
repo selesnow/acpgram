@@ -14,7 +14,7 @@ const RESERVED_IDS = new Set(['constructor', 'prototype', 'tostring', 'valueof',
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 const REQUIRED_STRINGS = ['id', 'label', 'short', 'envVar', 'defaultCommand', 'install'];
-const OPTIONAL_STRINGS = ['installKey', 'chatNoteKey', 'authNoteKey', 'levelI18nPrefix'];
+const OPTIONAL_STRINGS = ['installKey', 'chatNoteKey', 'authNoteKey', 'levelI18nPrefix', 'minVersion', 'testedVersion'];
 const HOOK_FUNCTIONS = [
   'launch', 'processArgs', 'processEnv', 'sessionParams', 'permanentOption', 'optionMode',
   'toolDescription', 'formatError', 'modelFilter', 'proxyProvider', 'proxyEnv', 'authStatus', 'catalogEnvSig',

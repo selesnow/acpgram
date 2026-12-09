@@ -57,6 +57,8 @@ export default defineEngine({
   installKey: 'install.qwen',
   defaultOrder: 5,
   minVersion: '0.29.0',
+  // версия, на которой проверена интеграция; более новая — доступна с предупреждением
+  testedVersion: '0.29.0',
   strictVersion: true,
   update: 'npm i -g @qwen-code/qwen-code@0.29.0',
   proxyProvider: (env) => (env.OPENROUTER_API_KEY ? 'openrouter' : env.OPENAI_API_KEY ? 'openai' : null),

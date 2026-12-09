@@ -20,5 +20,11 @@ export const messages_start = {
   'level.grok.normal.hint': { en: 'Grok: asks permission for edits and commands', ru: 'Grok: спрашивает разрешение на правки и команды', uk: 'Grok: питає дозвіл на правки та команди' },
   'level.grok.full.label': { en: 'Full · no asks', ru: 'Полный · без вопросов', uk: 'Повний · без питань' },
   'level.grok.full.hint': { en: 'Grok: always-approve — edits and commands without prompts', ru: 'Grok: always-approve — правки и команды без запросов', uk: 'Grok: always-approve — правки та команди без запитів' },
+  'level.copilot.read.label': { en: 'Read · no edits', ru: 'Чтение · без правок', uk: 'Читання · без правок' },
+  'level.copilot.read.hint': { en: 'Copilot: plan mode, file edits and shell commands denied', ru: 'Copilot: режим plan, правки файлов и команды оболочки запрещены', uk: 'Copilot: режим plan, правки файлів і команди оболонки заборонено' },
+  'level.copilot.normal.label': { en: 'Standard · asks', ru: 'Обычный · с вопросами', uk: 'Звичайний · з питаннями' },
+  'level.copilot.normal.hint': { en: 'Copilot: asks permission for edits and commands', ru: 'Copilot: спрашивает разрешение на правки и команды', uk: 'Copilot: питає дозвіл на правки та команди' },
+  'level.copilot.full.label': { en: 'Full · no asks', ru: 'Полный · без вопросов', uk: 'Повний · без питань' },
+  'level.copilot.full.hint': { en: 'Copilot: tools run without confirmation', ru: 'Copilot: инструменты работают без подтверждений', uk: 'Copilot: інструменти працюють без підтверджень' },
   'level.admin': { en: 'Administrator', ru: 'Администратор', uk: 'Адміністратор' },
 };

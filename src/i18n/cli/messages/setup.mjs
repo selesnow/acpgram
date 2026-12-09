@@ -50,7 +50,7 @@ export const cliMessages_setup = {
     ru: 'Доступ агентов к Git: 1 — получают и отправляют изменения сами (токены Git видны агенту и могут попасть в запрос к модели); 0 — только кнопками в /git',
     uk: 'Доступ агентів до Git: 1 — самостійно отримують і надсилають зміни (токени Git видимі агенту та можуть потрапити до запиту до моделі); 0 — лише кнопками в /git',
   },
-  'env.c.engine': { en: 'Default engine: gemini | claude | agy | codex | opencode | qwen (Grok is only available via /engine)', ru: 'Движок по умолчанию: gemini | claude | agy | codex | opencode | qwen (Grok доступен только через /engine)', uk: 'Рушій за замовчуванням: gemini | claude | agy | codex | opencode | qwen (Grok доступний лише через /engine)' },
+  'env.c.engine': { en: 'Default engine: gemini | claude | agy | codex | opencode | qwen | copilot (Grok is only available via /engine)', ru: 'Движок по умолчанию: gemini | claude | agy | codex | opencode | qwen | copilot (Grok доступен только через /engine)', uk: 'Рушій за замовчуванням: gemini | claude | agy | codex | opencode | qwen | copilot (Grok доступний лише через /engine)' },
   'env.c.keys': { en: 'API keys are passed to the agents through the bot environment', ru: 'Ключи API передаются агентам через окружение бота', uk: 'Ключі API передаються агентам через оточення бота' },
   'env.rest': { en: 'Other settings', ru: 'Прочие настройки', uk: 'Інші налаштування' },
   // ---------- мастер настройки (setup.mjs) ----------
@@ -276,6 +276,26 @@ export const cliMessages_setup = {
     en: '  Keys can be added later to {path} (one per line, e.g. OPENROUTER_API_KEY=...): {list}. Then restart the bot',
     ru: '  Ключи можно добавить позже в {path} (по одному в строке, например OPENROUTER_API_KEY=...): {list}. Затем перезапустите бота',
     uk: '  Ключі можна додати пізніше в {path} (по одному в рядку, наприклад OPENROUTER_API_KEY=...): {list}. Потім перезапустіть бота',
+  },
+  'setup.copilotNote': {
+    en: '\n  GitHub Copilot CLI: sessions and settings are stored separately for each employee; one shared account and its Copilot Free quota. A COPILOT_GITHUB_TOKEN is required: a fine-grained PAT with the Copilot Requests permission (classic ghp_ tokens do not work) or a token from `gh auth token`.',
+    ru: '\n  GitHub Copilot CLI: сессии и настройки хранятся отдельно у каждого сотрудника; общий аккаунт и его квота Copilot Free. Нужен COPILOT_GITHUB_TOKEN: fine-grained PAT с правом Copilot Requests (classic ghp_ не подходит) или токен из `gh auth token`.',
+    uk: '\n  GitHub Copilot CLI: сесії та налаштування зберігаються окремо в кожного співробітника; спільний акаунт і його квота Copilot Free. Потрібен COPILOT_GITHUB_TOKEN: fine-grained PAT із правом Copilot Requests (classic ghp_ не підходить) або токен із `gh auth token`.',
+  },
+  'setup.keyCopilot': {
+    en: ' — COPILOT_GITHUB_TOKEN for GitHub Copilot CLI',
+    ru: ' — COPILOT_GITHUB_TOKEN для GitHub Copilot CLI',
+    uk: ' — COPILOT_GITHUB_TOKEN для GitHub Copilot CLI',
+  },
+  'setup.copilotKeysAsk': {
+    en: '  Add a GitHub Copilot token for GitHub Copilot CLI now?',
+    ru: '  Добавить токен GitHub Copilot для GitHub Copilot CLI сейчас?',
+    uk: '  Додати токен GitHub Copilot для GitHub Copilot CLI зараз?',
+  },
+  'setup.copilotKeysLater': {
+    en: '  The token can be added later to {path} ({list}=...). Then restart the bot',
+    ru: '  Токен можно добавить позже в {path} ({list}=...). Затем перезапустите бота',
+    uk: '  Токен можна додати пізніше в {path} ({list}=...). Потім перезапустіть бота',
   },
   'setup.agyNote': {
     en: '  Antigravity CLI: sign in once (agy acp --login) or use a Gemini API key (GEMINI_API_KEY and "modelProvider": "gemini" in its settings.json)',

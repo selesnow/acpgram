@@ -20,6 +20,10 @@ export const PROXY_SUPPORTED_ENGINES = Object.freeze(
   Object.values(ENGINES).filter((engine) => typeof engine.proxyProvider === 'function').map((engine) => engine.id),
 );
 
+/** Движки, которые вообще не умеют работать через прокси ключей API: не объявили proxyProvider. */
+export const proxyUnsupportedEngineIds = () =>
+  Object.values(ENGINES).filter((engine) => typeof engine.proxyProvider !== 'function').map((engine) => engine.id);
+
 const GOOGLE_KEYS = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'];
 
 export const PROVIDERS = Object.freeze({

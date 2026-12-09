@@ -147,6 +147,12 @@ test('engineMenu и движок на экранах /start и /active', () => {
   const engines = [{ id: 'gemini', label: 'Gemini CLI' }, { id: 'claude', label: 'Claude Code' }];
   const m = engineMenu({ engines, current: 'claude', defaultId: 'gemini', unavailable: ['Antigravity CLI'], ...RU });
   assert.ok(m.text.startsWith('🤖 Движок: <b>Claude Code</b>') && m.text.includes('Недоступны на сервере: Antigravity CLI'), m.text);
+  const pm = engineMenu({ engines, current: 'gemini', defaultId: 'gemini', proxyUnavailable: ['Grok Build CLI', 'OpenCode'], ...RU });
+  assert.ok(pm.text.includes('API_KEY_PROXY') && pm.text.includes('Grok Build CLI, OpenCode'), pm.text);
+  assert.ok(!engineMenu({ engines, current: 'gemini', defaultId: 'gemini', ...RU }).text.includes('API_KEY_PROXY'));
+  const vm = engineMenu({ engines, current: 'gemini', defaultId: 'gemini', versionBlocked: ['Qwen Code 0.28.0 — нужна 0.29.0+'], versionWarn: ['Grok Build CLI 1.1.0 — проверено на 1.0.92'], ...RU });
+  assert.ok(vm.text.includes('Недоступны из-за старой версии: Qwen Code 0.28.0 — нужна 0.29.0+'), vm.text);
+  assert.ok(vm.text.includes('Непроверенные версии (могут не работать): Grok Build CLI 1.1.0 — проверено на 1.0.92'), vm.text);
   assert.deepEqual(m.markup.inline_keyboard.flat().map((b) => b.style), [undefined, 'primary'], 'текущий движок выделен цветом');
   // название движка с «<» не становится тегом
   assert.ok(engineMenu({ engines: [{ id: 'x', label: '<b>X & Y' }], current: 'x', defaultId: 'x', ...RU }).text.startsWith('🤖 Движок: <b>&lt;b&gt;X &amp; Y</b>'));

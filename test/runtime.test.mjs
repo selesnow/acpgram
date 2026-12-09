@@ -19,7 +19,7 @@ process.env.ALLOWED_USER_ID ??= '1';
 const realFetch = globalThis.fetch;
 globalThis.fetch = async () => ({ json: async () => ({ ok: true, result: { message_id: 1 } }) });
 const ctx = await import('../src/ctx.mjs');
-const { CATALOG_TTL_MS, catalogFresh, catalogStaleReason, envSignature } =await import('../src/access.mjs');
+const { CATALOG_TTL_MS, catalogFresh, catalogStaleReason, envSignature, saveCatalog } =await import('../src/access.mjs');
 const PROBE = fileURLToPath(new URL('./fixtures/probe-agent.mjs', import.meta.url));
 // Обёртка запускает фикстуру независимо от аргументов адаптера: адаптеры заморожены контрактом, менять их args нельзя.
 const PROBE_COMMAND = join(home, process.platform === 'win32' ? 'probe-agent.cmd' : 'probe-agent.sh');
@@ -58,11 +58,51 @@ test('catalogFresh: свежий каталог той же версии дви�
   assert.equal(catalogFresh(cat(1), '1.3.0', now, 'sig1'), false, 'движок обновился');
   assert.equal(catalogFresh(cat(1, { version: undefined }), '1.2.3', now, 'sig1'), false, 'каталог до 1.16 — без версии');
   assert.equal(catalogFresh(cat(1, { models: [], efforts: [] }), '1.2.3', now, 'sig1'), false, 'пустой');
+  assert.equal(catalogFresh(cat(1, { models: [], efforts: [], defaultModel: 'auto' }), '1.2.3', now, 'sig1'), true, 'только Авто');
+  assert.equal(catalogStaleReason(cat(1, { models: [], efforts: [], defaultModel: 'auto' }), '1.2.3', now, 'sig1'), null);
   assert.equal(catalogFresh(null, '1.2.3', now, 'sig1'), false);
   assert.equal(catalogFresh(cat(1), '1.2.3', now, 'sig2'), false, 'изменилось окружение ключей/авторизаций');
   assert.equal(catalogFresh(cat(1, { envSig: undefined }), '1.2.3', now, 'sig1'), false, 'каталог до 1.20.1 — без отпечатка ключей');
   assert.match(catalogStaleReason(cat(1), '1.2.3', now, 'sig2'), /ключей|авторизац/);
   assert.equal(catalogStaleReason(cat(1), '1.2.3', now, 'sig1'), null);
+});
+
+test('saveCatalog: каталог только с «Авто» сохраняется, считается свежим и не подставляет прежние модели', async () => {
+  const { ENGINES } = await import('../src/engines.mjs');
+  const { modelMenu } = await import('../src/ui.mjs');
+  const engine = ENGINES.copilot;
+  saveCatalog(engine, {
+    configOptions: [
+      { id: 'model', currentValue: 'auto', options: [{ value: 'auto', name: 'Auto' }, { value: 'gpt-5', name: 'GPT-5' }] },
+      { id: 'reasoning_effort', currentValue: 'medium', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }] },
+    ],
+  });
+  const c = saveCatalog(engine, { configOptions: [{ id: 'model', currentValue: 'auto', options: [{ value: 'auto', name: 'Auto' }] }] });
+  assert.deepEqual(c.models, [], 'прежние модели не подставляются, если агент сообщил только Авто');
+  assert.deepEqual(c.efforts, [], 'прежние уровни не подставляются при каталоге только с Авто');
+  assert.equal(c.defaultModel, 'auto');
+  assert.equal(catalogStaleReason(c, null, Date.now(), c.envSig), null);
+  assert.equal(catalogFresh(c, null, Date.now(), c.envSig), true);
+  const menu = modelMenu({ engine, models: c.models, efforts: c.efforts, model: null, effort: null, lang: 'ru' });
+  assert.match(menu.text, /Авто/);
+  assert.deepEqual(menu.markup.inline_keyboard, [[{ text: '✓ Авто', callback_data: 'mdl:copilot:m:~' }]]);
+  // Только Авто, но с уровнями рассуждений — прежние модели тоже не подставляются, уровни сохраняются
+  saveCatalog(engine, { configOptions: [{ id: 'model', currentValue: 'auto', options: [{ value: 'auto', name: 'Auto' }, { value: 'gpt-5', name: 'GPT-5' }] }] });
+  const withEfforts = saveCatalog(engine, {
+    configOptions: [
+      { id: 'model', currentValue: 'auto', options: [{ value: 'auto', name: 'Auto' }] },
+      { id: 'reasoning_effort', currentValue: 'low', options: [{ value: 'low', name: 'Low' }] },
+    ],
+  });
+  assert.deepEqual(withEfforts.models, []);
+  assert.deepEqual(withEfforts.efforts, [{ id: 'low', name: 'Low' }]);
+  assert.equal(withEfforts.defaultModel, 'auto');
+  // Реальный ответ Copilot Free: configOptions без опции model (только mode и allow_all) — всё равно сохраняется как «Авто»
+  const noModelOpt = saveCatalog(engine, { configOptions: [{ id: 'mode', currentValue: 'agent', options: [] }, { id: 'allow_all', currentValue: 'off', options: [] }] });
+  assert.deepEqual(noModelOpt.models, []);
+  assert.deepEqual(noModelOpt.efforts, []);
+  assert.equal(noModelOpt.defaultModel, 'auto');
+  assert.equal(catalogStaleReason(noModelOpt, null, Date.now(), noModelOpt.envSig), null);
 });
 
 test('envSignature: зависит от набора заданных *_API_KEY, но не от значений и порядка', () => {
@@ -71,6 +111,10 @@ test('envSignature: зависит от набора заданных *_API_KEY,
   assert.notEqual(a, envSignature({ OPENAI_API_KEY: 'x', GROQ_API_KEY: 'y', OPENROUTER_API_KEY: 'z' }), 'добавлен ключ');
   assert.equal(a, envSignature({ OPENAI_API_KEY: 'x', GROQ_API_KEY: 'y', OPENROUTER_API_KEY: '' }), 'пустой ключ не считается');
   assert.notEqual(a, envSignature({ OPENAI_API_KEY: 'x', GROQ_API_KEY: 'y', API_KEY_PROXY: '1' }), 'смена режима ключей обновляет каталог');
+  const withCopilot = envSignature({ OPENAI_API_KEY: 'x', GROQ_API_KEY: 'y', COPILOT_GITHUB_TOKEN: 'secret-token-1' });
+  assert.notEqual(a, withCopilot, 'токен Copilot меняет отпечаток каталога');
+  assert.notEqual(withCopilot, envSignature({ OPENAI_API_KEY: 'x', GROQ_API_KEY: 'y', COPILOT_GITHUB_TOKEN: 'secret-token-2' }), 'другой токен Copilot — другой отпечаток');
+  assert.doesNotMatch(withCopilot, /secret-token/, 'сам токен Copilot в отпечаток не попадает');
   assert.doesNotMatch(a, /x|y/, 'значения в отпечаток не попадают');
 });
 

@@ -52,6 +52,8 @@ export default defineEngine({
   configDirs: ['.grok'],
   sandboxEnv: ['GROK_HOME'],
   minVersion: GROK_VERSION,
+  // версия, на которой проверена интеграция; более новая — доступна с предупреждением
+  testedVersion: GROK_VERSION,
   strictVersion: true,
   update: `npm i -g @xai-official/grok@${GROK_VERSION}`,
   // Живой initialize 1.0.92 объявляет xai.api_key и grok.com. cached_token в ответе нет.

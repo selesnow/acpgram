@@ -19,7 +19,7 @@
 **News channels:** [@acpgram](https://t.me/acpgram) (English) · [@acpgram_ru](https://t.me/acpgram_ru) (Russian) · [@acpgram_ua](https://t.me/acpgram_ua) (Ukrainian)
 
 
-A Telegram gateway to AI coding agents — **Gemini CLI**, **Claude Code**, **Antigravity CLI**, **OpenAI Codex**, **OpenCode**, **Qwen Code** and **Grok Build CLI** (Grok). The bot runs the agent as a subprocess on the machine where it is installed and talks to it over the [Agent Client Protocol](https://agentclientprotocol.com) (JSON-RPC over stdin/stdout). You write a task in Telegram; the agent works in the selected project on your server, PC or laptop, and you watch its progress, approve its actions and get the answer right in the chat.
+A Telegram gateway to AI coding agents — **Gemini CLI**, **Claude Code**, **Antigravity CLI**, **OpenAI Codex**, **OpenCode**, **Qwen Code**, **Grok Build CLI** (Grok) and **GitHub Copilot CLI**. The bot runs the agent as a subprocess on the machine where it is installed and talks to it over the [Agent Client Protocol](https://agentclientprotocol.com) (JSON-RPC over stdin/stdout). You write a task in Telegram; the agent works in the selected project on your server, PC or laptop, and you watch its progress, approve its actions and get the answer right in the chat.
 
 - No runtime npm dependencies — plain Node.js 24 (built-in `node:sqlite`, `fetch`); ESLint is used for development only.
 - Windows, Linux and macOS. Tested on Windows Server and Linux (Ubuntu in WSL); macOS uses the same code as Linux.
@@ -39,7 +39,7 @@ Check it yourself after installing: `npm audit signatures` verifies the registry
 
 - **Streaming replies** in a Telegram draft with a stop button: the agent's thoughts, the steps it takes (reading files, running commands, searching, editing) and the elapsed time, then the answer itself.
 - **Rich final answer** — headings, lists, tables, code blocks — with a collapsible "work log" of every step and a footer showing the engine, the actual model, reasoning level, tokens, cost (Claude Code and OpenCode) and time.
-- **Seven engines, one interface** — `/engine` switches between Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code and Grok; the default engine is set in `.env`. Grok is not meant to be `DEFAULT_ENGINE`: it is available only through `/engine` when the admin grants it to teammates.
+- **Eight engines, one interface** — `/engine` switches between Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code, Grok and GitHub Copilot CLI; the default engine is set in `.env`. Grok is not meant to be `DEFAULT_ENGINE`: it is available only through `/engine` when the admin grants it to teammates.
 - **Quick-reply buttons** — when the agent asks you to choose ("Which fix should I apply?"), buttons appear under its question; a tap sends the option to the agent as your message. The bot builds the buttons from the agent's `[[ask: Yes | No]]` marker; raw button tags in the agent's text do not work.
 - **See the edit before you allow it** — a permission request for a file edit shows the diff, not only the path.
 - **Plan** — if the agent keeps a plan, the draft shows "Plan: 3/7" and its items with check marks.
@@ -72,8 +72,11 @@ Check it yourself after installing: `npm audit signatures` verifies the registry
 | [OpenAI Codex](https://github.com/openai/codex) | `codex-acp` ([ACP bridge](https://www.npmjs.com/package/@agentclientprotocol/codex-acp)) | `npm i -g @agentclientprotocol/codex-acp` (Codex CLI required) | `OPENAI_API_KEY` or `codex login`; on Windows `read-only`/`workspace-write` need a working Codex sandbox |
 | [Qwen Code](https://github.com/QwenLM/qwen-code) 0.29.0+ | `qwen --acp --auth-type openai` | `npm i -g @qwen-code/qwen-code@0.29.0` | Only an OpenAI-compatible API: `OPENROUTER_API_KEY` (free tool-capable models by default) or `OPENAI_API_KEY` with `QWEN_BASE_URL`; `QWEN_MODELS` sets the list. CLI auto-update is disabled and the version is checked at startup. If Qwen Code is already configured, AcpGram imports only ids, names and safe generation settings from `~/.qwen/settings.json` (or `QWEN_SETTINGS_FILE`); secrets, custom API endpoints and image/live routes are not copied, and the selected model is preserved. |
 | [Grok Build CLI](https://github.com/xai-org/grok-cli) | `grok agent stdio` | `npm i -g @xai-official/grok@1.0.92` | `XAI_API_KEY` from the environment/`.env`; a shared local CLI login in `GROK_HOME` is not used. Sessions and memory are stored separately for each employee in `homes/<id>/.grok`. AcpGram calls ACP `authenticate` only with `xai.api_key` and only when the agent reports that sign-in is needed; after a successful sign-in, session creation is retried once. Browser `grok.com` login is not started from the bot. |
+| [GitHub Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli) | `copilot --acp --stdio` | `npm i -g @github/copilot@1.0.122` | `COPILOT_GITHUB_TOKEN`: a fine-grained PAT with the **Copilot Requests** permission, or an OAuth token from `gh auth token` (classic `ghp_` tokens do not work). Requires GitHub Copilot Free or a paid plan; Free offers only the Auto model and a shared AI credit quota. Sessions, settings and permissions are stored separately for each employee in `homes/<id>/.copilot`; the version is checked at startup and auto-update is disabled. |
 
 Only the default engine (`DEFAULT_ENGINE`, Gemini CLI unless set) is required; the others are optional — engines that are not installed are simply not offered. Grok cannot be used as `DEFAULT_ENGINE`: it is available only through `/engine` when the admin grants it to teammates.
+
+**CLI version checks.** By default an engine older than its minimum version is not offered, and `/engine` shows the reason: the current version, the required one and the update command. An engine newer than the tested version works but is marked with a warning. The check can be relaxed with `ENGINE_VERSION_POLICY=warn` (keep a mismatched version available with a warning) and `<ID>_MIN_VERSION` (e.g. `QWEN_MIN_VERSION=0.28.0`) — see the variables table.
 
 ## Quick start
 
@@ -150,7 +153,7 @@ The **setup wizard** (`acpgram setup` / `npm run setup`, safe to re-run — curr
 1. bot token — checked right away with `getMe`;
 2. main admin — just send any message to your bot, the wizard picks up your Telegram ID;
 3. projects root — optional (see `PROJECTS_ROOT` below);
-4. engines — finds installed Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code and Grok, stores their full paths (so they are found under a service too), asks for the default engine — OpenCode is suggested first (works right away, no keys, on free models), then Gemini CLI; a re-run suggests the engine already chosen. Grok is neither offered as the default engine nor used as a fallback; normally it is granted to teammates separately through `/engine`. For Qwen Code the wizard asks for the OpenRouter key (free models by default). For OpenCode the wizard asks whether to add provider keys now (Gemini, Anthropic, OpenAI, OpenRouter, Groq, DeepSeek, Mistral) or shows the path to `.env` to add them later. For Grok the wizard offers to choose `XAI_API_KEY` / skip; a shared local CLI login is not configured. If no engine is installed at all, the wizard offers to install OpenCode right away (`npm i -g opencode-ai` with the same Node installation), so the bot works without a single key;
+4. engines — finds installed Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code, Grok and GitHub Copilot CLI, stores their full paths (so they are found under a service too), asks for the default engine — OpenCode is suggested first (works right away, no keys, on free models), then Gemini CLI; a re-run suggests the engine already chosen. Grok is neither offered as the default engine nor used as a fallback; normally it is granted to teammates separately through `/engine`. For Qwen Code the wizard asks for the OpenRouter key (free models by default). For OpenCode the wizard asks whether to add provider keys now (Gemini, Anthropic, OpenAI, OpenRouter, Groq, DeepSeek, Mistral) or shows the path to `.env` to add them later. For Grok the wizard offers to choose `XAI_API_KEY` / skip; a shared local CLI login is not configured. For Copilot the wizard offers to add `COPILOT_GITHUB_TOKEN` or write it to `.env` later. If no engine is installed at all, the wizard offers to install OpenCode right away (`npm i -g opencode-ai` with the same Node installation), so the bot works without a single key;
 5. API keys — optional; the token, keys and passwords are typed hidden;
 6. writes `.env` (owner-only permissions; the previous one goes to `data/.env.bak`), creates the database and sends you a test message;
 7. offers to install the bot as a service.
@@ -178,11 +181,11 @@ cp .env.example .env     # set TELEGRAM_BOT_TOKEN, ALLOWED_USER_ID, engine API k
 docker compose up -d --build
 ```
 
-In the container the agent sees only the mounted projects folder (`PROJECTS_DIR` → `/projects`). The image ships all seven engines: Gemini CLI, Claude Code (`claude-agent-acp` bridge), OpenAI Codex (`codex` + `codex-acp` bridge), Antigravity CLI, OpenCode (`opencode-ai`), Qwen Code (`@qwen-code/qwen-code`) and Grok Build CLI (`@xai-official/grok@1.0.92`). To build a lighter image, list only the engines you need in `ENGINES` in `.env` (e.g. `ENGINES=gemini claude`); `DEFAULT_ENGINE` must be one of them (Grok cannot be used as `DEFAULT_ENGINE`: it is granted only through `/engine`).
+In the container the agent sees only the mounted projects folder (`PROJECTS_DIR` → `/projects`). The image ships all eight engines: Gemini CLI, Claude Code (`claude-agent-acp` bridge), OpenAI Codex (`codex` + `codex-acp` bridge), Antigravity CLI, OpenCode (`opencode-ai`), Qwen Code (`@qwen-code/qwen-code`), Grok Build CLI (`@xai-official/grok@1.0.92`) and GitHub Copilot CLI (`@github/copilot@1.0.122`). To build a lighter image, list only the engines you need in `ENGINES` in `.env` (e.g. `ENGINES=gemini claude`); `DEFAULT_ENGINE` must be one of them (Grok cannot be used as `DEFAULT_ENGINE`: it is granted only through `/engine`).
 
-- Authentication: Gemini - `GEMINI_API_KEY`, Claude Code - `ANTHROPIC_API_KEY`, Codex - `OPENAI_API_KEY`; OpenCode - any of these keys (models of those providers) plus free models without a key; Qwen Code - `OPENROUTER_API_KEY` (free OpenRouter models) or `OPENAI_API_KEY` with `QWEN_BASE_URL` (no other providers are supported by this engine); Grok - `XAI_API_KEY`.
+- Authentication: Gemini - `GEMINI_API_KEY`, Claude Code - `ANTHROPIC_API_KEY`, Codex - `OPENAI_API_KEY`; OpenCode - any of these keys (models of those providers) plus free models without a key; Qwen Code - `OPENROUTER_API_KEY` (free OpenRouter models) or `OPENAI_API_KEY` with `QWEN_BASE_URL` (no other providers are supported by this engine); Grok - `XAI_API_KEY`; Copilot - `COPILOT_GITHUB_TOKEN` (a fine-grained PAT with the Copilot Requests permission or a token from `gh auth token`).
 - Antigravity CLI: either log in once with your Google account (a link and a code, no browser needed on the server): `docker compose exec -it bot agy acp --login`, or use a Gemini API key: set `GEMINI_API_KEY` in `.env` and add `"modelProvider": "gemini"` to `/home/node/.gemini/antigravity-cli/settings.json` inside the container (it lives in the `gemini-home` volume). The login and settings are kept in the `gemini-home` volume. The build fails if Antigravity cannot be installed or lacks the `acp` subcommand (1.5+) - then drop `agy` from `ENGINES`.
-- Volumes: `bot-data` (also holds Qwen Code settings and sessions in `homes/<id>/.qwen`, and Grok sessions and memory in `homes/<id>/.grok`), `gemini-home`, `claude-home`, `codex-home`, `opencode-home` survive container re-creation; `docker compose down -v` removes them. Grok runs with `GROK_DISABLE_AUTOUPDATER=1` in Docker.
+- Volumes: `bot-data` (also holds Qwen Code settings and sessions in `homes/<id>/.qwen`, Grok sessions and memory in `homes/<id>/.grok`, and Copilot sessions and settings in `homes/<id>/.copilot`), `gemini-home`, `claude-home`, `codex-home`, `opencode-home` survive container re-creation; `docker compose down -v` removes them. Grok runs with `GROK_DISABLE_AUTOUPDATER=1` and Copilot with `COPILOT_AUTO_UPDATE=false` in Docker.
 - An engine that starts but is not authenticated is shown as "login needed" in `/engine`.
 
 ## Bot commands
@@ -192,7 +195,7 @@ In the container the agent sees only the mounted projects folder (`PROJECTS_DIR`
 | `/start` | everyone | welcome screen: engine, model, access level, project |
 | `/help` | everyone | docs with an AI chat: link and mini app |
 | `/project [name or path]` | everyone | choose the working folder |
-| `/engine [gemini, claude, agy, codex, opencode, qwen, grok]` | everyone | choose the engine |
+| `/engine [gemini, claude, agy, codex, opencode, qwen, grok, copilot]` | everyone | choose the engine |
 | `/model [name]` | everyone | choose the model and reasoning level; with a name — search for a model (`/model sonnet`) |
 | `/new` | everyone | new session |
 | `/files` | everyone | project files: list, create, upload and delete — bypassing the agent |
@@ -210,18 +213,20 @@ In the container the agent sees only the mounted projects folder (`PROJECTS_DIR`
 
 The main admin is set by `ALLOWED_USER_ID`. Everyone else gets access through a single-use invite link from `/invite`, the bot owner's Telegram contact invite button (`https://t.me/botinvite/<bot>`, up to 10 users at once — auto-granted for 15 minutes after picking a level in `/invite`, or sent to the admin for level selection otherwise), or by asking (the request goes to the admin with buttons).
 
-| Level | Gemini CLI | Claude Code | Antigravity CLI | Codex | OpenCode | Qwen Code | Grok | Meaning |
-|---|---|---|---|---|---|---|---|---|
-| Read | `plan` | `plan` | `plan` | `read-only` | `plan` | `plan` | read tools only | the agent only reads and analyzes |
-| Normal | `default` | `default` | `default` | `workspace-write` | `build` | `default` | permission requests (no `set_mode`) | permission requests go to the user |
-| Full | `autoEdit` | `bypassPermissions` | `accept-edits` | `agent-full-access` | `build` | `auto` | always-approve | edits without confirmation (Qwen also runs commands; Claude Code and Grok: no confirmations at all) |
-| Admin | `autoEdit` | `bypassPermissions` | `accept-edits` | `agent-full-access` | `build` | `yolo` | always-approve | change with `ACP_MODE`/`GEMINI_ADMIN_MODE`, `CLAUDE_ADMIN_MODE`, `AGY_ADMIN_MODE`, `CODEX_ADMIN_MODE`, `OPENCODE_ADMIN_MODE`, `QWEN_ADMIN_MODE`; Grok Full/admin start the process with `agent --always-approve` |
+| Level | Gemini CLI | Claude Code | Antigravity CLI | Codex | OpenCode | Qwen Code | Grok | GitHub Copilot CLI | Meaning |
+|---|---|---|---|---|---|---|---|---|---|
+| Read | `plan` | `plan` | `plan` | `read-only` | `plan` | `plan` | read tools only | `plan` + edits/commands denied | the agent only reads and analyzes |
+| Normal | `default` | `default` | `default` | `workspace-write` | `build` | `default` | permission requests (no `set_mode`) | `agent` | permission requests go to the user |
+| Full | `autoEdit` | `bypassPermissions` | `accept-edits` | `agent-full-access` | `build` | `auto` | always-approve | `agent` + `--allow-all-tools` | edits without confirmation (Qwen also runs commands; Claude Code, Grok and Copilot: no confirmations at all) |
+| Admin | `autoEdit` | `bypassPermissions` | `accept-edits` | `agent-full-access` | `build` | `yolo` | always-approve | `agent`/`autopilot` + `--allow-all` | change with `ACP_MODE`/`GEMINI_ADMIN_MODE`, `CLAUDE_ADMIN_MODE`, `AGY_ADMIN_MODE`, `CODEX_ADMIN_MODE`, `OPENCODE_ADMIN_MODE`, `QWEN_ADMIN_MODE`, `COPILOT_ADMIN_MODE`; Grok Full/admin start the process with `agent --always-approve` |
 | `GROK_COMMAND` | no | full path to Grok Build CLI (default `grok`, started as `grok agent stdio`) |
 | `GROK_HOME` | no | not used: the bot derives the Grok directory itself, employee sessions are stored in `homes/<id>/.grok` |
 | `XAI_API_KEY` | no | xAI key for Grok; can also be used by OpenCode as the xAI provider |
 | `GROK_DISABLE_AUTOUPDATER` | no | `1` disables Grok CLI auto-updates (set automatically in Docker) |
 
 OpenCode has only two modes (`plan` and `build`); what the agent may do is set by a permission config the bot passes to the agent process in `OPENCODE_CONFIG_CONTENT`: Read — edits and commands are denied (the model does not even see them), page fetches need confirmation; Normal — edits, commands and page fetches need confirmation; Full and admin — everything without confirmation, including folders outside the project. Qwen Code has five modes (`plan`, `default`, `auto-edit`, `auto`, `yolo`); the bot always sets the mode itself because a Qwen session starts in `auto` by default. Grok Read keeps only `read_file`, `grep` and `list_dir` (`--tools` and `--permission-mode dontAsk` before the `agent` subcommand): ACP `plan` does not block shell commands. Normal asks for confirmation. Full and admin start as `grok agent --always-approve stdio` and send `_meta.yoloMode` on the session. A permanent "remember" option is not offered in chat. Reasoning effort is not controlled by the bot.
+
+GitHub Copilot CLI sets its ACP mode with `session/set_mode` (mode ids are full URIs): Read — `plan`, other levels — `agent`; access is controlled by process flags: Read — `--deny-tool=write --deny-tool=shell` (the ban wins even over `--allow-all`), Normal — permission buttons, Full — `--allow-all-tools`, Admin (in `autopilot`) — `--allow-all`. The admin mode is set by `COPILOT_ADMIN_MODE` (`plan`, `agent` or `autopilot`, default `autopilot`; in `agent`, confirmations come as buttons). Full deliberately avoids `autopilot`: in ACP it enables allow-all for paths and URLs itself and keeps it for the session. Copilot's ACP permission requests do not offer a permanent "always allow" option, so none appears in chat.
 
 New teammates get only the default engine; the admin grants other engines and can restrict models per user and per engine. At most `MAX_AGENTS` (3) teammate agents run at once across all engines (the admin is not counted); idle sessions close after `IDLE_MINUTES` (30).
 
@@ -303,9 +308,9 @@ What the sandbox does not do:
 - it does not hide the engine's API keys unless `API_KEY_PROXY=1` is enabled: they are passed to the agent in its environment and a teammate can ask to see them — set a spending limit on the key at the provider;
 - it does not limit disk, memory or CPU.
 
-With `API_KEY_PROXY=1` the bot starts a local proxy on `127.0.0.1` and the agent receives a short-lived token instead of the real key. Gemini CLI, Claude Code, Antigravity CLI, Codex and Qwen Code are supported; Grok and OpenCode are unavailable in this mode. If the proxy fails to start, the bot does not start — there is no direct provider request with the real key. Qwen Code settings also point to the proxy.
+With `API_KEY_PROXY=1` the bot starts a local proxy on `127.0.0.1` and the agent receives a short-lived token instead of the real key. Gemini CLI, Claude Code, Antigravity CLI, Codex and Qwen Code are supported; Grok, OpenCode and Copilot are unavailable in this mode (the `/engine` screen lists them with a note that they do not support the API key proxy). If the proxy fails to start, the bot does not start — there is no direct provider request with the real key. Qwen Code settings also point to the proxy.
 
-> Without the sandbox an agent mode limits what the agent does, but does **not isolate** it: the agent runs with the rights of the account the bot runs under. The project folder is where it starts, not a jail. All users share the API keys and quotas. The agent process does not get the bot token, and of the API keys only those of its own engine (Claude Code — `ANTHROPIC_API_KEY`, Codex — `OPENAI_API_KEY`, Gemini CLI and Antigravity — the Google keys, Grok — `XAI_API_KEY`, OpenCode — all of them), but the agent can still read files on disk, including the bot's `.env`. Give the "Full" level (Claude Code `bypassPermissions`) deliberately.
+> Without the sandbox an agent mode limits what the agent does, but does **not isolate** it: the agent runs with the rights of the account the bot runs under. The project folder is where it starts, not a jail. All users share the API keys and quotas. The agent process does not get the bot token, and of the API keys only those of its own engine (Claude Code — `ANTHROPIC_API_KEY`, Codex — `OPENAI_API_KEY`, Gemini CLI and Antigravity — the Google keys, Grok — `XAI_API_KEY`, GitHub Copilot CLI — `COPILOT_GITHUB_TOKEN`, OpenCode — all of them), but the agent can still read files on disk, including the bot's `.env`. Give the "Full" level (Claude Code `bypassPermissions`) deliberately.
 
 ## Configuration (`.env`)
 
@@ -317,7 +322,7 @@ With `API_KEY_PROXY=1` the bot starts a local proxy on `127.0.0.1` and the agent
 | `AGENT_SANDBOX` | no | `bwrap` — agent sandbox (Linux only, needs the `bubblewrap` package): a teammate's agent sees only their projects folder, their files and their own home folder. See "Agent sandbox" |
 | `ADMIN_SANDBOX` | no | `1` — sandbox the administrator too in folders inside `PROJECTS_ROOT` (only with `AGENT_SANDBOX=bwrap`; off by default) |
 | `AGENT_ENV_HIDE`, `AGENT_ENV_PASS` | no | extra environment variables to hide from the agent or, respectively, to pass through (comma-separated lists) |
-| `API_KEY_PROXY` | no | `1` — local API key proxy: the agent receives a short-lived token instead of the real key. Gemini, Claude, Antigravity, Codex and Qwen are supported; Grok and OpenCode are unavailable. The bot does not start if the proxy fails |
+| `API_KEY_PROXY` | no | `1` — local API key proxy: the agent receives a short-lived token instead of the real key. Gemini, Claude, Antigravity, Codex and Qwen are supported; Grok, OpenCode and Copilot are unavailable. The bot does not start if the proxy fails |
 | `SANDBOX_RO_PATHS` | no | extra folders the sandbox can read (separated by `:`), e.g. where an engine is installed if it does not start in the sandbox |
 | `BWRAP_COMMAND` | no | path to `bwrap` if it is not in `PATH` |
 | `NSSM_PATH` | no | full path to `nssm.exe` (Windows only): used to install and restart the service when nssm is not in `PATH`; otherwise the bot looks for the private `bin\nssm.exe` and `PATH` |
@@ -326,15 +331,19 @@ With `API_KEY_PROXY=1` the bot starts a local proxy on `127.0.0.1` and the agent
 | `GIT_AGENT_AUTH` | `1` | `1` — the Git sign-in is also given to agents: they pull and push by themselves, but teammates' tokens are visible to them and may end up in a model request; `0` — the token stays with the bot, pulls and pushes are done with buttons in `/git` |
 | `GIT_COMMAND` | no | path to `git` if it is not in `PATH` |
 | `USER_WORKSPACES` | no | `1` — personal workspaces: each teammate chooses projects only inside their own folder `<root>/<Telegram ID>`, the administrator sees the whole root. Requires `PROJECTS_ROOT`; the bot does not start without it |
-| `DEFAULT_ENGINE` | no | `gemini` (default), `claude`, `agy`, `codex`, `opencode` or `qwen`. Grok cannot be set here: it is available only through `/engine`. The bot does not start if this engine is not installed |
+| `DEFAULT_ENGINE` | no | `gemini` (default), `claude`, `agy`, `codex`, `opencode`, `qwen` or `copilot`. Grok cannot be set here: it is available only through `/engine`. The bot does not start if this engine is not installed |
+| `ENGINE_VERSION_POLICY` | no | `warn` — do not block an engine with an old or unparseable version, keep it available with a warning in `/engine`; without it such an engine is unavailable |
+| `<ENGINE>_MIN_VERSION` | no | minimum version for a specific engine instead of the pinned one: `QWEN_MIN_VERSION`, `GROK_MIN_VERSION`, `COPILOT_MIN_VERSION`, `AGY_MIN_VERSION` |
 | `DEFAULT_LANG` | no | bot language when the user's Telegram language is not `ru`, `uk` or `en`: `en` (default), `ru` or `uk`. Each user can change it with `/language` |
 | `ACPGRAM_LANG` | no | language of the `acpgram` terminal commands: `ru`, `uk` or `en`. Usually not needed: the language comes from the system (for Docker and CI, where the system has none) |
 | `GEMINI_API_KEY` | no | Gemini API key, passed to the agent through the bot's environment |
 | `GOOGLE_API_KEY` | no | alternative Google key for the Google provider models in OpenCode (instead of `GEMINI_API_KEY`); the bot passes it to OpenCode as `GOOGLE_GENERATIVE_AI_API_KEY` |
 | `ANTHROPIC_API_KEY` | no | Anthropic API key for Claude Code (API billing instead of a subscription) |
 | `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY` | no | provider keys for OpenCode: each adds a group of models to `/model` (OpenRouter gives hundreds of models from different providers with one key). Other OpenCode providers work too with their own variables (`FIREWORKS_API_KEY`, etc.); `XAI_API_KEY` is used by Grok and can also be used by OpenCode as the xAI provider. `OPENROUTER_API_KEY` also gives Qwen Code its free OpenRouter models |
-| `GEMINI_COMMAND`, `CLAUDE_COMMAND`, `AGY_COMMAND`, `CODEX_COMMAND`, `OPENCODE_COMMAND`, `QWEN_COMMAND` | no | full paths to the engines if they are not in `PATH` (typical for services) |
-| `ACP_MODE` / `GEMINI_ADMIN_MODE`, `CLAUDE_ADMIN_MODE`, `AGY_ADMIN_MODE`, `CODEX_ADMIN_MODE`, `OPENCODE_ADMIN_MODE`, `QWEN_ADMIN_MODE` | no | admin session mode per engine |
+| `GEMINI_COMMAND`, `CLAUDE_COMMAND`, `AGY_COMMAND`, `CODEX_COMMAND`, `OPENCODE_COMMAND`, `QWEN_COMMAND`, `GROK_COMMAND`, `COPILOT_COMMAND` | no | full paths to the engines if they are not in `PATH` (typical for services) |
+| `ACP_MODE` / `GEMINI_ADMIN_MODE`, `CLAUDE_ADMIN_MODE`, `AGY_ADMIN_MODE`, `CODEX_ADMIN_MODE`, `OPENCODE_ADMIN_MODE`, `QWEN_ADMIN_MODE`, `COPILOT_ADMIN_MODE` | no | admin session mode per engine |
+| `COPILOT_GITHUB_TOKEN` | no | GitHub Copilot CLI token: a fine-grained PAT with the Copilot Requests permission or a token from `gh auth token`; classic `ghp_` tokens do not work. Passed only to the Copilot process |
+| `COPILOT_HOME` | no | not used: the bot derives the Copilot directory itself, employee sessions and settings are stored in `homes/<id>/.copilot` |
 | `QWEN_MODELS` | no | Qwen Code model list: `id\|Name` separated by semicolons. Default: free OpenRouter models that can call tools |
 | `QWEN_BASE_URL` | no | another OpenAI-compatible API for Qwen Code (key: `OPENAI_API_KEY`); without it an OpenRouter key selects OpenRouter and an OpenAI key selects the OpenAI API. Only `OPENROUTER_API_KEY` and `OPENAI_API_KEY` are accepted for this engine; another known provider key requires extending the engine keys, an unknown `*_KEY` requires `AGENT_ENV_PASS` |
 | `QWEN_SETTINGS_FILE` | no | path to the global `settings.json` used to import Qwen Code models (default: `~/.qwen/settings.json`); secrets and API endpoints are not copied |
@@ -359,7 +368,7 @@ With `API_KEY_PROXY=1` the bot starts a local proxy on `127.0.0.1` and the agent
 
 ```bash
 npm test     # node:test, no dependencies, no Telegram
-npm ci && npm run lint   # ESLint (development-only), warnings are errors
+npm ci && npm run lint && npm run typecheck   # ESLint and gradual TypeScript checks, warnings are errors
 ```
 
 ```
@@ -386,8 +395,8 @@ src/
     contract.mjs  adapter contract v1: required fields, safe defaults, defineEngine
     core.mjs      core: registry, availability, modes and permissions, model catalog, createAgent, version checks
     index.mjs     static adapter list and ENGINES assembly (no dynamic import)
-    adapters/     one file per engine: gemini, claude, agy, codex, qwen, grok, opencode
-    helpers/      grok.mjs (launch and login), opencode.mjs (permissions, models, keys, login fingerprint)
+    adapters/     one file per engine: gemini, claude, agy, codex, qwen, grok, opencode, copilot
+    helpers/      grok.mjs (launch and login), opencode.mjs (permissions, models, keys, login fingerprint), copilot.mjs (home and environment)
   qwen.mjs        Qwen Code: model list, settings.json in QWEN_HOME, API key in the environment
   acp.mjs         Agent Client Protocol client (agent subprocess)
   access.mjs      per-user engines and models, model catalogs, applying the choice
@@ -423,7 +432,7 @@ src/
 test/             node:test tests and a fake ACP agent; adapter contract and common run of every engine
 scripts/
   engine-smoke.mjs opt-in live check of installed engines (ENGINE_SMOKE=1)
-Dockerfile        image: Node 24, seven engines (Gemini CLI, Claude Code, Codex, Antigravity CLI, OpenCode, Qwen Code, Grok; the set is chosen by ENGINES), git, ripgrep, tini
+Dockerfile        image: Node 24, eight engines (Gemini CLI, Claude Code, Codex, Antigravity CLI, OpenCode, Qwen Code, Grok, GitHub Copilot CLI; the set is chosen by ENGINES), git, ripgrep, tini
 docker-compose.yml Docker run: .env, projects folder, volumes for the database and engine settings
 .github/workflows CI (tests on Windows / Linux / macOS) and releases (archives, checksums, installer checks)
 ```
@@ -435,7 +444,7 @@ Releases are built by GitHub Actions on a version tag: tests on all three OSes, 
 1. Create `src/engines/adapters/<id>.mjs` with `defineEngine({...})`: `id` matches the file name; required fields are `id`, `label`, `short`, `envVar`, `defaultCommand`, `install`, `apiKeys` (array or `null`), `modes` for `read`/`normal`/`full`, `adminMode`, `modeRank`, `cleanText`, `toolName`. Optional hooks (`proxyProvider`, `reverseRequests`, `setup`, `processArgs`, `formatError`, `configDirs`, `sandboxEnv` and others) are documented in `src/engines/contract.mjs`.
 2. Add the adapter to the static list in `src/engines/index.mjs` — list order is the engine order in the UI.
 3. Add i18n keys for en/ru/uk to the domain file in `src/i18n/messages/` and, for the terminal, `src/i18n/cli/messages/`: `install.<id>` (when `installKey` is set), notes and level labels — only if the engine overrides them (`chatNoteKey`, `authNoteKey`, `levelI18nPrefix`). The `src/i18n.mjs` and `src/cli-i18n.mjs` facades do not grow: they only re-export the new layer.
-4. Run `npm test` (contract, modes, catalog, common run through the fake ACP agent) and `npm run lint`.
+4. Run `npm test` (contract, modes, catalog, common run through the fake ACP agent), `npm run lint` and `npm run typecheck`.
 5. Live check of installed CLIs (opt-in, takes time; `ENGINE_SMOKE_PROMPT=1` adds a short model request): `ENGINE_SMOKE=1 npm run smoke:engines`. Exit code 0 means the default engine answered and no installed engine failed ACP; missing CLIs are skipped.
 
 `src/engines.mjs` stays a facade: no `engine.id` checks or concrete engine lists should appear outside it — the adapter declares them.

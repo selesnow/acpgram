@@ -19,13 +19,13 @@ export default defineEngine({
   proxyProvider: () => 'google',
   configDirs: ['.gemini'],
   setup: { keys: [{ name: 'GEMINI_API_KEY' }] },
-  modes: { read: 'plan', normal: 'default', full: 'autoEdit' },
+  modes: { read: 'plan', normal: 'default', full: 'yolo' },
   modeRank: ['plan', 'default', 'autoEdit', 'yolo'],
   // модели — в ответе session/new (models.availableModels), смена — session/set_model; уровня рассуждений нет
   modelSource: 'models',
   autoModel: 'auto',
   effortConfig: null,
-  adminMode: envMode(['GEMINI_ADMIN_MODE', 'ACP_MODE'], 'autoEdit', ['plan', 'default', 'autoEdit', 'yolo']),
+  adminMode: envMode(['GEMINI_ADMIN_MODE', 'ACP_MODE'], 'yolo', ['plan', 'default', 'autoEdit', 'yolo']),
   // «навсегда» (сохранение в политику агента) из удалённого чата не даём
   permanentOption: (o) => /_and_save$/.test(o.optionId),
   cleanText: stripGeminiModeUpdate,

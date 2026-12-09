@@ -1,3 +1,4 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
-- [skip] Внутреннее: i18n и advanced-Git разнесены по доменным файлам с фасадами совместимости, добавлены тесты экспортов, ключей и границ, включена постепенная проверка типов; изменений для пользователей бота нет.
-- [skip] Внутреннее: модульные адаптеры движков, усиление контракта и smoke-проверки совместимости; изменений для пользователей бота нет.
+
+- [normal] **Полный автопилот для Gemini CLI и Antigravity CLI**: у администратора и на уровне «Полный» движки больше не запрашивают подтверждение каждого действия (`yolo` у Gemini CLI, `--dangerously-skip-permissions` у Antigravity CLI).
+- [low] **Понятный статус в `/engine`**: показывается причина недоступности движка и поддержана мягкая проверка версий CLI (`ENGINE_VERSION_POLICY=warn`).

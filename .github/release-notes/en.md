@@ -1,3 +1,4 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
-- [skip] Internal: i18n and advanced Git modules split into domain files with compatibility facades, export/key/boundary regression tests, and gradual TypeScript checking; no user-facing bot changes.
-- [skip] Internal: modular engine adapters, adapter contract hardening, and compatibility smoke tests; no user-facing bot changes.
+
+- [normal] **Full autopilot for Gemini CLI and Antigravity CLI**: admins and `full`-access users now run without per-action approval prompts (`yolo` for Gemini CLI, `--dangerously-skip-permissions` for Antigravity CLI).
+- [low] **Clearer `/engine` status**: shows why an unavailable engine cannot start and supports soft CLI version checks (`ENGINE_VERSION_POLICY=warn`).

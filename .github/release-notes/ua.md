@@ -1,3 +1,4 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
-- [skip] Внутрішнє: i18n і advanced-Git рознесено за доменними файлами з фасадами сумісності, додано тести експортів, ключів і меж, увімкнено поступову перевірку типів; змін для користувачів бота немає.
-- [skip] Внутрішнє: модульні адаптери рушіїв, посилення контракту та smoke-перевірки сумісності; змін для користувачів бота немає.
+
+- [normal] **Повний автопілот для Gemini CLI та Antigravity CLI**: в адміністратора та на рівні «Повний» рушії більше не запитують підтвердження кожної дії (`yolo` у Gemini CLI, `--dangerously-skip-permissions` у Antigravity CLI).
+- [low] **Зрозумілий статус у `/engine`**: показується причина недоступності рушія та підтримано м'яку перевірку версій CLI (`ENGINE_VERSION_POLICY=warn`).

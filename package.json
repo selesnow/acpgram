@@ -1,8 +1,8 @@
 {
   "name": "acpgram",
-  "version": "1.39.7",
+  "version": "1.40.1",
   "type": "module",
-  "description": "Telegram gateway to AI coding agents (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code, Grok Build CLI) over the Agent Client Protocol",
+  "description": "Telegram gateway to AI coding agents (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code, Grok Build CLI, GitHub Copilot CLI) over the Agent Client Protocol",
   "license": "MIT",
   "author": "Alexey Seleznev",
   "keywords": [
@@ -18,6 +18,7 @@
     "qwen",
     "qwen-code",
     "grok",
+    "copilot",
     "ai",
     "llm",
     "cli"

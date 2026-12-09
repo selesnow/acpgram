@@ -26,4 +26,9 @@ export const cliMessages_update = {
     ru: 'npm i -g opencode-ai (модели: ключи API провайдеров в окружении или opencode auth login; бесплатные модели OpenCode Zen — без ключа)',
     uk: 'npm i -g opencode-ai (моделі: ключі API провайдерів у оточенні або opencode auth login; безкоштовні моделі OpenCode Zen — без ключа)',
   },
+  'install.copilot': {
+    en: 'npm i -g @github/copilot@1.0.122 (GitHub Copilot Free or a paid plan; COPILOT_GITHUB_TOKEN — a fine-grained PAT with the Copilot Requests permission or a token from `gh auth token`; classic ghp_ tokens do not work)',
+    ru: 'npm i -g @github/copilot@1.0.122 (GitHub Copilot Free или платный план; COPILOT_GITHUB_TOKEN — fine-grained PAT с правом Copilot Requests или токен из `gh auth token`; classic ghp_ не подходит)',
+    uk: 'npm i -g @github/copilot@1.0.122 (GitHub Copilot Free або платний план; COPILOT_GITHUB_TOKEN — fine-grained PAT із правом Copilot Requests або токен із `gh auth token`; classic ghp_ не підходить)',
+  },
 };

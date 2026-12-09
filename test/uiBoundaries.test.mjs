@@ -132,6 +132,40 @@ test('/engine: меню, псевдоним, предупреждение о в�
   assert.match(findCall('sendMessage').body.text, /unavailable on the server/);
 
   calls.length = 0;
+  process.env.API_KEY_PROXY = '1';
+  setAvailability([], ['grok', 'opencode', 'copilot']);
+  await handleEngine(st, '');
+  const proxyMenu = findCall('sendMessage').body.text;
+  assert.match(proxyMenu, /API_KEY_PROXY/);
+  assert.match(proxyMenu, /Grok Build CLI, OpenCode, GitHub Copilot CLI/);
+  // сотрудник без выдачи этих движков тоже видит причину, а не пустое место
+  calls.length = 0;
+  await handleEngine(freshState(STRANGER), '');
+  assert.match(findCall('sendMessage').body.text, /API_KEY_PROXY/);
+  calls.length = 0;
+  await handleEngine(st, 'grok');
+  assert.match(findCall('sendMessage').body.text, /API_KEY_PROXY.*does not support the API key proxy/s);
+  delete process.env.API_KEY_PROXY;
+  setAvailability([]);
+
+  calls.length = 0;
+  setAvailability([
+    { engine: ENGINES.qwen, ok: false, tooOld: true, versionState: { level: 'blocked', kind: 'old', version: '0.28.0', min: '0.29.0', update: 'npm i -g @qwen-code/qwen-code@0.29.0' } },
+    { engine: ENGINES.grok, ok: true, version: '1.1.0', versionState: { level: 'warn', kind: 'newer', version: '1.1.0', tested: '1.0.92' } },
+  ]);
+  await handleEngine(freshState(), '');
+  const versionMenu = findCall('sendMessage').body.text;
+  assert.match(versionMenu, /old version: Qwen Code 0\.28\.0 — 0\.29\.0\+ required/);
+  assert.match(versionMenu, /Untested versions \(may fail\): Grok Build CLI 1\.1\.0 — tested on 1\.0\.92/);
+  calls.length = 0;
+  await handleEngine(freshState(), 'qwen');
+  assert.match(findCall('sendMessage').body.text, /0\.28\.0 is unavailable: version 0\.29\.0\+ is required\. Update: npm i -g/);
+  calls.length = 0;
+  await handleEngine(freshState(), 'grok');
+  assert.match(findCall('sendMessage').body.text, /Untested versions \(may fail\): Grok Build CLI 1\.1\.0/);
+  setAvailability([]);
+
+  calls.length = 0;
   await handleEngine(freshState(STRANGER), 'claude');
   assert.match(findCall('sendMessage').body.text, /not granted|не выдан/i);
 
