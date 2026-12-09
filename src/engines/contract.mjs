@@ -20,6 +20,7 @@ const HOOK_FUNCTIONS = [
   'toolDescription', 'formatError', 'modelFilter', 'proxyProvider', 'proxyEnv', 'authStatus', 'catalogEnvSig',
 ];
 
+/** @returns {never} */
 function fail(id, field, message) {
   throw new Error(`ENGINE_CONTRACT v${ENGINE_CONTRACT_VERSION}: ${id || '<без id>'} — ${field}: ${message}`);
 }
@@ -173,8 +174,8 @@ function validateProbe(id, spec) {
 
 /**
  * Проверяет описание движка по контракту v1. Бросает ошибку с id и полем, если адаптер нарушает договорённость.
- * @param {object} spec
- * @returns {object} тот же объект (для удобства цепочки)
+ * @param {any} spec
+ * @returns {any} тот же объект (для удобства цепочки)
  */
 export function validateEngine(spec) {
   if (!isObject(spec)) fail('', 'engine', 'ожидается объект');
@@ -230,6 +231,7 @@ function deepFreeze(value, seen = new WeakSet()) {
  * @returns {object} замороженный адаптер
  */
 export function defineEngine(spec) {
+  /** @type {any} */
   const filled = {
     args: [],
     versionArgs: ['--version'],
