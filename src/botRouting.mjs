@@ -117,6 +117,7 @@ export const COMMANDS = [
   { name: 'users', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/users') },
   { name: 'invite', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/invite') },
   { name: 'usage', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/usage') },
+  { name: 'settings', admin: true, menu: (_d, admin) => admin, run: (d, st) => d.handleSettings(st) },
   { name: 'project', menu: true, button: true, run: (d, st, arg) => d.handleProject(st, arg) },
   { name: 'files', menu: true, button: true, run: (d, st) => d.handleFiles(st) },
   { name: 'git', menu: true, button: true, run: (d, st) => d.handleGit(st) },
@@ -156,11 +157,13 @@ async function handleTextWith(d, st, text, { quote = null, messageId = null } = 
   const command = name ? commandsFor(d).find((c) => c.name === name || c.aliases?.includes(name)) : null;
   if (command) {
     d.clearPendingInput(st);
+    d.cancelSettingsInput(st.userId);
     if (command.admin && !d.isAdmin(st.userId)) return d.say(st.to, d.t('admin.only', lang));
     const arg = m?.[2];
     return arg === undefined ? command.run(st) : command.run(st, arg);
   }
 
+  if (await d.onSettingsInput(st, text)) return;
   if (await d.onProjectNameInput(st, text)) return;
   if (await d.onFileInput(st, text, { messageId })) return;
   if (await d.onGitInput(st, text, { messageId })) return;
@@ -428,6 +431,7 @@ export const createBotRouting = (d) => {
     const data = cb.data || '';
     if (data.startsWith('adm:')) return d.isAdmin(from.id) ? d.onAdminCallback(cb) : d.tg('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
     const st = d.getState(from.id, chatId, threadId);
+    if (data.startsWith('cfg:')) return d.isAdmin(from.id) ? d.onSettingsCallback(st, cb) : d.tg('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
     if (data.startsWith('tpc:')) return d.onTopicsCallback(st, cb);
     if (data.startsWith('tpl:')) return d.onTopicListCallback(st, cb);
     if (data.startsWith('nav:')) return d.onNavCallback(st, cb);

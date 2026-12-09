@@ -126,6 +126,10 @@ const depsFor = (overrides = {}) => {
     onProjectNameInput: asyncRec('onProjectNameInput'),
     onQueueCallback: rec('onQueueCallback'),
     onSessionCallback: rec('onSessionCallback'),
+    onSettingsCallback: rec('onSettingsCallback'),
+    onSettingsInput: asyncRec('onSettingsInput'),
+    cancelSettingsInput: () => undefined,
+    handleSettings: rec('handleSettings'),
     onTopicListCallback: rec('onTopicListCallback'),
     onTopicsCallback: rec('onTopicsCallback'),
     onWidgetQuery: rec('onWidgetQuery'),
@@ -180,8 +184,8 @@ test('импорт botRouting.mjs: без опроса, .env, process.exit и с
 });
 
 test('COMMANDS и BOT_COMMANDS: порядок, флаги, псевдонимы', () => {
-  assert.deepEqual(COMMANDS.map((c) => c.name), ['active', 'users', 'invite', 'usage', 'project', 'files', 'git', 'engine', 'model', 'new', 'sessions', 'stop', 'close', 'topics', 'language', 'keyboard', 'help', 'start']);
-  assert.deepEqual(COMMANDS.filter((c) => c.admin).map((c) => c.name), ['active', 'users', 'invite', 'usage']);
+  assert.deepEqual(COMMANDS.map((c) => c.name), ['active', 'users', 'invite', 'usage', 'settings', 'project', 'files', 'git', 'engine', 'model', 'new', 'sessions', 'stop', 'close', 'topics', 'language', 'keyboard', 'help', 'start']);
+  assert.deepEqual(COMMANDS.filter((c) => c.admin).map((c) => c.name), ['active', 'users', 'invite', 'usage', 'settings']);
   assert.deepEqual(COMMANDS.find((c) => c.name === 'close').aliases, ['exit']);
   assert.deepEqual(COMMANDS.find((c) => c.name === 'language').aliases, ['lang']);
   assert.equal(BOT_COMMANDS.has('exit'), true);
@@ -230,7 +234,7 @@ test('обычный пользователь: сперва проверка д�
   const routing = createBotRouting(deps);
   const st = deps.getState(USER, USER, null);
   await routing.handleUpdate(message(USER, 'привет', { quote: { text: 'цитата' } }));
-  assert.deepEqual(names(calls), ['noteTgLang', 'getUser', 'noteTgLang', 'touchUser', 'onProjectNameInput', 'onFileInput', 'onGitInput', 'runTurn']);
+  assert.deepEqual(names(calls), ['noteTgLang', 'getUser', 'noteTgLang', 'touchUser', 'onSettingsInput', 'onProjectNameInput', 'onFileInput', 'onGitInput', 'runTurn']);
   assert.deepEqual(first(calls, 'touchUser'), ['touchUser', USER, `u${USER}`, `U${USER}`]);
   assert.deepEqual(first(calls, 'runTurn'), ['runTurn', st, 'привет', { quote: 'цитата' }]);
 });
@@ -421,6 +425,25 @@ test('/keyboard [off]: подключает, отключает (remove_keyboard
     'say', { chat_id: USER, message_thread_id: 99 }, t('reply.keyboardOn', 'ru'),
     { reply_markup: replyKeyboard('ru', { admin: false, topics: null }) },
   ]);
+});
+
+test('cfg:-кнопки и /settings: только администратор, сотруднику — пустой answer', async () => {
+  const { deps, calls } = depsFor();
+  const routing = createBotRouting(deps);
+  const cb = callback(ADMIN, 'cfg:h').callback_query;
+  await routing.handleUpdate({ callback_query: cb, update_id: 1 });
+  assert.equal(all(calls, 'onSettingsCallback').length, 1);
+  assert.equal(first(calls, 'tg'), undefined);
+  calls.length = 0;
+
+  await routing.handleUpdate(callback(USER, 'cfg:h'));
+  assert.equal(all(calls, 'onSettingsCallback').length, 0);
+  assert.deepEqual(first(calls, 'tg'), ['tg', 'answerCallbackQuery', { callback_query_id: 'cb' }]);
+  calls.length = 0;
+
+  await routing.handleUpdate(message(USER, '/settings'));
+  assert.equal(all(calls, 'handleSettings').length, 0, 'у сотрудника команды нет');
+  assert.deepEqual(first(calls, 'say')?.[2], t('admin.only', 'en'));
 });
 
 test('adm:-кнопки: администратор получает обработчик, чужой — только пустой answer', async () => {

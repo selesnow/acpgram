@@ -21,6 +21,8 @@ import { handleGit, onGitCallback, onGitInput } from './gitUi.mjs';
 import { handleSessions, onSessionCallback } from './sessionsUi.mjs';
 import { ADMIN_SANDBOX, closeSession, dropPermissions, endAgent, engineOf, errorRootOf, findState, getState, isAdmin, levelLabel, shutdownAll, startIdleReaper, topicsOn, topicsSupport, userPath } from './state.mjs';
 import { handleTopics, newTopic, onTopicsCallback } from './topicsUi.mjs';
+import { cancelSettingsInput, handleSettings, onSettingsCallback, onSettingsInput, restartNotice, setRestartHandler } from './settingsUi.mjs';
+import { RESTART_EXIT_CODE, finishRestartWatch } from './configRestart.mjs';
 import { deleteTopic, isAutoTopicCommand, topicInfoOf } from './topics.mjs';
 import { setSyncKill } from './acp.mjs';
 import { downloadFile, sendRich, tg } from './telegram.mjs';
@@ -97,6 +99,7 @@ configureBotRouting({
   handleModel,
   handleProject,
   handleSessions,
+  handleSettings,
   handleTopics,
   handleUnknownUser,
   helpMarkup,
@@ -126,6 +129,9 @@ configureBotRouting({
   onProjectNameInput,
   onQueueCallback,
   onSessionCallback,
+  cancelSettingsInput,
+  onSettingsCallback,
+  onSettingsInput,
   onTopicListCallback,
   onTopicsCallback,
   onWidgetQuery,
@@ -335,6 +341,9 @@ async function main() {
     `уровни: ${LEVEL_KEYS.join('/')}`,
   ].join(' | '));
 
+  const restartText = restartNotice(finishRestartWatch({ dataDir: DATA_DIR }), langOf(ADMIN_ID));
+  if (restartText) say(ADMIN_ID, restartText);
+
   for (;;) {
     let updates;
     try {
@@ -367,6 +376,11 @@ function shutdown() {
   void closeApiKeyProxy();
   db.close();
 }
+// перезапуск из /settings: служба поднимет бот снова (см. configRestart.mjs)
+setRestartHandler(() => {
+  shutdown();
+  process.exit(RESTART_EXIT_CODE);
+});
 // SIGBREAK / SIGHUP — так Windows останавливает консольную программу (служба nssm, закрытие окна)
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
   process.on(sig, () => {

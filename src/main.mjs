@@ -2,11 +2,19 @@
 // Если бот ещё не настроен и запуск из терминала — сначала мастер настройки (npm run setup).
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { ENV_PATH } from './app.mjs';
+import { DATA_DIR, ENV_PATH } from './app.mjs';
 import { tc } from './cli-i18n.mjs';
+import { beginRestartWatch } from './configRestart.mjs';
 
 const configured = () => Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.ALLOWED_USER_ID);
 const baseEnv = { ...process.env }; // окружение без .env — для перезапуска после мастера
+
+// после перезапуска из /settings: если бот не стартовал дважды, вернуть прежний .env — до его чтения
+try {
+  beginRestartWatch({ dataDir: DATA_DIR, envPath: ENV_PATH });
+} catch (e) {
+  console.error(e.message);
+}
 
 // переменные, уже заданные в окружении (служба, Docker), важнее .env — loadEnvFile их не перезаписывает
 if (existsSync(ENV_PATH)) process.loadEnvFile(ENV_PATH);

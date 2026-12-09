@@ -43,6 +43,7 @@ export function systemdUnit({ node, main = MAIN_PATH, dir = HOME_DIR, path = pro
     `WorkingDirectory=${sdPct(dir)}`,
     `ExecStart=${[node, ...NODE_ARGS, main].map(sdQuote).join(' ')}`,
     `Environment=${sdEnv(`PATH=${path}`)}`,
+    'Environment=ACPGRAM_SERVICE=1',
     'Restart=on-failure',
     'RestartSec=5',
     '# agents run in their own process groups: the bot stops them itself on shutdown',
@@ -72,7 +73,7 @@ ${args}
   </array>
   <key>WorkingDirectory</key><string>${xml(dir)}</string>
   <key>EnvironmentVariables</key>
-  <dict><key>PATH</key><string>${xml(path)}</string></dict>
+  <dict><key>PATH</key><string>${xml(path)}</string><key>ACPGRAM_SERVICE</key><string>1</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>5</integer>
@@ -99,6 +100,8 @@ export function nssmCommands({ name = APP.id, node, main = MAIN_PATH, dir = HOME
     ['set', name, 'Description', description],
     ['set', name, 'Start', 'SERVICE_AUTO_START'],
     ['set', name, 'AppExit', 'Default', 'Restart'],
+    // служба поднимает бот после перезапуска из /settings (см. configRestart.mjs)
+    ['set', name, 'AppEnvironmentExtra', 'ACPGRAM_SERVICE=1'],
     ['set', name, 'AppRestartDelay', '5000'],
     ['set', name, 'AppStdout', log],
     ['set', name, 'AppStderr', log],
