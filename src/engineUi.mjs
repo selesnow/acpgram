@@ -1,12 +1,23 @@
 // Команда /engine: выбор движка (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode). Выбор запоминается для пользователя.
 import { langOf, log, say } from './ctx.mjs';
 import { canUseEngine, grantedEngines, userEngines } from './access.mjs';
-import { DEFAULT_ENGINE, ENGINES, isAvailable, needsLogin } from './engines.mjs';
+import { proxyEnabled, proxyUnsupportedEngineIds } from './apiKeyProxy.mjs';
+import { DEFAULT_ENGINE, ENGINES, engineVersionState, isAvailable, needsLogin } from './engines.mjs';
+import { t } from './i18n.mjs';
 import { endAgent, engineOf, isAdmin, saveEngine } from './state.mjs';
 import { tg } from './telegram.mjs';
 import { engineMenu, hBold, hRaw, th } from './ui.mjs';
 
 const HTML = { parse_mode: 'HTML' };
+
+/** Движки, недоступные именно из-за режима API_KEY_PROXY (не умеют работать через прокси ключей). */
+const proxyOffIds = () => (proxyEnabled() ? new Set(proxyUnsupportedEngineIds()) : null);
+
+/** Один пункт списка предупреждений о версии: старее требуемой, новее проверенной или не определена. */
+function versionItemText(lang, engine, state) {
+  const key = state.kind === 'old' ? 'engine.versionOldItem' : state.kind === 'newer' ? 'engine.versionNewerItem' : 'engine.versionUnknownItem';
+  return t(key, lang, { engine: engine.label, version: state.version ?? '?', min: state.min ?? '?', tested: state.tested ?? '?' });
+}
 
 /** Поиск движка по id или названию: «claude», «Claude Code», «agy», «antigravity», «codex», «opencode». */
 const findEngine = (q) => {
@@ -23,13 +34,32 @@ function switchEngine(st, id) {
   const e = ENGINES[id];
   if (!e) return th('eng.unknown', lang);
   const engine = hBold(e.label);
-  if (!isAvailable(id)) return th('eng.unavailable', lang, { engine });
+  if (!isAvailable(id)) {
+    const proxyOff = proxyOffIds();
+    if (proxyOff?.has(id)) return th('eng.proxyUnavailable', lang, { engine });
+    const vs = engineVersionState(id);
+    if (vs?.level === 'blocked') {
+      const update = vs.update ?? e.update ?? '';
+      return th(update ? 'eng.versionBlocked' : 'eng.versionBlockedNoUpdate', lang, {
+        engine,
+        version: vs.version ?? '?',
+        min: vs.min ?? '?',
+        update,
+      });
+    }
+    return th('eng.unavailable', lang, { engine });
+  }
   if (!canUseEngine(st.userId, id)) return th('eng.notGranted', lang, { engine });
   if (st.busy) return th('busy.stop', lang);
   const before = engineOf(st);
   saveEngine(st, id);
-  // не блокируем выбор: только предупреждаем, что движок не авторизован на сервере
-  const warn = hRaw(needsLogin(id) ? `\n\n${th('eng.needLogin', lang, { engine: e.label })}` : '');
+  // не блокируем выбор: только предупреждаем, что движок не авторизован или работает на непроверенной версии
+  const versionWarn = engineVersionState(id);
+  const warns = [
+    needsLogin(id) ? `\n\n${th('eng.needLogin', lang, { engine: e.label })}` : '',
+    versionWarn?.level === 'warn' ? `\n\n${th('engine.versionWarn', lang, { list: versionItemText(lang, e, versionWarn) })}` : '',
+  ];
+  const warn = hRaw(warns.filter(Boolean).join(''));
   const note = e.chatNoteKey ? `\n\n${th(e.chatNoteKey, lang)}` : '';
   if (before.id === id) return th('eng.already', lang, { engine, warn }) + note;
   endAgent(st, 'engine');
@@ -44,17 +74,35 @@ export async function handleEngine(st, arg) {
     const e = findEngine(q);
     return say(st.to, e ? switchEngine(st, e.id) : th('eng.badArg', lang, { q, list: userEngines(st.userId).map((x) => x.id).join(', ') }), HTML);
   }
+  const granted = grantedEngines(st.userId);
   const engines = userEngines(st.userId);
+  const proxyOff = proxyOffIds();
+  // причина видна всем: при API_KEY_PROXY движки без поддержки прокси отсутствуют независимо от выдачи
+  const proxyUnavailable = proxyOff ? proxyUnsupportedEngineIds().map((id) => ENGINES[id].label) : [];
+  const versionBlocked = [];
+  const versionWarn = [];
+  for (const id of granted) {
+    if (proxyOff?.has(id)) continue; // причину покажет строка про API_KEY_PROXY
+    const vs = engineVersionState(id);
+    if (!vs) continue;
+    if (vs.level === 'blocked') versionBlocked.push(versionItemText(lang, ENGINES[id], vs));
+    else if (isAvailable(id)) versionWarn.push(versionItemText(lang, ENGINES[id], vs));
+  }
   const v = engineMenu({
     engines,
     current: engineOf(st).id,
     defaultId: DEFAULT_ENGINE,
     needLogin: engines.filter((x) => needsLogin(x.id)).map((x) => x.id),
-    // выданные пользователю, но не запустившиеся на сервере
-    unavailable: grantedEngines(st.userId).filter((id) => !isAvailable(id)).map((id) => ENGINES[id].label),
+    // выданные пользователю, но не запустившиеся на сервере; причины по версии и прокси показываются отдельно
+    unavailable: granted
+      .filter((id) => !isAvailable(id) && !proxyOff?.has(id) && engineVersionState(id)?.level !== 'blocked')
+      .map((id) => ENGINES[id].label),
+    versionBlocked,
+    versionWarn,
+    proxyUnavailable,
     lang,
   });
-  const more = !isAdmin(st.userId) && grantedEngines(st.userId).length < Object.keys(ENGINES).length ? `\n\n${th('engine.more', lang)}` : '';
+  const more = !isAdmin(st.userId) && granted.length < Object.keys(ENGINES).length ? `\n\n${th('engine.more', lang)}` : '';
   const current = engineOf(st);
   const note = current.chatNoteKey ? `\n\n${th(current.chatNoteKey, lang)}` : '';
   return say(st.to, v.text + more + note, { ...HTML, reply_markup: v.markup });

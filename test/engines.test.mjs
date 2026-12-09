@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { brotliCompressSync } from 'node:zlib';
 import {
-  DEFAULT_ENGINE, ENGINES, PROVIDER_KEYS, agentEnv, checkEngines, cleanupGrokHomeBins, createAgent, copilotHome, copilotProcessEnv, engineCommand, engineMode, getEngine, grokAuthSource, grokHome, grokLaunch, grokProcessEnv, isAvailable, isRequired, modeAllowed, permissionOptions, resolveEngine, setAvailability, isAuthError, needsLogin, setNeedsLogin, opencodeConfig, opencodeGoogleKey, opencodeModelsPath, parseCatalog, parseOpencodeModels, parseOpencodeModelsJson, vendorName,
+  DEFAULT_ENGINE, ENGINES, PROVIDER_KEYS, agentEnv, checkEngines, cleanupGrokHomeBins, createAgent, copilotHome, copilotProcessEnv, engineCommand, engineMode, engineVersionState, getEngine, grokAuthSource, grokHome, grokLaunch, grokProcessEnv, isAvailable, isRequired, modeAllowed, permissionOptions, resolveEngine, setAvailability, isAuthError, needsLogin, setNeedsLogin, opencodeConfig, opencodeGoogleKey, opencodeModelsPath, parseCatalog, parseOpencodeModels, parseOpencodeModelsJson, vendorName,
 } from '../src/engines.mjs';
 import { parseTool } from '../src/tools.mjs';
 
@@ -36,6 +36,7 @@ test('реестр: у каждого движка полный контракт
   assert.deepEqual(ENGINES.codex.args, []);
   assert.deepEqual(ENGINES.qwen.args, ['--acp', '--auth-type', 'openai', '--channel', 'ACP']);
   assert.equal(ENGINES.qwen.minVersion, '0.29.0');
+  assert.equal(ENGINES.qwen.testedVersion, '0.29.0');
   assert.equal(ENGINES.qwen.strictVersion, true);
   assert.match(ENGINES.qwen.install, /@qwen-code\/qwen-code@0\.29\.0/);
   assert.equal(ENGINES.qwen.update, 'npm i -g @qwen-code/qwen-code@0.29.0');
@@ -45,6 +46,7 @@ test('реестр: у каждого движка полный контракт
   assert.deepEqual(ENGINES.grok.auth.prefer, ['xai.api_key']);
   assert.equal(ENGINES.grok.lazyAuth, true);
   assert.equal(ENGINES.grok.minVersion, '1.0.92');
+  assert.equal(ENGINES.grok.testedVersion, '1.0.92');
   assert.equal(ENGINES.grok.strictVersion, true);
   assert.equal(ENGINES.grok.skipSessionMode, true);
   assert.equal(ENGINES.grok.effortConfig, null);
@@ -59,6 +61,7 @@ test('реестр: у каждого движка полный контракт
   assert.deepEqual(ENGINES.copilot.modeRank, [acpMode('plan'), acpMode('agent'), acpMode('autopilot')]);
   assert.equal(ENGINES.copilot.adminMode, acpMode('autopilot'));
   assert.equal(ENGINES.copilot.minVersion, '1.0.122');
+  assert.equal(ENGINES.copilot.testedVersion, '1.0.122');
   assert.equal(ENGINES.copilot.strictVersion, true);
   assert.deepEqual(ENGINES.copilot.apiKeys, []);
   assert.equal(ENGINES.copilot.autoModel, 'auto');
@@ -75,10 +78,11 @@ test('engineMode: уровни Gemini, неизвестный уровень —
   const g = ENGINES.gemini;
   assert.equal(engineMode(g, { level: 'read' }), 'plan');
   assert.equal(engineMode(g, { level: 'normal' }), 'default');
-  assert.equal(engineMode(g, { level: 'full' }), 'autoEdit');
+  assert.equal(engineMode(g, { level: 'full' }), 'yolo');
   assert.equal(engineMode(g, { level: 'что-то' }), 'plan');
   assert.equal(engineMode(g, {}), 'plan');
   assert.equal(engineMode(g, { admin: true, level: 'read' }), g.adminMode);
+  assert.equal(engineMode(g, { admin: true }), 'yolo');
   // режимы, проверенные по ответу session/new реальных агентов
   assert.deepEqual(ENGINES.claude.modes, { read: 'plan', normal: 'default', full: 'bypassPermissions' });
   assert.deepEqual(ENGINES.agy.modes, { read: 'plan', normal: 'default', full: 'accept-edits' });
@@ -94,6 +98,15 @@ test('engineMode: уровни Gemini, неизвестный уровень —
   assert.equal(engineMode(ENGINES.qwen, { level: 'read' }), 'plan');
   assert.equal(engineMode(ENGINES.qwen, { level: 'full' }), 'auto');
   assert.equal(engineMode(ENGINES.qwen, { admin: true }), 'yolo');
+});
+
+test('agy processArgs: --dangerously-skip-permissions только для админа и уровня full', () => {
+  const { processArgs } = ENGINES.agy;
+  assert.deepEqual(processArgs({ admin: true }, ['acp']), ['acp', '--dangerously-skip-permissions']);
+  assert.deepEqual(processArgs({ level: 'full' }, ['acp']), ['acp', '--dangerously-skip-permissions']);
+  assert.deepEqual(processArgs({ level: 'normal' }, ['acp']), ['acp']);
+  assert.deepEqual(processArgs({ level: 'read' }, ['acp']), ['acp']);
+  assert.deepEqual(processArgs(null, ['acp']), ['acp']);
 });
 
 test('доступность: недоступный движок не выбирается, пользователь откатывается на движок по умолчанию', () => {
@@ -476,6 +489,7 @@ test('checkEngines: strictVersion блокирует ответ без разб�
     assert.equal(a.tooOld, true);
     assert.match(a.error, /нужна 1\.0\.92/);
     assert.equal(b.ok, true);
+    assert.equal(b.versionState?.kind, 'unknown', 'неразбираемая версия — повод для предупреждения');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -492,6 +506,69 @@ test('checkEngines: Qwen младше 0.29.0 — недоступен, с под
     assert.equal(res.tooOld, true);
     assert.match(res.error, /нужна 0\.29\.0\+/);
     assert.equal(res.errorI18n.vars.min, '0.29.0');
+    assert.deepEqual(res.versionState, { level: 'blocked', kind: 'old', version: '0.28.0', min: '0.29.0', update: 'npm i -g @qwen-code/qwen-code@0.29.0' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkEngines: ENGINE_VERSION_POLICY=warn оставляет старую версию доступной с предупреждением', async () => {
+  const old = { id: 'old', label: 'Old', envVar: 'TEST_OLD_CMD', defaultCommand: process.execPath, versionArgs: ['--version'], minVersion: '99.0.0', update: 'old update' };
+  const env = { ...process.env, ENGINE_VERSION_POLICY: 'warn' };
+  const [res] = await checkEngines([old], undefined, env);
+  assert.equal(res.ok, true);
+  assert.equal(res.tooOld, undefined);
+  assert.equal(res.versionState.level, 'warn');
+  assert.equal(res.versionState.kind, 'old');
+  assert.equal(res.versionState.min, '99.0.0');
+  assert.equal(res.versionState.update, 'old update');
+  assert.match(res.versionState.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(res.error, undefined);
+
+  setAvailability([res]);
+  assert.equal(engineVersionState('old')?.kind, 'old');
+  setAvailability([]);
+  assert.equal(engineVersionState('old'), null);
+});
+
+test('checkEngines: <ID>_MIN_VERSION переопределяет минимум, неразбираемое значение игнорируется', async () => {
+  const old = { id: 'old', label: 'Old', envVar: 'TEST_OLD_CMD', defaultCommand: process.execPath, versionArgs: ['--version'], minVersion: '99.0.0', update: 'old update' };
+  const [loose] = await checkEngines([old], undefined, { ...process.env, OLD_MIN_VERSION: '1.0.0' });
+  assert.equal(loose.ok, true);
+  assert.equal(loose.versionState, undefined);
+  const [bad] = await checkEngines([old], undefined, { ...process.env, OLD_MIN_VERSION: 'not-a-version' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.tooOld, true);
+});
+
+test('checkEngines: неразбираемая версия strict-движка — предупреждение при warn-политике', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'acpgram-strict-warn-'));
+  const cmd = join(dir, 'unknown-version.mjs');
+  writeFileSync(cmd, 'process.stdout.write("version unknown\\n");\n');
+  try {
+    const strict = { id: 'strict', label: 'Strict', envVar: '__SETUP_NONE__', defaultCommand: process.execPath, versionArgs: [cmd], minVersion: '1.0.92', strictVersion: true, update: 'strict update' };
+    const [blocked] = await checkEngines([strict]);
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.versionState.kind, 'unknown');
+    assert.equal(blocked.versionState.level, 'blocked');
+    const [warned] = await checkEngines([strict], undefined, { ...process.env, ENGINE_VERSION_POLICY: 'warn' });
+    assert.equal(warned.ok, true);
+    assert.equal(warned.tooOld, undefined);
+    assert.deepEqual(warned.versionState, { level: 'warn', kind: 'unknown', version: null, min: '1.0.92' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkEngines: версия новее проверенной — доступна с предупреждением', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'acpgram-newer-version-'));
+  const cmd = join(dir, 'newer.mjs');
+  writeFileSync(cmd, 'process.stdout.write("1.2.3\\n");\n');
+  try {
+    const engine = { id: 'newer', label: 'Newer', envVar: '__SETUP_NONE__', defaultCommand: process.execPath, versionArgs: [cmd], minVersion: '1.0.0', testedVersion: '1.0.0' };
+    const [res] = await checkEngines([engine]);
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.versionState, { level: 'warn', kind: 'newer', version: '1.2.3', tested: '1.0.0' });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

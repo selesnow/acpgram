@@ -56,20 +56,29 @@ export const getEngine = (id) => ENGINES[id] ?? ENGINES[DEFAULT_ENGINE_ID];
 // ---- доступность движков (заполняется проверкой при старте) ----
 const unavailable = new Set();
 const versions = new Map(); // движок → версия из проверки при старте
+const versionStates = new Map(); // движок → предупреждение/блокировка по версии (versionState из checkEngines)
 
 /** Отмечает движки, которые не запустились при старте; таймаут проверки считаем доступным (медленный, но есть). */
 export function setAvailability(results, blockedIds = []) {
   unavailable.clear();
   versions.clear();
+  versionStates.clear();
   for (const r of results) {
     if (!r.ok && !r.timeout) unavailable.add(r.engine.id);
     if (r.ok && r.version) versions.set(r.engine.id, r.version);
+    if (r.versionState) versionStates.set(r.engine.id, r.versionState);
   }
   for (const id of blockedIds) unavailable.add(id);
 }
 
 /** Версия движка по проверке при старте (вывод `--version`) или null. */
 export const engineVersion = (id) => versions.get(id) ?? null;
+
+/**
+ * Состояние версии движка из проверки при старте: { level: 'warn'|'blocked', kind: 'old'|'newer'|'unknown', ... }
+ * или null. Нужно для /engine: показать причину недоступности и предупредить о непроверенной версии.
+ */
+export const engineVersionState = (id) => versionStates.get(id) ?? null;
 
 export const isAvailable = (id) => Boolean(ENGINES[id]) && !unavailable.has(id);
 
@@ -350,22 +359,70 @@ export function versionAtLeast(a, b, strict = false) {
   return true;
 }
 
+/** Нормализованная версия x.y.z из строки `--version` или null. */
+const versionText = (value) => {
+  const v = parseVersion(value);
+  return v ? v.join('.') : null;
+};
+
+const VERSION_POLICY_WARN = new Set(['warn', 'soft', 'lenient']);
+
+/**
+ * Политика проверки версий: strict (по умолчанию) — слишком старая или неразбираемая версия strict-движка блокирует
+ * движок; warn (ENGINE_VERSION_POLICY=warn) — движок остаётся доступным с предупреждением в /engine.
+ */
+export const versionPolicy = (env = process.env) =>
+  VERSION_POLICY_WARN.has(String(env.ENGINE_VERSION_POLICY ?? '').trim().toLowerCase()) ? 'warn' : 'strict';
+
+/** Минимальная версия движка с учётом переопределения <ID>_MIN_VERSION; неразбираемое значение игнорируется. */
+export function engineMinVersion(engine, env = process.env) {
+  const override = versionText(env[`${String(engine.id).toUpperCase()}_MIN_VERSION`]);
+  return override ?? engine.minVersion ?? null;
+}
+
 /**
  * Проверяет при старте, какие движки запускаются (`<команда> --version`), параллельно.
  * Движок с версией ниже minVersion — недоступен (ok: false, tooOld: true): он запускается, но по ACP работать не может.
  * При strictVersion недоступен и ответ без разбираемой версии.
- * @returns {Promise<Array<{engine: object, command: string, tooOld?: boolean} & Awaited<ReturnType<typeof checkCommand>>>>}
+ * При ENGINE_VERSION_POLICY=warn такие движки остаются доступными, а причина кладётся в versionState.
+ * Версия новее testedVersion доступна, но тоже получает versionState с предупреждением.
+ * @returns {Promise<Array<{engine: object, command: string, tooOld?: boolean, versionState?: object} & Awaited<ReturnType<typeof checkCommand>>>>}
  */
-export function checkEngines(engines = Object.values(ENGINES), timeoutMs) {
+export function checkEngines(engines = Object.values(ENGINES), timeoutMs, env = process.env) {
+  const policy = versionPolicy(env);
   return Promise.all(
     engines.map(async (engine) => {
       const command = engineCommand(engine);
-      const r = { engine, command, ...(await checkCommand(command, engine.versionArgs, timeoutMs, agentEnv(engine))) };
-      if (r.ok && engine.minVersion && !versionAtLeast(r.version, engine.minVersion, Boolean(engine.strictVersion))) {
+      const r = { engine, command, ...(await checkCommand(command, engine.versionArgs, timeoutMs, agentEnv(engine, env))) };
+      if (!r.ok) return r;
+      const min = engineMinVersion(engine, env);
+      const tested = versionText(engine.testedVersion);
+      const parsed = parseVersion(r.version);
+      const normalized = parsed ? parsed.join('.') : null;
+      const block = (kind) => {
         const errorI18n = engine.update
-          ? { key: 'err.engineOld.update', vars: { version: r.version, min: engine.minVersion, update: engine.update } }
-          : { key: 'err.engineOld.noUpdate', vars: { version: r.version, min: engine.minVersion } };
-        return { ...r, ok: false, tooOld: true, error: `версия ${r.version}, нужна ${engine.minVersion}+${engine.update ? ` — обновите: ${engine.update}` : ''}`, errorI18n };
+          ? { key: 'err.engineOld.update', vars: { version: r.version, min, update: engine.update } }
+          : { key: 'err.engineOld.noUpdate', vars: { version: r.version, min } };
+        return {
+          ...r,
+          ok: false,
+          tooOld: true,
+          versionState: { level: 'blocked', kind, version: kind === 'old' ? normalized : null, min, update: engine.update ?? null },
+          error: `версия ${r.version}, нужна ${min}+${engine.update ? ` — обновите: ${engine.update}` : ''}`,
+          errorI18n,
+        };
+      };
+      if (min && !parsed) {
+        // strict-движок без разбираемой версии блокируем, как раньше; иначе — только предупреждение
+        return engine.strictVersion && policy !== 'warn' ? block('unknown') : { ...r, versionState: { level: 'warn', kind: 'unknown', version: null, min } };
+      }
+      if (min && parsed && !versionAtLeast(parsed, min)) {
+        return policy === 'warn'
+          ? { ...r, versionState: { level: 'warn', kind: 'old', version: normalized, min, update: engine.update ?? null } }
+          : block('old');
+      }
+      if (tested && parsed && versionAtLeast(parsed, tested) && !versionAtLeast(tested, parsed)) {
+        return { ...r, versionState: { level: 'warn', kind: 'newer', version: normalized, tested } };
       }
       return r;
     }),

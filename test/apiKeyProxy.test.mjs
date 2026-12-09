@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { after, before, test } from 'node:test';
-import { API_KEY_PROXY_PATH, PROVIDERS, createApiKeyProxy, proxyBlockedEngineIds, proxyEnabled, proxySession, revokeProxyToken, setApiKeyProxy } from '../src/apiKeyProxy.mjs';
+import { API_KEY_PROXY_PATH, PROVIDERS, createApiKeyProxy, proxyBlockedEngineIds, proxyEnabled, proxySession, proxyUnsupportedEngineIds, revokeProxyToken, setApiKeyProxy } from '../src/apiKeyProxy.mjs';
 
 const calls = [];
 let upstream;
@@ -53,6 +53,8 @@ test('proxyEnabled и список заблокированных движков
   assert.deepEqual(proxyBlockedEngineIds({ ...env, XAI_API_KEY: 'real-xai' }), ['grok', 'opencode', 'copilot']);
   assert.deepEqual(proxyBlockedEngineIds({ API_KEY_PROXY: '1', ANTHROPIC_API_KEY: 'real-anthropic', OPENAI_API_KEY: 'real-openai', OPENROUTER_API_KEY: 'real-openrouter' }), ['gemini', 'agy', 'grok', 'opencode', 'copilot']);
   assert.deepEqual(proxyBlockedEngineIds({ API_KEY_PROXY: '0' }), []);
+  // движки, которые не умеют работать через прокси в принципе (не объявили proxyProvider)
+  assert.deepEqual(proxyUnsupportedEngineIds(), ['grok', 'opencode', 'copilot']);
 });
 
 test('Gemini: токен в окружении, реальный ключ только в upstream', async () => {

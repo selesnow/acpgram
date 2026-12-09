@@ -4,16 +4,21 @@ import { defuseTgTags, hBold, th } from './uiShared.mjs';
 
 /**
  * Экран /engine: текущий движок и кнопки выбора (eng:<id>). Текст — HTML.
- * @param {{engines: {id:string,label:string}[], current: string, defaultId: string, unavailable?: string[], needLogin?: string[], lang?: string}} o
- *   engines — доступные движки; unavailable — названия движков, которые не запустились на сервере
+ * @param {{engines: {id:string,label:string}[], current: string, defaultId: string, unavailable?: string[], versionBlocked?: string[], versionWarn?: string[], proxyUnavailable?: string[], needLogin?: string[], lang?: string}} o
+ *   engines — доступные движки; unavailable — названия движков, которые не запустились на сервере;
+ *   versionBlocked — пункты о слишком старой версии; versionWarn — о непроверенной версии;
+ *   proxyUnavailable — названия движков, недоступных из-за режима API_KEY_PROXY
  */
-export function engineMenu({ engines, current, defaultId, unavailable = [], needLogin = [], lang = DEFAULT_LANG }) {
+export function engineMenu({ engines, current, defaultId, unavailable = [], versionBlocked = [], versionWarn = [], proxyUnavailable = [], needLogin = [], lang = DEFAULT_LANG }) {
   const cur = engines.find((e) => e.id === current);
   const text = [
     th('engine.current', lang, { engine: hBold(cur?.label ?? current) }),
     '',
     `<i>${th('engine.pick', lang)}</i>`,
     ...(unavailable.length ? ['', th('engine.unavailable', lang, { list: unavailable.join(', ') })] : []),
+    ...(versionBlocked.length ? ['', th('engine.versionBlocked', lang, { list: versionBlocked.join(', ') })] : []),
+    ...(proxyUnavailable.length ? ['', th('engine.proxyUnavailable', lang, { list: proxyUnavailable.join(', ') })] : []),
+    ...(versionWarn.length ? ['', th('engine.versionWarn', lang, { list: versionWarn.join(', ') })] : []),
     ...(needLogin.length ? ['', th('engine.needLogin', lang, { list: engines.filter((e) => needLogin.includes(e.id)).map((e) => e.label).join(', ') })] : []),
   ].join('\n');
   return {

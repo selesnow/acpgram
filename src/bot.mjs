@@ -2,7 +2,7 @@
 // Доступ: главный администратор (ALLOWED_USER_ID) и сотрудники, которым он выдал доступ. Остальным бот не отвечает,
 // кроме запроса доступа администратору.
 import { closeApiKeyProxy, proxyBlockedEngineIds, proxyEnabled, startApiKeyProxy } from './apiKeyProxy.mjs';
-import { DEFAULT_ENGINE, ENGINES, agentEnv, checkEngines, isRequired, setAvailability, setSandboxBroken } from './engines.mjs';
+import { DEFAULT_ENGINE, ENGINES, agentEnv, checkEngines, isRequired, setAvailability, setSandboxBroken, versionPolicy } from './engines.mjs';
 import { SANDBOX, checkInSandbox, probeSandbox } from './sandbox.mjs';
 import { choiceName, effectiveSelection, killProbes, refreshCatalogs } from './access.mjs';
 import { cleanupAsks } from './asks.mjs';
@@ -41,6 +41,13 @@ import { clearPendingInput } from './pendingInput.mjs';
 import { cleanupLogs, logError } from './log.mjs';
 import { maybeNotifySafety } from './warnings.mjs';
 import { configureBotRouting, handleUpdate, setupCommands, sweepUpdateLimits } from './botRouting.mjs';
+
+/** Текст предупреждения о версии движка для журнала службы. */
+const versionWarnLog = (engine, s) => {
+  if (s.kind === 'old') return `${engine.label}: версия ${s.version ?? '?'} ниже требуемой ${s.min}+ — движок оставлен доступным (ENGINE_VERSION_POLICY=warn)`;
+  if (s.kind === 'unknown') return `${engine.label}: версия не определена — движок оставлен доступным (ENGINE_VERSION_POLICY=warn)`;
+  return `${engine.label}: версия ${s.version ?? '?'} новее проверенной ${s.tested ?? '?'} — возможны сбои`;
+};
 
 const UPLOADS_QUOTA_MB = positiveEnv('UPLOADS_QUOTA_MB', 0);
 const MIN_FREE_MB = positiveEnv('MIN_FREE_MB', 100);
@@ -226,10 +233,13 @@ async function main() {
   }
   const checks = await checkEngines();
   setAvailability(checks, blocked);
+  if (versionPolicy() === 'warn') log('ENGINE_VERSION_POLICY=warn: версии движков проверяются мягко — непроверенные остаются доступными с предупреждением');
   for (const r of checks) {
     const { engine: e, command } = r;
-    if (r.ok) log(`${e.label} ${r.version} | ${command}`);
-    else if (r.timeout) log(`⚠️ ${e.label} не ответил на ${e.versionArgs.join(' ')}: ${r.error} — продолжаем запуск`);
+    if (r.ok) {
+      log(`${e.label} ${r.version} | ${command}`);
+      if (r.versionState) log(`⚠️ ${versionWarnLog(e, r.versionState)}`);
+    } else if (r.timeout) log(`⚠️ ${e.label} не ответил на ${e.versionArgs.join(' ')}: ${r.error} — продолжаем запуск`);
     else if (isRequired(e)) {
       logError([
         `Не удалось запустить ${e.label} (${command}): ${r.errorI18n ? tc(r.errorI18n.key, r.errorI18n.vars) : r.error}`,

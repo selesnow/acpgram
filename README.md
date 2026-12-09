@@ -76,6 +76,8 @@ Check it yourself after installing: `npm audit signatures` verifies the registry
 
 Only the default engine (`DEFAULT_ENGINE`, Gemini CLI unless set) is required; the others are optional — engines that are not installed are simply not offered. Grok cannot be used as `DEFAULT_ENGINE`: it is available only through `/engine` when the admin grants it to teammates.
 
+**CLI version checks.** By default an engine older than its minimum version is not offered, and `/engine` shows the reason: the current version, the required one and the update command. An engine newer than the tested version works but is marked with a warning. The check can be relaxed with `ENGINE_VERSION_POLICY=warn` (keep a mismatched version available with a warning) and `<ID>_MIN_VERSION` (e.g. `QWEN_MIN_VERSION=0.28.0`) — see the variables table.
+
 ## Quick start
 
 You need at least one engine from the table above and a Telegram bot token from [@BotFather](https://t.me/BotFather) (Bot API 10.1+ — rich messages and drafts).
@@ -306,7 +308,7 @@ What the sandbox does not do:
 - it does not hide the engine's API keys unless `API_KEY_PROXY=1` is enabled: they are passed to the agent in its environment and a teammate can ask to see them — set a spending limit on the key at the provider;
 - it does not limit disk, memory or CPU.
 
-With `API_KEY_PROXY=1` the bot starts a local proxy on `127.0.0.1` and the agent receives a short-lived token instead of the real key. Gemini CLI, Claude Code, Antigravity CLI, Codex and Qwen Code are supported; Grok, OpenCode and Copilot are unavailable in this mode. If the proxy fails to start, the bot does not start — there is no direct provider request with the real key. Qwen Code settings also point to the proxy.
+With `API_KEY_PROXY=1` the bot starts a local proxy on `127.0.0.1` and the agent receives a short-lived token instead of the real key. Gemini CLI, Claude Code, Antigravity CLI, Codex and Qwen Code are supported; Grok, OpenCode and Copilot are unavailable in this mode (the `/engine` screen lists them with a note that they do not support the API key proxy). If the proxy fails to start, the bot does not start — there is no direct provider request with the real key. Qwen Code settings also point to the proxy.
 
 > Without the sandbox an agent mode limits what the agent does, but does **not isolate** it: the agent runs with the rights of the account the bot runs under. The project folder is where it starts, not a jail. All users share the API keys and quotas. The agent process does not get the bot token, and of the API keys only those of its own engine (Claude Code — `ANTHROPIC_API_KEY`, Codex — `OPENAI_API_KEY`, Gemini CLI and Antigravity — the Google keys, Grok — `XAI_API_KEY`, GitHub Copilot CLI — `COPILOT_GITHUB_TOKEN`, OpenCode — all of them), but the agent can still read files on disk, including the bot's `.env`. Give the "Full" level (Claude Code `bypassPermissions`) deliberately.
 
@@ -330,6 +332,8 @@ With `API_KEY_PROXY=1` the bot starts a local proxy on `127.0.0.1` and the agent
 | `GIT_COMMAND` | no | path to `git` if it is not in `PATH` |
 | `USER_WORKSPACES` | no | `1` — personal workspaces: each teammate chooses projects only inside their own folder `<root>/<Telegram ID>`, the administrator sees the whole root. Requires `PROJECTS_ROOT`; the bot does not start without it |
 | `DEFAULT_ENGINE` | no | `gemini` (default), `claude`, `agy`, `codex`, `opencode`, `qwen` or `copilot`. Grok cannot be set here: it is available only through `/engine`. The bot does not start if this engine is not installed |
+| `ENGINE_VERSION_POLICY` | no | `warn` — do not block an engine with an old or unparseable version, keep it available with a warning in `/engine`; without it such an engine is unavailable |
+| `<ENGINE>_MIN_VERSION` | no | minimum version for a specific engine instead of the pinned one: `QWEN_MIN_VERSION`, `GROK_MIN_VERSION`, `COPILOT_MIN_VERSION`, `AGY_MIN_VERSION` |
 | `DEFAULT_LANG` | no | bot language when the user's Telegram language is not `ru`, `uk` or `en`: `en` (default), `ru` or `uk`. Each user can change it with `/language` |
 | `ACPGRAM_LANG` | no | language of the `acpgram` terminal commands: `ru`, `uk` or `en`. Usually not needed: the language comes from the system (for Docker and CI, where the system has none) |
 | `GEMINI_API_KEY` | no | Gemini API key, passed to the agent through the bot's environment |

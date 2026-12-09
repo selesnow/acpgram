@@ -39,6 +39,8 @@ export default defineEngine({
   defaultAllowed: true,
   defaultOrder: 8,
   minVersion: COPILOT_VERSION,
+  // версия, на которой проверена интеграция; более новая — доступна с предупреждением
+  testedVersion: COPILOT_VERSION,
   strictVersion: true,
   update: `npm i -g @github/copilot@${COPILOT_VERSION}`,
   configDirs: ['.copilot'],
