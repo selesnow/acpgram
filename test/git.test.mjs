@@ -305,7 +305,7 @@ test('/git: подключение аккаунта — токен не уход
   assert.equal(await U.onGitInput(ann, 'обычный запрос'), false);
   await U.onGitCallback(ann, press(ANN, 'gt:c:github'));
   assert.equal(ann.pendingInput.kind, 'gitToken');
-  assert.ok(texts(take()).includes('https://github.com/settings/tokens'));
+  assert.match(texts(take()), /^.*https:\/\/github\.com\/settings\/tokens.*$/m);
 
   assert.equal(await U.onGitInput(ann, 'это не токен', { messageId: 60 }), true);
   let calls = take();
