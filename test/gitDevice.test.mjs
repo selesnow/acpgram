@@ -27,14 +27,15 @@ const json = (data, status = 200) => ({ ok: status < 400, status, json: async ()
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   const body = typeof init.body === 'string' ? JSON.parse(init.body) : null;
-  if (u.includes('github.com')) {
+  const host = new URL(u).hostname;
+  if (host === 'github.com' || host === 'api.github.com') {
     calls.push([u, body, init.headers?.authorization ?? null]);
     if (u.endsWith('/login/device/code')) return json({ device_code: 'DEV-1', user_code: 'ABCD-1234', verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 5 });
     if (u.endsWith('/login/oauth/access_token')) return json(service.polls.length > 1 ? service.polls.shift() : service.polls[0]);
     if (u.endsWith('/user')) return json({ login: 'ann-dev', name: 'Ann Dev', email: null, id: 42 });
     return json({ message: 'Not Found' }, 404);
   }
-  if (u.includes('gitlab.com')) {
+  if (new URL(u).hostname === 'gitlab.com') {
     calls.push([u, body, init.headers?.authorization ?? null]);
     if (u.endsWith('/oauth/authorize_device')) return json({ device_code: 'GL-DEV', user_code: 'WXYZ9876', verification_uri: 'https://gitlab.com/oauth/device', verification_uri_complete: 'https://gitlab.com/oauth/device?user_code=WXYZ9876', expires_in: 300, interval: 5 });
     if (u.endsWith('/oauth/token')) return json(service.gitlabGrant, service.gitlabGrant.error ? 400 : 200);

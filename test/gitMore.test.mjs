@@ -43,8 +43,8 @@ const realFetch = globalThis.fetch;
 const json = (data, status = 200) => ({ ok: status < 400, status, json: async () => data, headers: { get: () => null } });
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
-  if (u.startsWith('https://api.github.com')) {
-    const path = u.slice('https://api.github.com'.length);
+  if (new URL(u).hostname === 'api.github.com') {
+    const path = new URL(u).pathname + new URL(u).search;
     const method = init.method ?? 'GET';
     const body = init.body ? JSON.parse(init.body) : null;
     apiLog.push([method, path, body]);

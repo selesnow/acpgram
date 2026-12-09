@@ -37,7 +37,7 @@ const mrCalls = [];
 const apiHeaders = { get: (name) => (String(name).toLowerCase() === 'x-oauth-scopes' ? 'repo, workflow' : null) };
 globalThis.fetch = async (url) => {
   const u = String(url);
-  if (u.includes('api.github.com')) {
+  if (new URL(u).hostname === 'api.github.com') {
     mrCalls.push(u);
     if (/\/pulls\?/.test(u)) {
       return {

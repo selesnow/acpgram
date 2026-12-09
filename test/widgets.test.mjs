@@ -8,7 +8,7 @@ const TEXTS = { cur: 'Модель', auto: 'Авто', free: 'Бесплатны
 
 /** Минимальная страница: элементы по id, кнопки с onclick, replaceChildren / append; запросы виджета собираются в requests. */
 function run(html, { chatData = null, answer = () => ({ t: 'ok' }) } = {}) {
-  const script = /<script>([\s\S]*)<\/script>/.exec(html)[1];
+  const script = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
   const make = (tag) => ({ tag, className: '', textContent: '', children: [], disabled: false, onclick: null, append(...c) { this.children.push(...c); }, replaceChildren(...c) { this.children = c; } });
   const byId = new Map();
   const document = { getElementById: (id) => byId.get(id) ?? byId.set(id, make('div')).get(id), createElement: make };

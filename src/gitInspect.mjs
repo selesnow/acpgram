@@ -1,7 +1,8 @@
 // Git: что изменилось и какие есть ветки — для экранов «Изменения» и «Ветки» в /git.
 // Только чтение репозитория, кроме переключения и создания ветки. Команды запускает runGit (git.mjs) — с теми же
 // безопасными настройками и, при включённой песочнице, внутри неё.
-import { lstat, readFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { assertPlainConfig, GitError, runGit } from './git.mjs';
 import { samePath } from './projects.mjs';
@@ -59,9 +60,15 @@ export function parseNumstat(text) {
 async function countLines(file) {
   try {
     // файл лежит в папке, куда пишет агент: ссылку не читаем (она может вести на любой файл сервера)
-    const st = await lstat(file);
-    if (!st.isFile() || st.size > COUNT_MAX_BYTES) return null;
-    const buf = await readFile(file);
+    const fh = await open(file, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+    let buf;
+    try {
+      const st = await fh.stat();
+      if (!st.isFile() || st.size > COUNT_MAX_BYTES) return null;
+      buf = await fh.readFile();
+    } finally {
+      await fh.close();
+    }
     if (buf.includes(0)) return null;
     if (!buf.length) return 0;
     let n = 0;

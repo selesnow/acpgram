@@ -44,7 +44,7 @@ const realFetch = globalThis.fetch;
 const json = (data, headers = {}) => ({ ok: true, status: 200, json: async () => data, headers: { get: (k) => headers[k.toLowerCase()] ?? null } });
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
-  if (u.includes('api.github.com')) {
+  if (new URL(u).hostname === 'api.github.com') {
     apiCalls.push(u);
     if (![TOKEN, REFRESHED].includes(init.headers?.authorization?.replace(/^Bearer /, ''))) return { ok: false, status: 401, json: async () => ({}), headers: { get: () => null } };
     if (u.endsWith('/user')) return json({ login: 'ann-dev', name: 'Ann Dev', email: null, id: 42 }, { 'x-oauth-scopes': 'repo, workflow', 'github-authentication-token-expiration': '2027-03-01 00:00:00 UTC' });
@@ -305,7 +305,7 @@ test('/git: подключение аккаунта — токен не уход
   assert.equal(await U.onGitInput(ann, 'обычный запрос'), false);
   await U.onGitCallback(ann, press(ANN, 'gt:c:github'));
   assert.equal(ann.pendingInput.kind, 'gitToken');
-  assert.match(texts(take()), /github\.com\/settings\/tokens/);
+  assert.ok(texts(take()).includes('https://github.com/settings/tokens'));
 
   assert.equal(await U.onGitInput(ann, 'это не токен', { messageId: 60 }), true);
   let calls = take();

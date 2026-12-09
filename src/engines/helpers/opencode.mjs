@@ -4,7 +4,7 @@
 // а в plan запрещены только правки (bash остаётся) — поэтому конфиг передаётся всегда, на любом уровне.
 // deny — инструмент вообще не доступен модели; ask — запрос разрешения кнопками в Telegram.
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -131,9 +131,14 @@ export function opencodeKeysToAsk(asked = []) {
 export function opencodeAuthSig(env = process.env) {
   try {
     const file = join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'opencode', 'auth.json');
-    const info = statSync(file);
-    const keys = Object.keys(JSON.parse(readFileSync(file, 'utf8'))).sort();
-    return createHash('sha256').update(`${info.mtimeMs}:${info.size}:${keys.join(',')}`).digest('hex').slice(0, 12);
+    const fd = openSync(file, 'r');
+    try {
+      const info = fstatSync(fd);
+      const keys = Object.keys(JSON.parse(readFileSync(fd, 'utf8'))).sort();
+      return createHash('sha256').update(`${info.mtimeMs}:${info.size}:${keys.join(',')}`).digest('hex').slice(0, 12);
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return 'none';
   }

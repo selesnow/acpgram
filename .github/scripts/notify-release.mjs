@@ -62,10 +62,20 @@ export function buildPayload(locale, version, bullets, chatId) {
   };
 }
 
+function stripTags(text) {
+  let out = text;
+  let prev;
+  do {
+    prev = out;
+    out = out.replace(/<[^<>]*>/g, '');
+  } while (out !== prev);
+  return out;
+}
+
 export function buildFacebookMessage(locale, version, bullets) {
   const text = LOCALES[locale];
   if (!text) throw new Error(`Unknown locale: ${locale}`);
-  const plain = bullets.map((b) => b.replace(/<[^>]+>/g, ''));
+  const plain = bullets.map(stripTags);
   return [
     `AcpGram ${version}`,
     '',
