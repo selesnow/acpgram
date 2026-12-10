@@ -58,7 +58,7 @@ export function startView({ level, project, engine, model, isAdmin, note, topics
     ...(topics ? [cmd('topics')] : []),
     cmd('language'),
     cmd('keyboard'),
-    ...(isAdmin ? [cmd('users'), cmd('active'), cmd('invite'), cmd('usage')] : []),
+    ...(isAdmin ? [cmd('users'), cmd('active'), cmd('invite'), cmd('usage'), cmd('settings')] : []),
   ];
   const row = (items) => `<tg-button-row>${items.join('')}</tg-button-row>`;
   const rows = [
@@ -72,7 +72,10 @@ export function startView({ level, project, engine, model, isAdmin, note, topics
       ...(topics ? [button(t(topics === 'on' ? 'start.btn.topicsOn' : 'start.btn.topicsOff', lang), 'ui:topics')] : []),
     ]),
   ];
-  if (isAdmin) rows.push(row([button(t('start.btn.users', lang), 'ui:users'), button(t('start.btn.invite', lang), 'ui:invite'), button(t('start.btn.active', lang), 'ui:active')]));
+  if (isAdmin) {
+    rows.push(row([button(t('start.btn.users', lang), 'ui:users'), button(t('start.btn.invite', lang), 'ui:invite'), button(t('start.btn.active', lang), 'ui:active')]));
+    rows.push(row([button(t('start.btn.settings', lang), 'ui:settings')]));
+  }
   return [
     t('start.title', lang),
     t('start.intro', lang, { engine: escHtml(engine) }),

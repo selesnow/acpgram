@@ -117,7 +117,7 @@ export const COMMANDS = [
   { name: 'users', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/users') },
   { name: 'invite', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/invite') },
   { name: 'usage', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/usage') },
-  { name: 'settings', admin: true, menu: (_d, admin) => admin, run: (d, st) => d.handleSettings(st) },
+  { name: 'settings', admin: true, menu: (_d, admin) => admin, button: true, run: (d, st) => d.handleSettings(st) },
   { name: 'project', menu: true, button: true, run: (d, st, arg) => d.handleProject(st, arg) },
   { name: 'files', menu: true, button: true, run: (d, st) => d.handleFiles(st) },
   { name: 'git', menu: true, button: true, run: (d, st) => d.handleGit(st) },

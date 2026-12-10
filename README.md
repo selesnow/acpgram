@@ -208,6 +208,7 @@ In the container the agent sees only the mounted projects folder (`PROJECTS_DIR`
 | `/active` | admin | active sessions with buttons to end them |
 | `/invite` | admin | one-time invite link (24 h) and invite-from-contacts button (up to 10 via `t.me/botinvite`) |
 | `/usage` | admin | usage: requests, tokens and cost by user for 24 hours, 7 and 30 days |
+| `/settings` | admin | bot settings in `.env`: limits, access and sandbox, engines, language, Git, key status; change, undo and restart the bot with a button |
 
 ## Access levels
 
@@ -403,6 +404,10 @@ src/
   turn.mjs        one request: streaming draft, work log, permissions, final answer
   state.mjs       per-user state: agent process, engine, project, limits, idle reaper
   admin.mjs       invites, access requests, /users, /active
+  settingsSchema.mjs settings editable from /settings: types, limits, defaults, secrets
+  settingsStore.mjs writes settings to .env with a backup, undo and restart (marker for main.mjs)
+  settingsUi.mjs  /settings: sections, setting cards, number input, restart screen
+  configRestart.mjs bot restart via exit code 75 and rollback to the previous .env if it did not start
   projects.mjs    project paths (inside the root or anywhere), recent projects, search
   *Ui.mjs         /project, /files, /git, /sessions, /engine, /model screens
   git*.mjs        git commands run by the bot, GitHub / GitLab clients, accounts and what the agent gets from them

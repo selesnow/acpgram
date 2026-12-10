@@ -2,6 +2,12 @@
 // Домен словаря: /settings — настройки бота в Telegram (только администратор)
 export const messages_settings = {
   'menu.settings': { en: 'Bot settings (administrator)', ru: 'Настройки бота (администратор)', uk: 'Налаштування бота (адміністратор)' },
+  'start.btn.settings': { en: '⚙️ Settings', ru: '⚙️ Настройки', uk: '⚙️ Налаштування' },
+  'help.settings': {
+    en: '/settings — bot settings: limits, access, engines, language, Git, keys (restart applies changes)',
+    ru: '/settings — настройки бота: лимиты, доступ, движки, язык, Git, ключи (изменения применяет перезапуск)',
+    uk: '/settings — налаштування бота: ліміти, доступ, рушії, мова, Git, ключі (зміни застосовує перезапуск)',
+  },
   'cfg.title': { en: '⚙️ Bot settings', ru: '⚙️ Настройки бота', uk: '⚙️ Налаштування бота' },
   'cfg.hint': {
     en: 'Changes are saved to the .env file and take effect after the bot restarts.',

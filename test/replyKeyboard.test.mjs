@@ -29,13 +29,14 @@ test('replyKeyboard: четыре базовых ряда, one_time_keyboard и 
   assert.deepEqual(removeReplyKeyboard(), { remove_keyboard: true });
 });
 
-test('replyKeyboard: переключатель тем в 4-м ряду, кнопка /new зависит от topics === on, админские — 2x2', () => {
+test('replyKeyboard: переключатель тем в 4-м ряду, кнопка /new зависит от topics === on, админские — 2x2 и настройки', () => {
   const off = replyKeyboard('ru', { admin: true, topics: 'off' });
-  assert.deepEqual(off.keyboard.map((row) => row.length), [3, 3, 3, 3, 2, 2]);
+  assert.deepEqual(off.keyboard.map((row) => row.length), [3, 3, 3, 3, 2, 2, 1]);
   assert.equal(off.keyboard[2][0].text, t('start.btn.new', 'ru'), 'при topics: off кнопка /new — Новая сессия');
   assert.equal(off.keyboard[3][2].text, t('start.btn.topicsOff', 'ru'));
   assert.deepEqual(off.keyboard[4].map((b) => b.text), [t('start.btn.users', 'ru'), t('start.btn.active', 'ru')]);
   assert.deepEqual(off.keyboard[5].map((b) => b.text), [t('start.btn.invite', 'ru'), t('reply.usage', 'ru')]);
+  assert.deepEqual(off.keyboard[6].map((b) => b.text), [t('start.btn.settings', 'ru')]);
 
   const on = replyKeyboard('ru', { admin: false, topics: 'on' });
   assert.deepEqual(on.keyboard.map((row) => row.length), [3, 3, 3, 3]);
@@ -64,6 +65,7 @@ test('replyCommandOf: узнаёт любую кнопку на любом по�
     'start.btn.active': 'active',
     'start.btn.invite': 'invite',
     'reply.usage': 'usage',
+    'start.btn.settings': 'settings',
   };
   for (const lang of LANGS) {
     for (const [key, name] of Object.entries(commands)) {

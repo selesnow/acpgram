@@ -113,9 +113,11 @@ test('startView: кнопки и команды; для администрато
   assert.ok(user.includes('data="ui:close"') && user.includes('/close'));
   assert.ok(user.includes('data="ui:language"') && user.includes('/language'), 'кнопка и команда языка');
   assert.ok(!user.includes('ui:users') && !user.includes('/invite') && !user.includes('ui:active'));
+  assert.ok(!user.includes('ui:settings') && !user.includes('/settings'), 'настройки — только у администратора');
   assert.ok(user.includes('<footer>Запросы журналируются</footer>'));
   const admin = startView({ level: 'Администратор', project: 'C:\\scripts (корень)', isAdmin: true, ...RU });
   assert.ok(admin.includes('data="ui:users"') && admin.includes('/invite') && admin.includes('data="ui:active"') && admin.includes('/active'));
+  assert.ok(admin.includes('data="ui:settings"') && admin.includes('/settings'), 'кнопка и справка по настройкам');
   // английский по умолчанию: подписи и команды на английском
   const en = startView({ level: 'Read-only', project: 'p', engine: 'Claude Code', isAdmin: false });
   assert.ok(en.includes('**🤖 Engine:** Claude Code') && en.includes('data="ui:engine"') && en.includes('/engine — choose the engine'), en);

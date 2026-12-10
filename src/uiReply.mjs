@@ -15,6 +15,7 @@ const LABELS = {
   active: 'start.btn.active',
   invite: 'start.btn.invite',
   usage: 'reply.usage',
+  settings: 'start.btn.settings',
   help: 'reply.help',
 };
 
@@ -28,6 +29,7 @@ const LAYOUT = [
 const ADMIN_ROWS = [
   ['users', 'active'],
   ['invite', 'usage'],
+  ['settings'],
 ];
 
 const LEGACY_LABELS = [['close', 'start.btn.close']];
