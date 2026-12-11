@@ -109,6 +109,32 @@ export function setNeedsLogin(id, on) {
 /** Движок запускается, но не авторизован: выбор не блокируется, пользователю показывается предупреждение. */
 export const needsLogin = (id) => loginNeeded.has(id);
 
+// ---- откат с API-ключа на локальный вход (OAuth / подписка) при ошибке авторизации ----
+const loginAuthPreferred = new Set();
+
+/** Движок переведён в режим входа по учётной записи (API-ключи этого движка не передаются в процесс). */
+export const preferLoginAuth = (id) => loginAuthPreferred.has(id);
+
+/** Включает или сбрасывает откат движка на локальный вход. */
+export function setPreferLoginAuth(id, on) {
+  if (on) loginAuthPreferred.add(id);
+  else loginAuthPreferred.delete(id);
+}
+
+/**
+ * Можно ли после ошибки авторизации по API-ключу переключить движок на локальный вход:
+ * прокси ключей выключен, откат ещё не включён, ключ движка реально задан в окружении, и адаптер подтверждает наличие входа.
+ */
+export function canAuthFallback(engine, env = process.env) {
+  if (!engine || typeof engine.canFallbackToLogin !== 'function') return false;
+  if (proxyMode(env) || preferLoginAuth(engine.id)) return false;
+  const own = engine.apiKeys?.length ? new Set(engine.apiKeys.map((k) => k.toUpperCase())) : null;
+  if (!own) return false;
+  const hasKey = Object.entries(env ?? {}).some(([name, value]) => own.has(name.toUpperCase()) && Boolean(String(value ?? '').trim()));
+  if (!hasKey) return false;
+  return Boolean(engine.canFallbackToLogin(env));
+}
+
 /**
  * Движок, в котором работает пользователь: его выбор, если такой движок есть и доступен, иначе движок по умолчанию.
  * @param {string|null|undefined} preferred
@@ -297,12 +323,13 @@ export function agentEnv(engine, env = process.env) {
   const hide = envList(env.AGENT_ENV_HIDE);
   const pass = envList(env.AGENT_ENV_PASS);
   const proxy = proxyMode(env);
+  const dropOwn = !proxy && preferLoginAuth(engine.id);
   const out = {};
   for (const [name, value] of Object.entries(env)) {
     const key = name.toUpperCase();
     if (BOT_ONLY_ENV.has(key) || hidden.has(key) || hide.has(key) || key === 'AGENT_ENV_HIDE' || key === 'AGENT_ENV_PASS') continue;
     const provider = PROVIDER_KEYS.has(key);
-    if (provider && (proxy || (own && !own.has(key)))) continue;
+    if (provider && (proxy || (own && (!own.has(key) || dropOwn)))) continue;
     if (!provider && !pass.has(key) && SECRET_ENV.test(key)) continue;
     out[name] = value;
   }

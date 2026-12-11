@@ -18,6 +18,7 @@ const OPTIONAL_STRINGS = ['installKey', 'chatNoteKey', 'authNoteKey', 'levelI18n
 const HOOK_FUNCTIONS = [
   'launch', 'processArgs', 'processEnv', 'sessionParams', 'permanentOption', 'optionMode',
   'toolDescription', 'formatError', 'modelFilter', 'proxyProvider', 'proxyEnv', 'authStatus', 'catalogEnvSig',
+  'canFallbackToLogin',
 ];
 
 /** @returns {never} */

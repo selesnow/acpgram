@@ -1,4 +1,17 @@
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { defineEngine, envMode } from '../contract.mjs';
+
+/** Проверяет наличие непустого файла OAuth-входа Claude Code (~/.claude/.credentials.json). */
+function hasClaudeLogin(env = process.env) {
+  const dir = String(env?.CLAUDE_CONFIG_DIR ?? '').trim() || join(String(env?.USERPROFILE || env?.HOME || homedir()), '.claude');
+  try {
+    return statSync(join(dir, '.credentials.json')).size > 2;
+  } catch {
+    return false;
+  }
+}
 
 /** Имя инструмента по умолчанию: метаданные Claude Code, имя или вид действия. */
 const genericToolName = (u) => u._meta?.claudeCode?.toolName || u.name || u.kind || u.toolCallId || 'tool';
@@ -29,6 +42,7 @@ export default defineEngine({
   install: 'npm i -g @agentclientprotocol/claude-agent-acp',
   defaultOrder: 2,
   proxyProvider: () => 'anthropic',
+  canFallbackToLogin: (env) => hasClaudeLogin(env),
   configDirs: ['.claude'],
   setup: { keys: [{ name: 'ANTHROPIC_API_KEY', hintKey: 'setup.keyClaude' }] },
   // «Полный» — без подтверждений вообще (bypassPermissions); по умолчанию мост стартует в режиме auto, поэтому режим задаём всегда

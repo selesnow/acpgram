@@ -2,11 +2,11 @@ import { mkdirSync } from 'node:fs';
 import { ASK_NOTE } from './asks.mjs';
 import { ModelAccessError, choiceName, getCatalog, syncSelection } from './access.mjs';
 import { dbg, log } from './ctx.mjs';
-import { parseUsage } from './engines.mjs';
+import { canAuthFallback, isAuthError, parseUsage, setPreferLoginAuth } from './engines.mjs';
 import { errText, grokError, t } from './i18n.mjs';
 import { SECRETS_NOTE, buildPromptBlocks, generatedFileNote, outboxDir } from './files.mjs';
 import { gitNote } from './gitAccess.mjs';
-import { ClosedError, LimitError, ProjectError, ensureAgent, errorRootOf, topicsOn } from './state.mjs';
+import { ClosedError, LimitError, ProjectError, endAgent, ensureAgent, errorRootOf, topicsOn } from './state.mjs';
 import { TITLE_NOTE, TOPIC_NOTE } from './topics.mjs';
 
 const OUTBOX_NOTE_EVERY = 10;
@@ -34,22 +34,35 @@ export async function callAgent({ st, text, files, quote, lang, naming, stream, 
   let agent = null;
   try {
     await stream.pushDraft();
-    if (st.suppress) throw new ClosedError();
-    const a = (agent = await ensureAgent(st));
-    await syncSelection(st.userId, a);
-    beginRequest(a.dbSessionId);
-    const outbox = outboxDir(st.userId);
-    mkdirSync(outbox, { recursive: true });
-    const noteNow = (a.promptCount ?? 0) % OUTBOX_NOTE_EVERY === 0;
-    a.promptCount = (a.promptCount ?? 0) + 1;
-    const notes = [ASK_NOTE, SECRETS_NOTE, gitNote(st.userId)];
-    if (a.engine.generatedFiles) notes.push(generatedFileNote(outbox));
-    if (topicsOn(st.userId)) notes.push(TOPIC_NOTE);
-    const blocks = buildPromptBlocks({ text, files, caps: a.caps, outbox: noteNow ? outbox : null, quote, notes: noteNow ? notes.filter(Boolean) : [] });
-    if (naming) blocks.push({ type: 'text', text: TITLE_NOTE });
-    const res = await a.prompt(blocks);
-    stopReason = res.stopReason;
-    usage = turnUsage(a, res, stream.lastUsage);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (st.suppress) throw new ClosedError();
+      const a = (agent = await ensureAgent(st));
+      await syncSelection(st.userId, a);
+      if (!getRequestId()) beginRequest(a.dbSessionId);
+      const outbox = outboxDir(st.userId);
+      mkdirSync(outbox, { recursive: true });
+      const noteNow = (a.promptCount ?? 0) % OUTBOX_NOTE_EVERY === 0;
+      a.promptCount = (a.promptCount ?? 0) + 1;
+      const notes = [ASK_NOTE, SECRETS_NOTE, gitNote(st.userId)];
+      if (a.engine.generatedFiles) notes.push(generatedFileNote(outbox));
+      if (topicsOn(st.userId)) notes.push(TOPIC_NOTE);
+      const blocks = buildPromptBlocks({ text, files, caps: a.caps, outbox: noteNow ? outbox : null, quote, notes: noteNow ? notes.filter(Boolean) : [] });
+      if (naming) blocks.push({ type: 'text', text: TITLE_NOTE });
+      try {
+        const res = await a.prompt(blocks);
+        stopReason = res.stopReason;
+        usage = turnUsage(a, res, stream.lastUsage);
+        break;
+      } catch (e) {
+        if (attempt === 0 && isAuthError(e) && canAuthFallback(a.engine)) {
+          setPreferLoginAuth(a.engine.id, true);
+          log(`⚠️ ${a.engine.label}: ошибка авторизации по API-ключу, переключение на вход по учётной записи | пользователь`, st.userId);
+          endAgent(st, 'auth-fallback');
+          continue;
+        }
+        throw e;
+      }
+    }
   } catch (e) {
     const shown = grokError(e, agent?.engine);
     error = shown.message;
