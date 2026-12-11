@@ -57,6 +57,8 @@ export async function callAgent({ st, text, files, quote, lang, naming, stream, 
         if (attempt === 0 && isAuthError(e) && canAuthFallback(a.engine)) {
           setPreferLoginAuth(a.engine.id, true);
           log(`⚠️ ${a.engine.label}: ошибка авторизации по API-ключу, переключение на вход по учётной записи | пользователь`, st.userId);
+          stream.answer = '';
+          stream.lastUsage = null;
           endAgent(st, 'auth-fallback');
           continue;
         }
