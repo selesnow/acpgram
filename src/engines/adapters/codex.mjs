@@ -1,5 +1,9 @@
 import { defineEngine, envMode } from '../contract.mjs';
 import { anyKey, hasCodexLogin } from '../helpers/auth.mjs';
+import { ensurePersonalDir, personalDir, removePersonalFiles } from '../helpers/personal.mjs';
+
+/** Каталог настроек и входа Codex сотрудника (CODEX_HOME). */
+const codexHomeEnv = (who) => ({ CODEX_HOME: ensurePersonalDir(who?.userId, '.codex') });
 
 /** Имя инструмента по умолчанию: метаданные Claude Code, имя или вид действия. */
 const genericToolName = (u) => u._meta?.claudeCode?.toolName || u.name || u.kind || u.toolCallId || 'tool';
@@ -32,6 +36,13 @@ export default defineEngine({
   clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { url: {} } },
   reverseRequests: { 'elicitation/create': 'onElicitation' },
   loginFromBot: { acp: 'chat-gpt-device-code', admin: true },
+  // Личный вход: у сотрудника свой CODEX_HOME, вход ChatGPT (тот же ACP-способ) сохраняет сам Codex в его auth.json.
+  personal: {
+    env: codexHomeEnv,
+    status: (who) => (hasCodexLogin({ CODEX_HOME: personalDir(who?.userId, '.codex') }) ? 'login' : 'unknown'),
+    login: { acp: 'chat-gpt-device-code' },
+    logout: (who) => removePersonalFiles(personalDir(who?.userId, '.codex'), ['auth.json']),
+  },
   configDirs: ['.codex'],
   setup: { keys: [{ name: 'OPENAI_API_KEY', hintKey: 'setup.keyCodex' }] },
   // «Полный» — доступ ко всему без подтверждений; «workspace-write» — правки в рабочей папке, остальное по запросу

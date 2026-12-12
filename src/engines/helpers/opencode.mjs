@@ -4,7 +4,7 @@
 // а в plan запрещены только правки (bash остаётся) — поэтому конфиг передаётся всегда, на любом уровне.
 // deny — инструмент вообще не доступен модели; ask — запрос разрешения кнопками в Telegram.
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DATA_DIR } from '../../app.mjs';
@@ -140,6 +140,35 @@ export const opencodeLoginMarker = (base = DATA_DIR) => join(base, 'opencode', '
 /** Есть ли сохранённый вход OpenCode: по auth.json старых версий или по отметке бота. */
 export const opencodeHasLogin = (env = process.env, base = DATA_DIR) =>
   nonEmptyFile(opencodeAuthPath(env)) || existsSync(opencodeLoginMarker(base));
+
+/**
+ * Личные каталоги OpenCode сотрудника: стандартные XDG-пути внутри его домашней папки data/homes/<id>. Так вход и
+ * настройки лежат там же, где их ищет агент в песочнице (HOME сотрудника), а у процесса без песочницы XDG_* указывают
+ * на ту же папку.
+ */
+export function opencodePersonalDirs(userId, base = DATA_DIR) {
+  const home = join(base, 'homes', String(userId ?? 0));
+  return {
+    XDG_DATA_HOME: join(home, '.local', 'share'),
+    XDG_CACHE_HOME: join(home, '.cache'),
+    XDG_STATE_HOME: join(home, '.local', 'state'),
+    XDG_CONFIG_HOME: join(home, '.config'),
+  };
+}
+
+/** Окружение процесса OpenCode сотрудника на личном входе (каталоги создаются). */
+export function opencodePersonalEnv(who = {}, base = DATA_DIR) {
+  const dirs = opencodePersonalDirs(who?.userId, base);
+  for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dirs;
+}
+
+/** Отметка «вход из бота выполнен» у сотрудника: рядом с данными его OpenCode (выход удаляет её вместе с ними). */
+export const opencodePersonalMarker = (userId, base = DATA_DIR) => join(opencodePersonalDirs(userId, base).XDG_DATA_HOME, 'opencode', 'acpgram-login.ok');
+
+/** Есть ли у сотрудника сохранённый вход OpenCode (auth.json или отметка бота). */
+export const opencodePersonalHasLogin = (userId, base = DATA_DIR) =>
+  nonEmptyFile(opencodeAuthPath(opencodePersonalDirs(userId, base))) || existsSync(opencodePersonalMarker(userId, base));
 
 /** Отпечаток входа для обновления каталога моделей после `/login` (время отметки; 'none' — входа не было). */
 export function opencodeLoginSig(base = DATA_DIR) {

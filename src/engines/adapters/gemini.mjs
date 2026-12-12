@@ -1,5 +1,6 @@
 import { defineEngine, envMode } from '../contract.mjs';
 import { anyKey, googleCloud, hasGeminiLogin } from '../helpers/auth.mjs';
+import { ensurePersonalDir, personalKeyStatus, removePersonalDir } from '../helpers/personal.mjs';
 
 const GOOGLE_KEYS = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'];
 
@@ -31,6 +32,19 @@ export default defineEngine({
   // вход Google (oauth_creds.json): при отказе ключа повтор без ключа
   canFallbackToLogin: (env) => hasGeminiLogin(env),
   authStatus: (_who, env = process.env) => (googleCloud(env) ? 'cloud' : anyKey(env, GOOGLE_KEYS) ? 'apiKey' : hasGeminiLogin(env) ? 'login' : 'unknown'),
+  // Личный режим — свой ключ Gemini API: вход Google в Gemini CLI идёт через браузер на машине с CLI, из бота его не
+  // выполнить. Каталог GEMINI_CLI_HOME у сотрудника свой, поэтому вход Google и настройки администратора (~/.gemini)
+  // процессу сотрудника недоступны, а способ входа по ключу выбирает бот (auth ниже). По умолчанию движок общий:
+  // сотрудник сам задаёт свой ключ командой /login.
+  personal: {
+    defaultMode: 'shared',
+    keys: [{ name: 'GEMINI_API_KEY' }],
+    env: (who) => ({ GEMINI_CLI_HOME: ensurePersonalDir(who?.userId, 'gemini-home') }),
+    status: personalKeyStatus(['GEMINI_API_KEY']),
+    logout: () => {},
+    // доступ отозван: личный каталог Gemini CLI сотрудника удаляется целиком
+    wipe: (who) => removePersonalDir(who?.userId, 'gemini-home'),
+  },
   configDirs: ['.gemini'],
   setup: { keys: [{ name: 'GEMINI_API_KEY' }] },
   modes: { read: 'plan', normal: 'default', full: 'yolo' },

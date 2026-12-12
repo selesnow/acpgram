@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { after, test } from 'node:test';
 import { agyAppDir, agyDirsArgs, agyGeminiDir, agyHasLogin, agyLoginMarker, ensureAgyDirs } from '../src/engines/helpers/agy.mjs';
 
@@ -28,7 +28,12 @@ test('ensureAgyDirs: каталоги сотрудника и перенос т�
 });
 
 test('agyDirsArgs: одинаковые флаги каталогов для входа и сессии', () => {
-  assert.deepEqual(agyDirsArgs({ userId: 6 }, base), ['--gemini-dir', agyGeminiDir(6, base), '--app-data-dir', agyAppDir(6, base)]);
+  // `--app-data-dir` не передаём: agy принимает только относительный путь, а по умолчанию берёт `antigravity-cli`
+  // внутри `--gemini-dir` — это и есть каталог приложения сотрудника (`agyAppDir`).
+  const args = agyDirsArgs({ userId: 6 }, base);
+  assert.deepEqual(args, ['--gemini-dir', agyGeminiDir(6, base)]);
+  assert.equal(args.includes('--app-data-dir'), false, 'абсолютный путь в --app-data-dir ломает языковой сервер agy');
+  assert.equal(agyAppDir(6, base).startsWith(`${agyGeminiDir(6, base)}${sep}`), true);
 });
 
 test('agyHasLogin: отметка входа бота или state.json CLI', () => {

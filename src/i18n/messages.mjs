@@ -15,6 +15,7 @@ import { messages_errors } from './messages/errors.mjs';
 import { messages_topics } from './messages/topics.mjs';
 import { messages_settings } from './messages/settings.mjs';
 import { messages_login } from './messages/login.mjs';
+import { messages_auth } from './messages/auth.mjs';
 
 const parts = [
   messages_common,
@@ -32,6 +33,7 @@ const parts = [
   messages_topics,
   messages_settings,
   messages_login,
+  messages_auth,
 ];
 
 /** @type {I18nMessages} */

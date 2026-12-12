@@ -9,7 +9,7 @@ import { logError } from './log.mjs';
 const now = () => new Date().toISOString();
 const cut = (s, n) => (s == null ? null : String(s).slice(0, n));
 
-export const SCHEMA_VERSION = 31;
+export const SCHEMA_VERSION = 33;
 
 const SCHEMA_COLUMNS = {
   sessions: ['id', 'acp_session_id', 'user_id', 'chat_id', 'mode', 'cwd', 'engine', 'started_at', 'ended_at', 'end_reason'],
@@ -24,11 +24,12 @@ const SCHEMA_COLUMNS = {
   permissions: [
     'id', 'request_id', 'tool_call_id', 'title', 'options', 'chosen_option', 'outcome', 'asked_at', 'answered_at',
   ],
-  users: ['user_id', 'username', 'first_name', 'level', 'added_by', 'added_at', 'status', 'revoked_at', 'engines', 'models', 'root_mode', 'root_path'],
+  users: ['user_id', 'username', 'first_name', 'level', 'added_by', 'added_at', 'status', 'revoked_at', 'engines', 'models', 'root_mode', 'root_path', 'auth_modes'],
   invites: ['code', 'level', 'created_by', 'created_at', 'expires_at', 'used_by', 'used_at'],
   access_requests: ['user_id', 'username', 'first_name', 'requested_at', 'status', 'decided_at'],
   topics: ['user_id', 'thread_id', 'name', 'named', 'project', 'engine', 'acp_session_id', 'hidden', 'created_at', 'updated_at'],
   git_accounts: ['user_id', 'host', 'login', 'name', 'email', 'token', 'expires_at', 'added_at', 'refresh_token', 'access_until'],
+  engine_keys: ['user_id', 'engine', 'name', 'value', 'added_at'],
 };
 
 const verifySchema = (db) => {
@@ -142,7 +143,8 @@ export function openDb(path = 'data/bot.db') {
       engines    TEXT,
       models     TEXT,
       root_mode  TEXT,                -- папка проектов: shared | id | custom (NULL — по общей настройке)
-      root_path  TEXT                 -- при custom: путь от корня проектов
+      root_path  TEXT,                -- при custom: путь от корня проектов
+      auth_modes TEXT                 -- JSON {движок: personal | shared}: вход в движок (NULL — по настройке движка)
     );
 
     -- одноразовые ссылки-приглашения
@@ -196,6 +198,17 @@ export function openDb(path = 'data/bot.db') {
       PRIMARY KEY (user_id, host)
     );
 
+    -- личные ключи API сотрудников для движков без входа в учётную запись (Gemini, Qwen, Copilot): значение хранится
+    -- только здесь и передаётся только процессу агента этого сотрудника
+    CREATE TABLE IF NOT EXISTS engine_keys (
+      user_id  INTEGER NOT NULL,
+      engine   TEXT NOT NULL,
+      name     TEXT NOT NULL,               -- имя переменной окружения: GEMINI_API_KEY, COPILOT_GITHUB_TOKEN…
+      value    TEXT NOT NULL,
+      added_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, engine, name)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_requests_session ON requests(session_id);
     CREATE INDEX IF NOT EXISTS idx_tool_calls_request ON tool_calls(request_id);
     -- /sessions: сессии пользователя и поиск всех запусков одной ACP-сессии
@@ -236,6 +249,8 @@ export function openDb(path = 'data/bot.db') {
     ['root_mode', 'TEXT'],
     ['root_path', 'TEXT'],
   ]);
+  // v1.44: режим входа в движки у сотрудника — JSON {движок: personal | shared}
+  addColumns('users', [['auth_modes', 'TEXT']]);
   // v1.19: тему можно убрать из списка тем проекта (Telegram не сообщает боту об удалении темы)
   addColumns('topics', [['hidden', 'INTEGER NOT NULL DEFAULT 0']]);
   // v1.30: вход по ссылке и коду — у GitLab такой токен живёт 2 часа и обновляется токеном обновления
@@ -302,6 +317,7 @@ export function openDb(path = 'data/bot.db') {
     setUserEngines: db.prepare('UPDATE users SET engines = ? WHERE user_id = ?'),
     setUserModels: db.prepare('UPDATE users SET models = ? WHERE user_id = ?'),
     setUserRoot: db.prepare('UPDATE users SET root_mode = ?, root_path = ? WHERE user_id = ?'),
+    setUserAuthModes: db.prepare('UPDATE users SET auth_modes = ? WHERE user_id = ?'),
     insertTool: db.prepare(
       `INSERT OR IGNORE INTO tool_calls (request_id, tool_call_id, tool, kind, title, description, status, started_at)
        VALUES (?,?,?,?,?,?,?,?)`,
@@ -347,6 +363,13 @@ export function openDb(path = 'data/bot.db') {
     setGitTokens: db.prepare('UPDATE git_accounts SET token = ?, refresh_token = ?, access_until = ? WHERE user_id = ? AND host = ?'),
     deleteGitAccount: db.prepare('DELETE FROM git_accounts WHERE user_id = ? AND host = ?'),
     deleteGitAccountsByHost: db.prepare('DELETE FROM git_accounts WHERE host = ?'),
+    listEngineKeys: db.prepare('SELECT name, value FROM engine_keys WHERE user_id = ? AND engine = ?'),
+    saveEngineKey: db.prepare(
+      `INSERT INTO engine_keys (user_id, engine, name, value, added_at) VALUES (?,?,?,?,?)
+       ON CONFLICT(user_id, engine, name) DO UPDATE SET value = excluded.value, added_at = excluded.added_at`,
+    ),
+    deleteEngineKeys: db.prepare('DELETE FROM engine_keys WHERE user_id = ? AND engine = ?'),
+    deleteAllEngineKeys: db.prepare('DELETE FROM engine_keys WHERE user_id = ?'),
   };
 
   // Любая ошибка БД не должна ронять бота — журнал вторичен по отношению к работе. Имя операции добавляет
@@ -376,7 +399,10 @@ export function openDb(path = 'data/bot.db') {
     touchUser: safe((id, username, firstName) => q.touchUser.run(username ?? null, firstName ?? null, id)),
     revokeUser: safe((id) => {
       const result = q.revokeUser.run(now(), id);
-      if (result.changes) q.deleteGitAccounts.run(id);
+      if (result.changes) {
+        q.deleteGitAccounts.run(id);
+        q.deleteAllEngineKeys.run(id);
+      }
       return result;
     }),
     createInvite: safe((code, level, createdBy, expiresAt) => q.createInvite.run(code, level, createdBy, now(), expiresAt)),
@@ -422,6 +448,8 @@ export function openDb(path = 'data/bot.db') {
     }),
     setUserEngines: safe((id, list) => q.setUserEngines.run(list?.length ? JSON.stringify(list) : null, id)),
     setUserRoot: safe((id, mode, path) => q.setUserRoot.run(mode || null, mode === 'custom' ? path || null : null, id)),
+    /** Режимы входа сотрудника по движкам: {движок: 'personal' | 'shared'}; пустая карта — «по настройке движка». */
+    setUserAuthModes: safe((id, map) => q.setUserAuthModes.run(map && Object.keys(map).length ? JSON.stringify(map) : null, id)),
     setUserModels: safe((id, map) => q.setUserModels.run(map && Object.keys(map).length ? JSON.stringify(map) : null, id)),
     toolStarted: safe((requestId, t) =>
       requestId && q.insertTool.run(requestId, t.toolCallId, t.tool, t.kind ?? null, cut(t.title, 2000), cut(t.description, 1000), t.status ?? null, now())),
@@ -479,6 +507,11 @@ export function openDb(path = 'data/bot.db') {
     deleteGitAccount: safe((userId, host) => q.deleteGitAccount.run(userId, host)),
     /** Удаляет аккаунты всех пользователей на сервисе (сервис убран администратором). Возвращает число удалённых. */
     deleteGitAccountsByHost: (host) => safe(() => Number(q.deleteGitAccountsByHost.run(host).changes))() ?? 0,
+    // --- личные ключи API сотрудников (значения наружу не выводятся: их получает только процесс агента сотрудника) ---
+    /** Личные ключи сотрудника в движке: {ИМЯ_ПЕРЕМЕННОЙ: значение}. */
+    getEngineKeys: (userId, engine) => Object.fromEntries((safe(() => q.listEngineKeys.all(userId, engine))() ?? []).map((r) => [r.name, r.value])),
+    saveEngineKey: safe((userId, engine, name, value) => q.saveEngineKey.run(userId, engine, name, value, now()).changes === 1),
+    deleteEngineKeys: safe((userId, engine) => q.deleteEngineKeys.run(userId, engine)),
     close: () => db.close(),
   });
 }

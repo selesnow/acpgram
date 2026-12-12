@@ -253,7 +253,7 @@ test('qwenProcessEnv: в proxy-режиме settings и окружение ис�
 
 test('ENGINES.qwen.processEnv: прокси передаётся в qwenProcessEnv', () => {
   const src = readFileSync(new URL('../src/engines/adapters/qwen.mjs', import.meta.url), 'utf8');
-  assert.match(src, /processEnv:\s*\(who,\s*proxy\)\s*=>\s*qwenProcessEnv\(who,\s*process\.env,\s*DATA_DIR,\s*proxy\)/);
+  assert.match(src, /processEnv:\s*\(who,\s*proxy\)\s*=>[^\n]*qwenProcessEnv\(who,\s*process\.env,\s*DATA_DIR,\s*proxy\)/);
 });
 
 test('qwenAuthType: типы входа Qwen и безопасное значение по умолчанию', () => {

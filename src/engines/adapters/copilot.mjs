@@ -3,6 +3,7 @@ import { DATA_DIR } from '../../app.mjs';
 import { defineEngine, envMode } from '../contract.mjs';
 import { anyKey } from '../helpers/auth.mjs';
 import { copilotProcessEnv } from '../helpers/copilot.mjs';
+import { personalKeyStatus, removePersonalDir } from '../helpers/personal.mjs';
 
 const COPILOT_VERSION = '1.0.122';
 // id режимов ACP у Copilot — полные URI (проверено на 1.0.122); короткие имена session/set_mode не принимает.
@@ -51,6 +52,18 @@ export default defineEngine({
   // CLI принимает и GH_TOKEN / GITHUB_TOKEN (после COPILOT_GITHUB_TOKEN), а COPILOT_PROVIDER_* — свой провайдер (BYOK):
   // адрес, тип, ключ или токен. Секреты получает только Copilot.
   authEnv: ['GH_TOKEN', 'GITHUB_TOKEN', 'COPILOT_PROVIDER_*'],
+  // Личный режим — свой токен GitHub (fine-grained PAT с правом Copilot Requests): `copilot login` кладёт токен в
+  // хранилище учётных данных Windows, общее для всех пользователей сервера, так что личного входа из бота нет.
+  // Общий токен администратора из окружения личному режиму не передаётся. По умолчанию движок общий.
+  personal: {
+    defaultMode: 'shared',
+    keys: [{ name: 'COPILOT_GITHUB_TOKEN' }],
+    env: (who) => copilotProcessEnv(who, DATA_DIR, {}),
+    status: personalKeyStatus(['COPILOT_GITHUB_TOKEN']),
+    logout: () => {},
+    // доступ отозван: личный каталог Copilot сотрудника удаляется целиком
+    wipe: (who) => removePersonalDir(who?.userId, '.copilot'),
+  },
   authStatus: (_who, env = process.env) =>
     anyKey(env, ['COPILOT_PROVIDER_API_KEY', 'COPILOT_PROVIDER_BEARER_TOKEN', 'COPILOT_PROVIDER_API_KEY_COMMAND'])
       ? 'apiKey'
@@ -74,10 +87,11 @@ export default defineEngine({
     const level = who?.level && !modes[who.level] ? 'read' : who?.level;
     const mode = who?.admin ? adminMode : level ? modes[level] : null;
     const flags = mode ? accessFlags(mode, who, level) : [];
-    if (process.env.COPILOT_GITHUB_TOKEN) flags.push('--secret-env-vars=COPILOT_GITHUB_TOKEN');
+    if (process.env.COPILOT_GITHUB_TOKEN || who?.auth?.keys?.COPILOT_GITHUB_TOKEN) flags.push('--secret-env-vars=COPILOT_GITHUB_TOKEN');
     return flags.length ? [...argv, ...flags] : argv;
   },
-  processEnv: (who) => copilotProcessEnv(who, DATA_DIR, process.env),
+  // на личном ключе общий токен администратора из окружения не передаётся (свой токен добавляет бот из personal.keys)
+  processEnv: (who) => copilotProcessEnv(who, DATA_DIR, who?.auth?.mode === 'personal' ? {} : process.env),
   // GitHub Copilot CLI — обычный ACP-агент для автоматизации, а не интерактивный клиент.
   clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, _meta: { 'github.com/copilot': { interactive: false } } },
   probe: { who: { level: 'read' }, tempHomeEnv: 'COPILOT_HOME' },

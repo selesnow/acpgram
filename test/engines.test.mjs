@@ -110,6 +110,7 @@ test('agy processArgs: --dangerously-skip-permissions только для адм
   assert.deepEqual(processArgs({ level: 'read' }, ['acp']), ['acp', ...dirs]);
   assert.deepEqual(processArgs(null, ['acp']), ['acp', ...dirs]);
   assert.equal(dirs.includes('--gemini-dir'), true, 'у каждого сотрудника свой каталог');
+  assert.equal(dirs.includes('--app-data-dir'), false, 'agy принимает в --app-data-dir только относительный путь');
 });
 
 test('доступность: недоступный движок не выбирается, пользователь откатывается на движок по умолчанию', () => {
@@ -1124,6 +1125,7 @@ test('publish-public: xAI-ключ ловится проверкой секре�
   assert.ok(EXCLUDE.some((r) => r.test('QWEN_AUDIT.md')));
   assert.ok(EXCLUDE.some((r) => r.test('QWEN_AUDIT_2.md')));
   assert.ok(EXCLUDE.some((r) => r.test('GROK_AUDIT.md')));
+  assert.ok(EXCLUDE.some((r) => r.test('PLAN_SOMETHING.md')));
   assert.ok(EXCLUDE.some((r) => r.test('test/syncGithub.test.mjs')));
 });
 

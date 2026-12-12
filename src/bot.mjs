@@ -4,7 +4,7 @@
 import { closeApiKeyProxy, proxyBlockedEngineIds, proxyEnabled, startApiKeyProxy } from './apiKeyProxy.mjs';
 import { DEFAULT_ENGINE, ENGINES, agentEnv, checkEngines, isRequired, setAvailability, setSandboxBroken, versionPolicy } from './engines.mjs';
 import { SANDBOX, checkInSandbox, probeSandbox } from './sandbox.mjs';
-import { choiceName, effectiveSelection, killProbes, refreshCatalogs } from './access.mjs';
+import { choiceName, effectiveSelection, killProbes, migrateEngineAuth, refreshCatalogs } from './access.mjs';
 import { cleanupAsks } from './asks.mjs';
 import { handleEngine, onEngineCallback } from './engineUi.mjs';
 import { handleLogin, onLoginCallback, onLoginInput } from './loginUi.mjs';
@@ -277,6 +277,9 @@ async function main() {
     const own = db.listUsers().filter((u) => u.status === 'active' && u.root_mode);
     if (own.length) log(`папка проектов задана отдельно у сотрудников: ${own.length} (карточка сотрудника → «Папка проектов»)`);
   }
+  // режимы входа в движки: один раз при первом запуске этой версии уже работающие сотрудники остаются на общем входе
+  const keptShared = migrateEngineAuth();
+  if (keptShared) log(`вход в движки: ${keptShared} сотрудников оставлены на общем входе, как было (карточка сотрудника → вход в движок; новым — личный по умолчанию)`);
   // списки моделей движков — в фоне, запуск бота не ждёт; свежие (моложе суток, та же версия движка) не запрашиваются;
   // раз в сутки — обновление, чтобы новые модели появлялись и без перезапуска бота
   const catalogs = () => refreshCatalogs().catch((e) => log('каталоги моделей:', e.message));

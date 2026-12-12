@@ -1,6 +1,9 @@
 import { defineEngine, envMode } from '../contract.mjs';
 import { nonEmptyFile } from '../helpers/auth.mjs';
-import { opencodeAuthPath, opencodeAuthSig, opencodeConfig, opencodeGoogleKey, opencodeHasLogin, opencodeKeysToAsk, opencodeLoginMarker, opencodeLoginSig, opencodeModelsPath, parseOpencodeModels, parseOpencodeModelsJson } from '../helpers/opencode.mjs';
+import { opencodeAuthPath, opencodeAuthSig, opencodeConfig, opencodeGoogleKey, opencodeHasLogin, opencodeKeysToAsk, opencodeLoginMarker, opencodeLoginSig, opencodeModelsPath, opencodePersonalDirs, opencodePersonalEnv, opencodePersonalHasLogin, opencodePersonalMarker, parseOpencodeModels, parseOpencodeModelsJson } from '../helpers/opencode.mjs';
+import { removePersonalFiles } from '../helpers/personal.mjs';
+
+const OPENCODE_LOGIN = ['auth', 'login', 'github-copilot', '--method', 'device', '--answer', 'deploymentType=github.com'];
 
 export default defineEngine({
   id: 'opencode',
@@ -30,9 +33,20 @@ export default defineEngine({
   // Вход из бота: device-flow GitHub Copilot (`--method device`, тип развёртывания GitHub.com); вход общий для сервера,
   // поэтому только администратор. Для GitHub Enterprise достаточно токена в .env.
   loginFromBot: {
-    command: ['auth', 'login', 'github-copilot', '--method', 'device', '--answer', 'deploymentType=github.com'],
+    command: OPENCODE_LOGIN,
     marker: () => opencodeLoginMarker(),
     admin: true,
+  },
+  // Личный вход: свои XDG-каталоги сотрудника; бесплатные модели OpenCode Zen работают и без входа.
+  personal: {
+    env: (who) => opencodePersonalEnv(who),
+    status: (who) => (opencodePersonalHasLogin(who?.userId) ? 'login' : 'unknown'),
+    loginRequired: false,
+    login: { command: OPENCODE_LOGIN, env: (who) => opencodePersonalEnv(who), marker: (who) => opencodePersonalMarker(who?.userId) },
+    // «Выйти» убирает только вход (auth.json и отметку бота): сессии, логи и кэш OpenCode остаются у сотрудника
+    logout: (who) => removePersonalFiles(opencodePersonalDirs(who?.userId).XDG_DATA_HOME, ['opencode/auth.json', 'opencode/acpgram-login.ok']),
+    // доступ отозван: каталог данных OpenCode сотрудника удаляется целиком
+    wipe: (who) => removePersonalFiles(opencodePersonalDirs(who?.userId).XDG_DATA_HOME, ['opencode']),
   },
   setup: {
     noteKey: 'setup.opencodeNote',
@@ -60,7 +74,8 @@ export default defineEngine({
   // args оставлен пустым: файловый источник основной, командный — запасной для старых версий/тестов.
   modelMeta: { file: (env) => opencodeModelsPath(env), fileParse: parseOpencodeModelsJson, args: [], parse: parseOpencodeModels },
   adminMode: envMode('OPENCODE_ADMIN_MODE', 'build', ['plan', 'build']),
-  processEnv: (who) => ({ OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeConfig(who)), ...opencodeGoogleKey() }),
+  // ключ Google администратора личному входу не передаётся
+  processEnv: (who) => ({ OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeConfig(who)), ...(who?.auth?.mode === 'personal' ? {} : opencodeGoogleKey()) }),
   cleanText: (s) => s,
   // имя инструмента (bash, todowrite, webfetch…) — в title начального tool_call; в обновлениях и запросах разрешения
   // title — уже путь к файлу или команда, там — вид действия

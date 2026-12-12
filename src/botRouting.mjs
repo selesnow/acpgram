@@ -8,7 +8,7 @@ const hasAccessWith = (d, id) => d.isAdmin(id) || d.db.getUser(id)?.status === '
 const modelLabel = (d, st) => {
   const engine = d.engineOf(st);
   const model = d.effectiveSelection(st.userId, engine).model;
-  return model ? d.choiceName(engine, 'model', model) : d.t('auto', d.langOf(st.userId));
+  return model ? d.choiceName(engine, 'model', model, st.userId) : d.t('auto', d.langOf(st.userId));
 };
 
 /** Выбор языка: три кнопки (по /language и кнопке на экране /start). По умолчанию язык берётся из настроек Telegram. */

@@ -1,5 +1,9 @@
 import { defineEngine, envMode } from '../contract.mjs';
 import { claudeCloud, hasClaudeLogin, hasEnv } from '../helpers/auth.mjs';
+import { ensurePersonalDir, personalDir, removePersonalFiles } from '../helpers/personal.mjs';
+
+/** Каталог настроек и входа Claude Code сотрудника (CLAUDE_CONFIG_DIR). */
+const claudeConfigEnv = (who) => ({ CLAUDE_CONFIG_DIR: ensurePersonalDir(who?.userId, '.claude') });
 
 /** Имя инструмента по умолчанию: метаданные Claude Code, имя или вид действия. */
 const genericToolName = (u) => u._meta?.claudeCode?.toolName || u.name || u.kind || u.toolCallId || 'tool';
@@ -40,16 +44,29 @@ export default defineEngine({
     'CLAUDE_CODE_USE_FOUNDRY', 'ANTHROPIC_FOUNDRY_*',
   ],
   authStatus: (_who, env = process.env) => (claudeCloud(env) ? 'cloud' : hasEnv(env, 'ANTHROPIC_API_KEY') ? 'apiKey' : hasEnv(env, 'CLAUDE_CODE_OAUTH_TOKEN') ? 'token' : hasClaudeLogin(env) ? 'login' : 'unknown'),
-  // Вход из бота: `claude setup-token` печатает ссылку, ждёт код и выдаёт долгоживущий токен.
-  // Токен бот забирает из вывода и пишет в .env; в чат он не попадает. Вход общий для сервера.
+  // Общий вход администратора из бота: `claude setup-token` печатает ссылку, ждёт код и выдаёт долгоживущий токен.
+  // Токен бот забирает из вывода и пишет в .env; в чат он не попадает. Это вход самого администратора (общий режим),
+  // сотрудники входят под своей учётной записью (personal). `--cli` — мост запускает свой же Claude CLI.
   loginFromBot: {
-    command: ['setup-token'],
+    command: ['--cli', 'setup-token'],
     prompt: true,
     capture: 'token',
     tokenPattern: /CLAUDE_CODE_OAUTH_TOKEN=(\S+)/,
     tokenEnv: 'CLAUDE_CODE_OAUTH_TOKEN',
     admin: true,
   },
+  // Личный вход: у сотрудника свой CLAUDE_CONFIG_DIR, вход `claude auth login` сохраняет сам Claude Code
+  // (подписка Pro/Max/Team сотрудника, его лимиты и тариф). Бот токен не видит и не хранит.
+  personal: {
+    env: claudeConfigEnv,
+    status: (who) => (hasClaudeLogin({ CLAUDE_CONFIG_DIR: personalDir(who?.userId, '.claude') }) ? 'login' : 'unknown'),
+    login: { command: ['--cli', 'auth', 'login', '--claudeai'], env: claudeConfigEnv, prompt: true },
+    // «Выйти» убирает только данные входа: история и настройки Claude Code (.claude.json) остаются у сотрудника
+    logout: (who) => removePersonalFiles(personalDir(who?.userId, '.claude'), ['.credentials.json']),
+    // доступ отозван: личный вход и состояние Claude Code удаляются вместе
+    wipe: (who) => removePersonalFiles(personalDir(who?.userId, '.claude'), ['.credentials.json', '.claude.json']),
+  },
+  // В песочнице HOME сотрудника — data/homes/<id>, и `~/.claude` совпадает с его личным CLAUDE_CONFIG_DIR.
   configDirs: ['.claude'],
   setup: { keys: [{ name: 'ANTHROPIC_API_KEY', hintKey: 'setup.keyClaude' }] },
   // «Полный» — без подтверждений вообще (bypassPermissions); по умолчанию мост стартует в режиме auto, поэтому режим задаём всегда

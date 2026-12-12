@@ -1,11 +1,12 @@
 // Управление доступом: только главный администратор. Приглашения, запросы доступа, /users (уровни, движки, модели), /active.
 // Экраны администратора — на языке администратора; сообщения сотрудникам — на языке каждого сотрудника.
 import { randomBytes } from 'node:crypto';
-import { allowAllModels, allowedCount, allowedModels, getCatalog, grantedEngines, modelRestriction, setEngineGrant, toggleModel } from './access.mjs';
+import { allowAllModels, allowedCount, allowedModels, catalogOrShared, forgetAllPersonalAuth, grantedEngines, modelRestriction, setEngineGrant, toggleModel } from './access.mjs';
 import { ADMIN_ID, LEVEL_KEYS, MAX_AGENTS, botInfo, db, isLevel, langOf, levelDescription, levelHint, levelLabel, levelName, log, say, who } from './ctx.mjs';
+import { authButtons, authDefaultsButton, authLines, defaultAuthAction, userAuthAction } from './engineAuthUi.mjs';
 import { DEFAULT_ENGINE, ENGINES } from './engines.mjs';
 import { t } from './i18n.mjs';
-import { activeSessions, closeSession, markReplyKeyboard, needReplyKeyboard, replyKeyboardOpts, saveEngine, statesOf, stopUser } from './state.mjs';
+import { activeSessions, applyAuthChange, closeSession, markReplyKeyboard, needReplyKeyboard, replyKeyboardOpts, saveEngine, statesOf, stopAllUserSessions, stopUser } from './state.mjs';
 import { showPath } from './projects.mjs';
 import { clearAdminInput, rootAskAction, rootButtons, rootLines, rootMenuAction, rootNavAction, rootPickAction, rootSetAction } from './userRootsUi.mjs';
 import { activeSessionsView, engineGrants, modelGrantsOverview, modelGrantsView, replyKeyboard, sessionStatus, usageView } from './ui.mjs';
@@ -187,7 +188,9 @@ function usersView() {
   const text = active.length
     ? [t('adm.usersHeader', al, { n: active.length }), ...active.map((u) => `• ${userName(u)} — ${levelLabel(u.level, al, levelEngine(u.user_id))}`), ...(revoked ? ['', t('adm.usersRevoked', al, { n: revoked })] : [])].join('\n')
     : t('adm.usersEmpty', al);
-  return { text, markup: { inline_keyboard: active.map((u) => [{ text: `${userName(u)} · ${levelLabel(u.level, al, levelEngine(u.user_id))}`, callback_data: `adm:u:${u.user_id}` }]) } };
+  const rows = active.map((u) => [{ text: `${userName(u)} · ${levelLabel(u.level, al, levelEngine(u.user_id))}`, callback_data: `adm:u:${u.user_id}` }]);
+  rows.push(authDefaultsButton(al)); // как сотрудники входят в движки по умолчанию: личный вход или общий
+  return { text, markup: { inline_keyboard: rows } };
 }
 
 /** Как назвать владельца сессии в списке активных. */
@@ -223,11 +226,12 @@ function userCard(u) {
         engines: eg.line,
         date: u.added_at.slice(0, 10),
         status: sessionStatus(s, (p) => showPath(p, al), Date.now(), al),
-      }) + folder,
+      }) + authLines(u, al) + folder,
     markup: {
       inline_keyboard: [
         ...levelButtons(`adm:l:${u.user_id}`, u.level, al, lev),
         ...eg.rows,
+        ...authButtons(u, al),
         ...rootButtons(u, al),
         ...(s ? [[{ text: t('adm.killUserBtn', al), callback_data: `adm:k:${u.user_id}` }]] : []),
         [{ text: t('adm.revokeBtn', al), callback_data: `adm:r:${u.user_id}` }],
@@ -254,7 +258,7 @@ export async function onAdminCallback(cb) {
 }
 
 const noopAction = async () => undefined;
-const NO_USER_ACTIONS = new Set(['i', 'g', 'd', 'list', 'act', 'us']);
+const NO_USER_ACTIONS = new Set(['i', 'g', 'd', 'list', 'act', 'us', 'ed']);
 
 async function requireUser(ctx) {
   ctx.user = db.getUser(ctx.id);
@@ -326,19 +330,18 @@ async function killAction({ al, id, b, ack, edit, user }) {
 async function engineAction({ al, id, b, ack, edit }) {
   if (!Object.hasOwn(ENGINES, b) || b === DEFAULT_ENGINE) return ack();
   const on = !grantedEngines(id).includes(b);
+  // забрали движок, в котором сотрудник работает: сначала закрываем его сессии синхронно (иначе работающий агент мог
+  // бы записать обновлённый вход обратно после удаления), затем отзыв удаляет личный вход
+  if (!on) {
+    applyAuthChange(id, b, { sync: true, reason: 'engine-revoked' });
+    for (const st of statesOf(id)) if (st.engine === b) saveEngine(st, null);
+  }
   setEngineGrant(id, b, on);
   const e = ENGINES[b];
   log(on ? 'движок выдан' : 'движок отозван', id, b);
   const ul = langOf(id);
   if (on) await say(id, t('access.engineGranted', ul, { engine: e.label }));
-  else {
-    // забрали движок, в котором сотрудник работает: закрываем сессию, дальше — движок по умолчанию
-    for (const st of statesOf(id)) {
-      if (st.agent && !st.agent.closed && st.agent.engine.id === b) stopUser(st, 'engine-revoked');
-      if (st.engine === b) saveEngine(st, null);
-    }
-    await say(id, t('access.engineRevoked', ul, { engine: e.label, default: ENGINES[DEFAULT_ENGINE].label }));
-  }
+  else await say(id, t('access.engineRevoked', ul, { engine: e.label, default: ENGINES[DEFAULT_ENGINE].label }));
   await ack(on ? t('adm.ackEngineOn', al, { engine: e.label }) : t('adm.ackEngineOff', al, { engine: e.label }));
   return edit(userCard(db.getUser(id)));
 }
@@ -349,7 +352,7 @@ const modelsOverview = ({ id, user, al }) =>
     name: userName(user),
     lang: al,
     // разрешено — только модели, которые есть в каталоге (исчезнувшие после обновления агента не считаются)
-    engines: grantedEngines(id).map((eid) => ({ id: eid, label: ENGINES[eid].label, total: getCatalog(eid)?.models.length ?? 0, allowed: allowedCount(id, eid) })),
+    engines: grantedEngines(id).map((eid) => ({ id: eid, label: ENGINES[eid].label, total: catalogOrShared(eid, id)?.models.length ?? 0, allowed: allowedCount(id, eid) })),
   });
 
 const engineModels = ({ id, user, al }, eid) =>
@@ -358,7 +361,7 @@ const engineModels = ({ id, user, al }, eid) =>
     name: userName(user),
     lang: al,
     engine: ENGINES[eid],
-    models: getCatalog(eid)?.models ?? [],
+    models: catalogOrShared(eid, id)?.models ?? [],
     allowed: modelRestriction(id, eid) ? allowedModels(id, eid).map((m) => m.id) : null,
     // открытая группа моделей (OpenCode): после переключения модели остаёмся на той же странице
     ...(grantsPage.get(`${id}:${eid}`) ?? {}),
@@ -371,7 +374,7 @@ async function modelsOverviewAction(ctx) {
 
 async function modelAction({ action, al, id, b, cb, user, ack, edit }) {
   if (!grantedEngines(id).includes(b)) return ack(t('adm.ackNoEngine', al));
-  const models = getCatalog(b)?.models ?? [];
+  const models = catalogOrShared(b, id)?.models ?? [];
   if (!models.length) return ack(t('adm.ackNoCatalog', al));
   const ctx = { id, al, user, cb };
   if (action === 'me') grantsPage.delete(`${id}:${b}`); // к списку групп
@@ -433,7 +436,9 @@ async function revokeAction({ al, id, ack, edit, user }) {
     log('⚠️ доступ не отозван (ошибка базы)', id);
     return ack(t('access.saveFail', al));
   }
-  for (const st of statesOf(id)) stopUser(st, 'revoked');
+  // сессии закрываются синхронно: работающий CLI не должен успеть записать вход обратно после удаления его данных
+  stopAllUserSessions(id, 'revoked', { sync: true });
+  forgetAllPersonalAuth(id); // личные входы сотрудника в движках и его личные списки моделей удаляются вместе с доступом
   log('доступ отозван', id);
   await ack(t('adm.ackRevoked', al));
   await say(id, t('access.revoked', langOf(id)));
@@ -451,6 +456,8 @@ const ADMIN_ACTIONS = new Map([
   ['u', userAction],
   ['k', killAction],
   ['et', engineAction],
+  ['ea', userAuthAction],
+  ['ed', defaultAuthAction],
   ['mm', modelsOverviewAction],
   ['me', modelAction],
   ['mt', modelAction],

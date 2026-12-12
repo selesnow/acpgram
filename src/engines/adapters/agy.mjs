@@ -1,6 +1,19 @@
 import { defineEngine, envMode } from '../contract.mjs';
-import { agyDirFlags, agyDirsArgs, agyHasLogin, agyLoginMarker, ensureAgyDirs } from '../helpers/agy.mjs';
+import { rmSync } from 'node:fs';
+import { agyDirFlags, agyDirsArgs, agyGeminiDir, agyHasLogin, agyLoginMarker, ensureAgyDirs } from '../helpers/agy.mjs';
 import { anyKey, googleCloud } from '../helpers/auth.mjs';
+import { removePersonalFiles } from '../helpers/personal.mjs';
+
+/** Вход Antigravity: `agy acp --login` печатает ссылку Google; каталоги входа у каждого сотрудника свои. */
+const agyLogin = {
+  command: (who) => ['acp', '--login', ...agyDirsArgs(who)],
+  env: (who) => {
+    ensureAgyDirs(who);
+    return {};
+  },
+  prompt: true,
+  marker: (who) => agyLoginMarker(who?.userId),
+};
 
 const GOOGLE_KEYS = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'];
 
@@ -47,14 +60,19 @@ export default defineEngine({
     return {};
   },
   // Вход из бота: `agy acp --login` печатает ссылку Google, затем ждёт код или финальный URL в stdin.
-  loginFromBot: {
-    command: (who) => ['acp', '--login', ...agyDirsArgs(who)],
+  loginFromBot: agyLogin,
+  // Личный вход: тот же вход Google, но без ключей Gemini API администратора и без его настроек `modelProvider`.
+  // «Выйти» удаляет только данные входа (отметка бота и состояние Antigravity), настройки и сессии остаются.
+  personal: {
     env: (who) => {
       ensureAgyDirs(who);
       return {};
     },
-    prompt: true,
-    marker: (who) => agyLoginMarker(who?.userId),
+    status: (who) => (agyHasLogin(who?.userId) ? 'login' : 'unknown'),
+    login: agyLogin,
+    logout: (who) => removePersonalFiles(agyGeminiDir(who?.userId), ['antigravity/.acpgram-login', 'antigravity/state.json']),
+    // доступ отозван: личный каталог Antigravity удаляется целиком
+    wipe: (who) => rmSync(agyGeminiDir(who?.userId), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
   },
   cleanText: (s) => s,
   toolName: genericToolName,

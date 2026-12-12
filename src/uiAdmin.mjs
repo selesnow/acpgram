@@ -83,7 +83,9 @@ export function modelGrantsOverview({ userId, name, engines, lang = DEFAULT_LANG
     t('adm.modelsTitle', lang, { name }),
     ...engines.map((e) => {
       const status = e.total === 0 ? t('adm.modelsNoCatalog', lang) : e.allowed == null ? t('adm.modelsAll', lang) : t('adm.modelsCount', lang, { a: e.allowed, t: e.total });
-      return `• ${e.label}: ${status}`;
+      // ограничение задано по другому каталогу (сотрудник вошёл в аккаунт с другим тарифом): ни одна модель не разрешена
+      const mismatch = e.allowed === 0 && e.total > 0 ? `\n⚠️ ${t('adm.modelsMismatch', lang)}` : '';
+      return `• ${e.label}: ${status}${mismatch}`;
     }),
     t('adm.modelsPick', lang),
   ].join('\n');
@@ -105,8 +107,9 @@ export function modelGrantsView({ userId, name, engine, models, allowed, group =
   const text = [
     t('adm.engineModelsTitle', lang, { engine: engine.label, name }),
     allowed == null ? t('adm.modelsAllAllowed', lang) : t('adm.modelsSome', lang, { a: allowed.length, t: models.length }),
+    allowed?.length === 0 && models.length ? `⚠️ ${t('adm.modelsMismatch', lang)}` : '',
     groups.length && !inGroup ? t('adm.modelsPickGroup', lang) : t('adm.modelsHint', lang),
-  ].join('\n');
+  ].filter(Boolean).join('\n');
   const v = inGroup ? browseGroup(models, group, sub, page) : null;
   // из вендора — к вендорам группы, из группы — к списку групп движка, из списка — к движкам
   const back = v?.sub ? `adm:mg:${userId}:${engine.id}:${group}:0` : inGroup ? `adm:me:${userId}:${engine.id}` : `adm:mm:${userId}`;

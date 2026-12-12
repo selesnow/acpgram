@@ -1,7 +1,15 @@
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { i18nError } from '../../i18n.mjs';
 import { defineEngine } from '../contract.mjs';
 import { grokAuthSource, grokHome, grokLaunch, grokProcessEnv } from '../helpers/grok.mjs';
+import { removePersonalFiles } from '../helpers/personal.mjs';
+
+/** Вход Grok через grok.com: у каждого сотрудника свой GROK_HOME, вход пишет в него сам CLI. */
+const grokLogin = {
+  command: (who) => ['login', '--device-auth', '--leader-socket', join(grokHome(who?.userId), 'login-leader.sock')],
+  env: (who) => grokProcessEnv(who),
+};
 
 const GROK_VERSION = '1.0.92';
 const GROK_OLD = /(version|версия).{0,80}(old|стар|below|ниже|required|нужна)|protocol version|too old|unsupported version/i;
@@ -116,9 +124,13 @@ export default defineEngine({
   launch: (command) => grokLaunch(command),
   authStatus: (who) => grokAuthSource(who?.userId),
   // Вход из бота: `grok login --device-auth` печатает ссылку и код, а auth.json пишет в GROK_HOME сотрудника.
-  loginFromBot: {
-    command: (who) => ['login', '--device-auth', '--leader-socket', join(grokHome(who?.userId), 'login-leader.sock')],
+  loginFromBot: grokLogin,
+  // Личный вход: тот же вход, но без общего ключа XAI_API_KEY (его процесс сотрудника не получает).
+  personal: {
     env: (who) => grokProcessEnv(who),
+    status: (who) => (existsSync(join(grokHome(who?.userId), 'auth.json')) ? 'login' : 'unknown'),
+    login: grokLogin,
+    logout: (who) => removePersonalFiles(grokHome(who?.userId), ['auth.json']),
   },
   authNoteKey: 'final.grokAuth',
   chatNoteKey: 'grok.note',

@@ -21,8 +21,9 @@ function turnUsage(a, res, lastUsage) {
   }
   const applied = a.applied ?? {};
   const known = (v) => (v && v !== '?' ? v : null);
-  const model = a.lastModel ?? u.model ?? choiceName(a.engine, 'model', known(applied.model) ?? getCatalog(a.engine.id)?.defaultModel) ?? null;
-  const effort = known(applied.effort) ? choiceName(a.engine, 'effort', applied.effort) : null;
+  const userId = a.who?.userId ?? null;
+  const model = a.lastModel ?? u.model ?? choiceName(a.engine, 'model', known(applied.model) ?? getCatalog(a.engine.id, userId)?.defaultModel, userId) ?? null;
+  const effort = known(applied.effort) ? choiceName(a.engine, 'effort', applied.effort, userId) : null;
   return { ...u, model, effort, cost };
 }
 

@@ -21,6 +21,7 @@ globalThis.fetch = async (url, init) => {
 };
 
 const { db } = await import('../src/ctx.mjs');
+const { setEngineGrant } = await import('../src/access.mjs');
 const { ENGINES, setAvailability } = await import('../src/engines.mjs');
 const { loginCode } = await import('../src/engineLogin.mjs');
 const { getState } = await import('../src/state.mjs');
@@ -94,14 +95,19 @@ test('/login: администратор видит все движки, сот�
   const adminButtons = menu.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
   assert.deepEqual(adminButtons.sort(), ['lg:agy', 'lg:claude', 'lg:codex', 'lg:copilot', 'lg:grok', 'lg:opencode']);
 
+  // сотруднику предлагается личный вход в выданных ему движках; общий вход администратора (Copilot) — нет
+  db.upsertUser({ user_id: STRANGER, username: 'stranger', first_name: 'Stranger', level: 'normal', added_by: ADMIN });
+  setEngineGrant(STRANGER, 'grok', true);
+  setEngineGrant(STRANGER, 'agy', true);
   calls.length = 0;
   await handleLogin(freshState(STRANGER));
   const employeeButtons = sent('sendMessage')[0].body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
-  assert.deepEqual(employeeButtons.sort(), ['lg:agy', 'lg:grok'], 'общий вход сервера сотруднику не предлагается');
+  // Gemini (движок по умолчанию, выдан всем) принимает личный ключ API; общий вход сервера (Copilot) не предлагается
+  assert.deepEqual(employeeButtons.sort(), ['lg:agy', 'lg:gemini', 'lg:grok'], 'общий вход сервера сотруднику не предлагается');
 
   calls.length = 0;
-  await startLogin(freshState(STRANGER), 'copilot');
-  assert.match(sent('sendMessage')[0].body.text, /administrator/i);
+  await startLogin(freshState(STRANGER), 'copilot'); // не выдан сотруднику, а общий вход сервера — только администратору
+  assert.match(sent('sendMessage')[0].body.text, /No engine can sign in/);
   setAvailability([]);
 });
 

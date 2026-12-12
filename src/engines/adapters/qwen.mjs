@@ -5,6 +5,28 @@ import { DATA_DIR } from '../../app.mjs';
 import { DASHSCOPE_BASE_URL, qwenAuthType, qwenProcessEnv } from '../../qwen.mjs';
 import { defineEngine, envMode } from '../contract.mjs';
 import { anyKey } from '../helpers/auth.mjs';
+import { personalKeyStatus, removePersonalDir } from '../helpers/personal.mjs';
+
+/** Ключи, которые Qwen принимает при типе входа openai (OpenRouter, OpenAI, DashScope): их может задать сотрудник. */
+const QWEN_PERSONAL_KEYS = ['OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'DASHSCOPE_API_KEY'];
+// Настройки администратора, которые не должны попасть личному входу: ключи, облако и адреса API (иначе ключ сотрудника
+// ушёл бы на шлюз администратора, а модели его per-user settings.json подставились бы сотруднику).
+const QWEN_ADMIN_ENV = new Set([
+  'OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'DASHSCOPE_API_KEY',
+  'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION', 'GOOGLE_GENAI_USE_VERTEXAI',
+  'OPENAI_BASE_URL', 'ANTHROPIC_BASE_URL', 'QWEN_BASE_URL', 'QWEN_MODELS', 'QWEN_SETTINGS_FILE',
+]);
+
+const isPersonalQwen = (who) => who?.auth?.mode === 'personal';
+
+/** Окружение настроек Qwen сотрудника на личном ключе: окружение бота без ключей и адресов администратора плюс его ключи. */
+function personalQwenEnv(who) {
+  const out = {};
+  for (const [name, value] of Object.entries(process.env)) if (!QWEN_ADMIN_ENV.has(name.toUpperCase())) out[name] = value;
+  for (const name of QWEN_PERSONAL_KEYS) if (String(who?.auth?.keys?.[name] ?? '').trim()) out[name] = who.auth.keys[name];
+  out.QWEN_AUTH_TYPE = 'openai'; // личные ключи — только типа openai; тип входа администратора здесь ни при чём
+  return out;
+}
 
 const QWEN_EXIT_PLAN = {
   proceed_always: 'auto-edit',
@@ -96,8 +118,8 @@ export default defineEngine({
   proxyProvider: (env) => (env.OPENROUTER_API_KEY ? 'openrouter' : env.OPENAI_API_KEY ? 'openai' : null),
   proxyEnv: (proxy) => ({ OPENAI_API_KEY: proxy.token, QWEN_BASE_URL: proxy.baseUrl }),
   // бот передаёт тип входа флагом и в settings.json; при прокси ключей всегда openai — токен и адрес даёт прокси
-  processArgs: (_who, argv) => {
-    const type = process.env.API_KEY_PROXY ? 'openai' : qwenAuthType(process.env);
+  processArgs: (who, argv) => {
+    const type = isPersonalQwen(who) ? 'openai' : process.env.API_KEY_PROXY ? 'openai' : qwenAuthType(process.env);
     const at = argv.indexOf('--auth-type');
     return at < 0 || argv[at + 1] === type ? argv : argv.map((value, i) => (i === at + 1 ? type : value));
   },
@@ -124,7 +146,20 @@ export default defineEngine({
   adminMode: envMode('QWEN_ADMIN_MODE', 'yolo', ['plan', 'default', 'auto-edit', 'auto', 'yolo']),
   optionMode: (o) => qwenPlanMode(o),
   // настройки моделей и каталог QWEN_HOME — на каждого сотрудника (файл создаёт бот, ключа в нём нет)
-  processEnv: (who, proxy) => qwenProcessEnv(who, process.env, DATA_DIR, proxy),
+  // личный ключ: настройки и ключ собирает personal.env (процессу не должен достаться ключ администратора)
+  processEnv: (who, proxy) => (isPersonalQwen(who) ? {} : qwenProcessEnv(who, process.env, DATA_DIR, proxy)),
+  // Личный режим — свой ключ OpenRouter, OpenAI или DashScope (тип входа openai): нативного входа у Qwen Code нет.
+  // По умолчанию движок общий: сотрудник сам задаёт свой ключ командой /login.
+  personal: {
+    defaultMode: 'shared',
+    keys: QWEN_PERSONAL_KEYS.map((name) => ({ name })),
+    // personal: true — не читать per-user settings.json администратора (иначе его модели и адрес API достались бы сотруднику)
+    env: (who) => qwenProcessEnv(who, personalQwenEnv(who), DATA_DIR, null, { personal: true }),
+    status: personalKeyStatus(QWEN_PERSONAL_KEYS),
+    logout: () => {},
+    // доступ отозван: каталог Qwen сотрудника (настройки и сессии) удаляется целиком
+    wipe: (who) => removePersonalDir(who?.userId, '.qwen'),
+  },
   cleanText: (s) => s,
   // имя инструмента — в _meta.toolName (read_file, run_shell_command…), иначе заголовок или вид действия
   toolName: (u) => u._meta?.toolName || u.title || u.kind || u.toolCallId || 'tool',

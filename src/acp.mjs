@@ -38,6 +38,8 @@ let syncKill = false;
 export const setSyncKill = (on = true) => {
   syncKill = on;
 };
+/** Текущий режим завершения процессов: вызывающий восстанавливает его после временного включения. */
+export const syncKillEnabled = () => syncKill;
 
 /**
  * Завершает процесс вместе со всеми дочерними. На Windows — taskkill /T; обычно асинхронно: синхронный вызов

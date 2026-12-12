@@ -12,6 +12,7 @@ import { ADMIN_ID, db, langOf, log } from './ctx.mjs';
 import { checkCommand } from './acp.mjs';
 import { invalidateProxyCatalog, proxySession, revokeProxyToken } from './apiKeyProxy.mjs';
 import { DEFAULT_ENGINE, ENGINES, agentEnv, autoValue, brokenInSandbox, createAgent, engineCommand, engineVersion, isAuthError, isAvailable, parseCatalog, selectionRequest, setNeedsLogin } from './engines.mjs';
+import { authWho, clearPersonalKeys, clearUserAuthMode, isPersonal, migrateAuthModes } from './engineAuth.mjs';
 import { t } from './i18n.mjs';
 
 /** JSON из строки; пусто или не разобралось — fallback. */
@@ -28,12 +29,48 @@ const isEngineId = (id) => typeof id === 'string' && Object.hasOwn(ENGINES, id);
 
 // Каталог читается часто (экран /start, подвал ответа, /model) — держим разобранным в памяти; меняет его только saveCatalog.
 const catalogCache = new Map();
+const probeFailedAt = new Map(); // слот каталога → время неудачи (пауза перед повтором)
+const PROBE_RETRY_MS = 5 * 60_000;
 
-/** @returns {{models: {id,name}[], efforts: {id,name}[], defaultModel: string|null, defaultEffort: string|null, at: string, version?: string|null}|null} */
-export function getCatalog(engineId) {
+/** Каталог по готовому ключу: из памяти, иначе из базы. */
+function catalogByKey(key) {
+  if (!catalogCache.has(key)) catalogCache.set(key, parseJson(db.getSetting(key), null));
+  return catalogCache.get(key);
+}
+
+/**
+ * Ключ каталога: общий на движок или, у сотрудника на личном входе, свой (набор моделей зависит от его подписки).
+ * personal — режим, зафиксированный вызывающим: probe решает это на старте, и смена режима во время запуска не должна
+ * перепутать ключи (личный каталог иначе записался бы в общий).
+ * @param {string} engineId @param {number|null|undefined} [userId] @param {boolean|null} [personal]
+ */
+export function catalogKey(engineId, userId = null, personal = null) {
+  const own = personal ?? (userId != null && isEngineId(engineId) && isPersonal(userId, ENGINES[engineId]));
+  return userId != null && own ? `catalog:${engineId}:u${userId}` : `catalog:${engineId}`;
+}
+
+/**
+ * Каталог движка: общий или, если передан сотрудник на личном входе, его собственный (пока не получен — null).
+ * @returns {{models: {id,name}[], efforts: {id,name}[], defaultModel: string|null, defaultEffort: string|null, at: string, version?: string|null}|null}
+ */
+export function getCatalog(engineId, userId = null, personal = null) {
   if (!isEngineId(engineId)) return null;
-  if (!catalogCache.has(engineId)) catalogCache.set(engineId, parseJson(db.getSetting(`catalog:${engineId}`), null));
-  return catalogCache.get(engineId);
+  return catalogByKey(catalogKey(engineId, userId, personal));
+}
+
+/**
+ * Каталог для ограничений моделей: личный каталог сотрудника, а пока он не получен (сотрудник ещё не входил) — общий
+ * каталог движка. Так администратор может выбрать разрешённые модели заранее, а сотрудник не остаётся без моделей.
+ */
+export const catalogOrShared = (engineId, userId = null) => getCatalog(engineId, userId) ?? getCatalog(engineId);
+
+/** Забывает личный каталог сотрудника (выход из учётной записи, смена режима входа). */
+export function dropPersonalCatalog(engineId, userId) {
+  const key = `catalog:${engineId}:u${userId}`;
+  db.deleteSetting(key);
+  catalogCache.delete(key);
+  // неудачный запрос каталога не должен блокировать повтор: после входа или нового ключа список нужен сразу
+  probeFailedAt.delete(`${engineId}:u${userId}`);
 }
 
 /** Каталог считается свежим сутки, если движок с тех пор не обновлялся. */
@@ -64,14 +101,19 @@ export function catalogStaleReason(catalog, version, now = Date.now(), sig = env
 /** Можно ли не запускать агента за списком моделей: каталог моложе CATALOG_TTL_MS, версия движка и набор ключей API те же. */
 export const catalogFresh = (catalog, version, now = Date.now(), sig = envSignature()) => catalogStaleReason(catalog, version, now, sig) === null;
 
+/** Отпечаток окружения для каталога: у личного входа ключей администратора нет, каталог живёт сутки и до смены версии. */
+export const catalogSig = (engine, userId = null, personal = null) =>
+  ((personal ?? (userId != null && isPersonal(userId, engine))) ? 'personal' : envSignature());
+
 /**
  * Сохраняет каталог из ответа session/new чистой сессии (probeCatalog). Пустой список не затирает ранее полученный:
  * агент мог ответить урезанно (сбой, другая модель с другим набором уровней рассуждений). Каталог только с «Авто»
  * (например, Copilot Free) сохраняется по defaultModel — иначе /model каждый раз запускал бы probe.
  */
-export function saveCatalog(engine, res, meta = null) {
+export function saveCatalog(engine, res, meta = null, userId = null, personal = null) {
   const c = parseCatalog(engine, res, meta);
-  const old = getCatalog(engine.id);
+  const key = catalogKey(engine.id, userId, personal);
+  const old = catalogByKey(key);
   if (!c.models.length && !c.efforts.length && !c.defaultModel) return old;
   // Только «Авто» (Copilot Free): configOptions явно перечислил модели без конкретных — прежний список не подставляем.
   const onlyAuto = !c.models.length && engine.modelSource === 'config' && Boolean(c.defaultModel);
@@ -82,10 +124,10 @@ export function saveCatalog(engine, res, meta = null) {
     defaultEffort: c.defaultEffort ?? old?.defaultEffort ?? null,
     at: new Date().toISOString(),
     version: engineVersion(engine.id), // обновился движок — каталог запрашивается заново (catalogFresh)
-    envSig: envSignature(), // сменился набор ключей API — тоже
+    envSig: catalogSig(engine, userId, personal), // сменился набор ключей API — тоже
   };
-  db.setSetting(`catalog:${engine.id}`, JSON.stringify(catalog));
-  catalogCache.set(engine.id, catalog);
+  db.setSetting(key, JSON.stringify(catalog));
+  catalogCache.set(key, catalog);
   return catalog;
 }
 
@@ -102,7 +144,7 @@ export function killProbes() {
  * У OpenCode с 2.x — из кэша models.json, потому что команду `opencode models --verbose` убрали.
  * Не получилось — null: каталог сохраняется без пометок, как раньше.
  */
-async function modelMeta(engine) {
+async function modelMeta(engine, env = process.env) {
   const mm = engine.modelMeta;
   if (!mm) return null;
   let text;
@@ -115,7 +157,7 @@ async function modelMeta(engine) {
     text = r.version; // checkCommand возвращает весь вывод команды в version
   } else if (typeof mm.file === 'function') {
     try {
-      text = readFileSync(mm.file(process.env), 'utf8');
+      text = readFileSync(mm.file(env), 'utf8');
     } catch (e) {
       log(`${engine.label}: файл сведений о моделях не прочитан — ${e.message}`);
       return null;
@@ -128,24 +170,25 @@ async function modelMeta(engine) {
   return meta.size ? meta : null;
 }
 
-const probeFailedAt = new Map(); // движок → время неудачи (пауза перед повтором)
-const PROBE_RETRY_MS = 5 * 60_000;
-
 /**
  * Короткий запуск агента без запроса (в tmpdir, с настройками по умолчанию) — только чтобы узнать его модели и уровни
  * рассуждений. Одновременно не больше одного запуска на движок; после неудачи — пауза PROBE_RETRY_MS.
  */
-export function probeCatalog(engine, timeoutMs = 120_000) {
-  if (probes.has(engine.id)) return probes.get(engine.id);
-  if (Date.now() - (probeFailedAt.get(engine.id) ?? 0) < PROBE_RETRY_MS) return Promise.reject(new Error('недавняя попытка не удалась, повтор позже'));
+export function probeCatalog(engine, timeoutMs = 120_000, { userId = null } = {}) {
+  // сотрудник на личном входе: запуск идёт под его входом (его каталог входа, без ключей администратора) и сохраняется отдельно
+  const personal = userId != null && isPersonal(userId, engine);
+  const slot = personal ? `${engine.id}:u${userId}` : engine.id;
+  if (probes.has(slot)) return probes.get(slot);
+  if (Date.now() - (probeFailedAt.get(slot) ?? 0) < PROBE_RETRY_MS) return Promise.reject(new Error('недавняя попытка не удалась, повтор позже'));
   const run = (async () => {
-    const probeWho = engine.probe?.who ?? {};
-    const tempHomeEnv = engine.probe?.tempHomeEnv ?? null;
+    const probeWho = { ...(engine.probe?.who ?? {}), ...(personal ? { userId, ...authWho(userId, engine) } : {}) };
+    // временный домашний каталог нужен общему запуску; у личного входа каталог настоящий — иначе входа в нём нет
+    const tempHomeEnv = personal ? null : engine.probe?.tempHomeEnv ?? null;
     const probeHome = tempHomeEnv ? mkdtempSync(join(tmpdir(), `acpgram-${engine.id}-probe-`)) : null;
     let proxy = null;
     let a = null;
     try {
-      proxy = proxySession(engine);
+      proxy = personal ? null : proxySession(engine);
       a = createAgent(engine, {
         cwd: tmpdir(),
         who: probeWho,
@@ -155,22 +198,23 @@ export function probeCatalog(engine, timeoutMs = 120_000) {
       });
       probeAgents.add(a);
       const res = await a.init(null, { timeoutMs });
-      probeFailedAt.delete(engine.id);
-      setNeedsLogin(engine.id, false);
-      return saveCatalog(engine, res, await modelMeta(engine));
+      probeFailedAt.delete(slot);
+      if (!personal) setNeedsLogin(engine.id, false);
+      const metaEnv = personal ? { ...process.env, ...engine.personal.env(probeWho) } : process.env;
+      return saveCatalog(engine, res, await modelMeta(engine, metaEnv), personal ? userId : null, personal);
     } catch (e) {
-      probeFailedAt.set(engine.id, Date.now());
-      setNeedsLogin(engine.id, isAuthError(e));
+      probeFailedAt.set(slot, Date.now());
+      if (!personal) setNeedsLogin(engine.id, isAuthError(e));
       throw e;
     } finally {
       revokeProxyToken(proxy?.token);
       a?.close();
       if (probeHome) rmSync(probeHome, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
       if (a) probeAgents.delete(a);
-      probes.delete(engine.id);
+      probes.delete(slot);
     }
   })();
-  probes.set(engine.id, run);
+  probes.set(slot, run);
   return run;
 }
 
@@ -218,10 +262,50 @@ export function setEngineGrant(userId, engineId, on) {
   if (!isEngineId(engineId) || engineId === DEFAULT_ENGINE) return grantedEngines(userId);
   const extra = new Set(grantedEngines(userId).filter((id) => id !== DEFAULT_ENGINE));
   if (on) extra.add(engineId);
-  else extra.delete(engineId);
+  else {
+    extra.delete(engineId);
+    clearUserAuthMode(userId, engineId); // при повторной выдаче снова действует настройка движка
+    forgetPersonalAuth(userId, engineId);
+  }
   db.setUserEngines(userId, [...extra]);
   return grantedEngines(userId);
 }
+
+/** Удаляет личный вход сотрудника в движке и его личный каталог моделей (движок отозван, пользователь вышел). */
+export function forgetPersonalAuth(userId, engineId) {
+  const engine = ENGINES[engineId];
+  if (!engine?.personal) return;
+  try {
+    engine.personal.logout({ userId });
+  } catch (e) {
+    log(`⚠️ ${engine.label}: личный вход сотрудника не удалён — ${e.message} | пользователь`, userId);
+  }
+  clearPersonalKeys(userId, engine);
+  dropPersonalCatalog(engineId, userId);
+}
+
+/**
+ * Удаляет личные входы сотрудника во всех движках (доступ отозван). Если адаптер умеет `wipe`, убирается весь личный
+ * каталог движка (история и настройки): сотрудник в бота больше не вернётся, а в обычном «Выйти» история сохраняется.
+ */
+export function forgetAllPersonalAuth(userId) {
+  for (const [id, engine] of Object.entries(ENGINES)) {
+    if (!engine?.personal) continue;
+    try {
+      (engine.personal.wipe ?? engine.personal.logout)({ userId });
+    } catch (e) {
+      log(`⚠️ ${engine.label}: личные данные сотрудника не удалены — ${e.message} | пользователь`, userId);
+    }
+    clearPersonalKeys(userId, engine);
+    dropPersonalCatalog(id, userId);
+  }
+}
+
+/**
+ * Единовременный перенос при выходе версии с режимами входа: уже работающие сотрудники остаются на общем входе.
+ * @returns {number} сколько сотрудников получили явный общий режим
+ */
+export const migrateEngineAuth = () => migrateAuthModes(grantedEngines);
 
 /** Ограничение моделей сотрудника в движке: список разрешённых id или null (разрешены все). */
 export function modelRestriction(userId, engineId) {
@@ -233,9 +317,14 @@ export function modelRestriction(userId, engineId) {
 /** Сколько моделей каталога разрешено сотруднику (модели, исчезнувшие из каталога, не считаются); null — все. */
 export const allowedCount = (userId, engineId) => (modelRestriction(userId, engineId) ? allowedModels(userId, engineId).length : null);
 
-/** Модели движка, доступные пользователю (из каталога). */
+/**
+ * Модели движка, доступные пользователю (из каталога: у сотрудника на личном входе — из его личного каталога).
+ * Ограничение администратора может не совпасть с личным каталогом сотрудника (другая подписка): тогда список пуст, и
+ * об этом говорят и сотруднику (`/model`), и администратору (экран «Модели сотрудника»). Подставлять сюда общий каталог
+ * нельзя: показанные модели у учётной записи сотрудника отсутствуют, и запрос всё равно не выполнится.
+ */
 export function allowedModels(userId, engineId) {
-  const models = getCatalog(engineId)?.models ?? [];
+  const models = catalogOrShared(engineId, userId)?.models ?? [];
   const r = modelRestriction(userId, engineId);
   return r ? models.filter((m) => r.includes(m.id)) : models;
 }
@@ -254,7 +343,7 @@ export function modelAllowed(userId, engineId, actualId) {
  * Последнюю разрешённую модель выключить нельзя. Возвращает {ok, restriction}.
  */
 export function toggleModel(userId, engineId, modelId) {
-  const all = (getCatalog(engineId)?.models ?? []).map((m) => m.id);
+  const all = (catalogOrShared(engineId, userId)?.models ?? []).map((m) => m.id);
   if (!all.includes(modelId)) return { ok: false, restriction: modelRestriction(userId, engineId) };
   // считаем только модели из каталога: исчезнувшие id не должны мешать проверке «последней модели»
   const set = new Set((modelRestriction(userId, engineId) ?? all).filter((id) => all.includes(id)));
@@ -307,7 +396,7 @@ export function pushRecentModel(userId, engineId, modelId) {
  * при ограничении моделей «Авто» недоступно — берётся первая разрешённая модель.
  */
 export function effectiveSelection(userId, engine) {
-  const catalog = getCatalog(engine.id);
+  const catalog = getCatalog(engine.id, userId);
   const models = allowedModels(userId, engine.id);
   let model = db.getSetting(choiceKey(userId, engine.id, 'model'));
   if (model && !models.some((m) => m.id === model)) model = null;
@@ -318,8 +407,8 @@ export function effectiveSelection(userId, engine) {
 }
 
 /** Название модели / уровня по каталогу. */
-export function choiceName(engine, kind, value) {
-  const catalog = getCatalog(engine.id);
+export function choiceName(engine, kind, value, userId = null) {
+  const catalog = getCatalog(engine.id, userId);
   const list = kind === 'model' ? catalog?.models : catalog?.efforts;
   return list?.find((x) => x.id === value)?.name ?? value;
 }
@@ -348,7 +437,7 @@ export async function syncSelection(userId, a) {
     const current = a.applied[kind];
     if (target === (current ?? null)) continue;
     // вернуться к «Авто» нужно, только если бот раньше выставлял своё значение
-    const value = target ?? (current != null ? autoValue(engine, getCatalog(engine.id), kind) : null);
+    const value = target ?? (current != null ? autoValue(engine, getCatalog(engine.id, userId), kind) : null);
     if (value == null) continue;
     try {
       await a.request(...selectionRequest(engine, a.sessionId, kind, value));
@@ -359,7 +448,7 @@ export async function syncSelection(userId, a) {
       log(`⚠️ ${engine.label}: не удалось выставить ${kind} = ${value}: ${e.message}`);
       a.applied[kind] = '?'; // что сейчас в сессии — неизвестно, в следующий раз выставим снова
       if (kind === 'model' && restricted) {
-        throw new ModelAccessError(t('access.switchFail', langOf(userId), { engine: engine.label, model: choiceName(engine, 'model', value) }));
+        throw new ModelAccessError(t('access.switchFail', langOf(userId), { engine: engine.label, model: choiceName(engine, 'model', value, userId) }));
       }
     }
   }

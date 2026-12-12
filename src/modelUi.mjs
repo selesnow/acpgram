@@ -1,9 +1,10 @@
 // Команда /model: модель и уровень рассуждений текущего движка. Выбор запоминается для пользователя отдельно по движкам
 // и применяется к живой сессии перед следующим запросом (turn.mjs → syncSelection).
 // /model <запрос> — поиск модели по названию (при большом каталоге, как у OpenCode, — самый быстрый путь).
-import { allowedModels, catalogStaleReason, effectiveSelection, getCatalog, modelRestriction, probeCatalog, pushRecentModel, recentModels, saveChoice } from './access.mjs';
+import { allowedModels, catalogSig, catalogStaleReason, effectiveSelection, getCatalog, modelRestriction, probeCatalog, pushRecentModel, recentModels, saveChoice } from './access.mjs';
 import { langOf, log, say } from './ctx.mjs';
-import { engineVersion } from './engines.mjs';
+import { isPersonal, personalNeedsLogin } from './engineAuth.mjs';
+import { engineVersion, isAuthError } from './engines.mjs';
 import { t } from './i18n.mjs';
 import { engineOf } from './state.mjs';
 import { modelChosen, modelGroupMenu, modelMenu, modelSearchMenu } from './ui.mjs';
@@ -15,14 +16,19 @@ import { findByRef, modelWidget, widgetFits } from './widgets.mjs';
  * Каталог движка. Нет каталога — запрашиваем у агента в фоне, пользователю «ещё загружается». Каталог устарел (сутки,
  * новая версия движка, другой набор ключей API) — запрашиваем заново и ждём, чтобы список был актуальным; не получилось —
  * показываем прежний. Один запуск на движок, после неудачи пауза.
+ * У сотрудника на личном входе каталог свой (набор моделей зависит от его подписки) и запрашивается под его входом.
  */
-async function catalogOf(engine, lang, to) {
-  const c = getCatalog(engine.id);
-  const reason = catalogStaleReason(c, engineVersion(engine.id));
+async function catalogOf(engine, lang, to, userId) {
+  const c = getCatalog(engine.id, userId);
+  const reason = catalogStaleReason(c, engineVersion(engine.id), Date.now(), catalogSig(engine, userId));
   if (reason === null) return c;
-  const run = probeCatalog(engine);
+  const run = probeCatalog(engine, undefined, { userId });
   if (!c) {
-    run.catch((e) => log(`${engine.label}: список моделей не получен — ${e.message}`));
+    run.catch((e) => {
+      log(`${engine.label}: список моделей не получен — ${e.message}`);
+      // личный вход или ключ отклонён: без подсказки сотрудник видел бы «загружается» бесконечно
+      if (userId != null && isAuthError(e)) say(to, t('auth.rejected', lang, { engine: engine.label })).catch(() => {});
+    });
     return c;
   }
   log(`${engine.label}: список моделей обновляется по запросу /model — ${reason}`);
@@ -78,7 +84,12 @@ export function modelWidgetHtml(st, engine, catalog) {
 export async function handleModel(st, query = '', { classic = false } = {}) {
   const engine = engineOf(st);
   const lang = langOf(st.userId);
-  const catalog = await catalogOf(engine, lang, st.to);
+  // ограничение администратора не совпало с каталогом сотрудника (другой тариф входа): моделей нет — говорим прямо,
+  // иначе сотрудник увидел бы пустой список или «Авто», которое недоступно при ограничении
+  if (modelRestriction(st.userId, engine.id) && !allowedModels(st.userId, engine.id).length) return say(st.to, t('access.noModels', lang, { engine: engine.label }));
+  // личный вход ещё не выполнен: списка моделей нет, пока сотрудник не войдёт (/login)
+  if (personalNeedsLogin(st.userId, engine) && !getCatalog(engine.id, st.userId)) return say(st.to, t('auth.needLogin', lang, { engine: engine.label }));
+  const catalog = await catalogOf(engine, lang, st.to, isPersonal(st.userId, engine) ? st.userId : null);
   if (!catalog) return say(st.to, t('model.loading', lang, { engine: engine.label }));
   const q = String(query ?? '').trim();
   if (!q && !classic) {
@@ -99,7 +110,7 @@ export async function handleModel(st, query = '', { classic = false } = {}) {
  */
 export function applyChoice(st, engine, kind, ref) {
   const lang = langOf(st.userId);
-  const catalog = getCatalog(engine.id);
+  const catalog = getCatalog(engine.id, st.userId);
   if (!catalog) return { ok: false, error: t('model.noCatalog', lang) };
   const list = kind === 'model' ? allowedModels(st.userId, engine.id) : engine.effortConfig ? catalog.efforts : [];
   let value = null;
@@ -127,7 +138,7 @@ export async function onModelCallback(st, cb) {
   const { ack, edit } = cbCtx(st, cb, { label: 'model menu:' });
   const engine = engineOf(st);
   if (!m || m[1] !== engine.id) return ack(t('model.engineChanged', lang));
-  const catalog = getCatalog(engine.id);
+  const catalog = getCatalog(engine.id, st.userId);
   if (!catalog) return ack(t('model.noCatalog', lang));
   if (m[2] === 'g' || m[2] === 's') {
     // группа или вендор (или «Назад» к группам, ~): меню меняется на месте, выбор не сохраняется

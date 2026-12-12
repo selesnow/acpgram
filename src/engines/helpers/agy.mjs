@@ -40,6 +40,8 @@ function seedSettings(target, source) {
 
 /**
  * Создаёт каталоги сотрудника (вход, настройки, сессии) и при первом запуске переносит `modelProvider`.
+ * На личном входе (who.auth.mode === 'personal') настройки администратора не переносятся: `modelProvider: gemini`
+ * заставил бы Antigravity искать ключ Gemini API, которого у сотрудника нет, а не входить под его учётной записью.
  * @returns {{geminiDir: string, appDir: string}}
  */
 export function ensureAgyDirs(who = {}, base = DATA_DIR, globalHome = homedir()) {
@@ -47,13 +49,19 @@ export function ensureAgyDirs(who = {}, base = DATA_DIR, globalHome = homedir())
   const appDir = agyAppDir(who?.userId, base);
   const legacyDir = join(geminiDir, 'antigravity');
   for (const dir of [geminiDir, appDir, legacyDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (who?.auth?.mode === 'personal') return { geminiDir, appDir };
   seedSettings(join(appDir, 'settings.json'), join(globalHome, '.gemini', 'antigravity-cli', 'settings.json'));
   seedSettings(join(legacyDir, 'settings.json'), join(globalHome, '.gemini', 'antigravity', 'settings.json'));
   return { geminiDir, appDir };
 }
 
-/** Флаги каталогов сотрудника без создания папок (папки создаёт processEnv или вход). */
-export const agyDirFlags = (who = {}, base = DATA_DIR) => ['--gemini-dir', agyGeminiDir(who?.userId, base), '--app-data-dir', agyAppDir(who?.userId, base)];
+/**
+ * Флаги каталогов сотрудника без создания папок (папки создаёт processEnv или вход).
+ * `--app-data-dir` не передаём: Antigravity принимает в нём только относительный путь и падает на абсолютном
+ * (`language server failed to start: must not be absolute`). Относительное имя по умолчанию — `antigravity-cli`,
+ * agy раскрывает его внутри `--gemini-dir`, то есть ровно в `agyAppDir` сотрудника.
+ */
+export const agyDirFlags = (who = {}, base = DATA_DIR) => ['--gemini-dir', agyGeminiDir(who?.userId, base)];
 
 /** Флаги Antigravity с каталогами сотрудника: одинаковые для входа и для сессии. */
 export const agyDirsArgs = (who = {}, base = DATA_DIR) => {

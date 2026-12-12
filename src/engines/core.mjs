@@ -348,9 +348,13 @@ export function parseUsage(res, usageUpdate) {
  * переменные скриптов проекта) передаются как есть. Имена сравниваются без учёта регистра (Windows).
  * Секретные переменные входа, которые объявил адаптер (authEnv: токен подписки, ключи облака), получает только свой
  * движок и только без прокси ключей (API_KEY_PROXY=1): в этом режиме настоящие секреты в процесс агента не попадают.
+ * personal — личный вход сотрудника: ключи API, токены и облачные настройки администратора процессу не передаются
+ * вовсе (ни свои, ни чужих провайдеров), вход идёт только из каталога сотрудника.
  * @param {{apiKeys?: string[]|null, authEnv?: readonly string[], hiddenEnv?: readonly string[], id?: string}} engine
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {{personal?: boolean}} [opts]
  */
-export function agentEnv(engine, env = process.env) {
+export function agentEnv(engine, env = process.env, { personal = false } = {}) {
   const own = engine.apiKeys ? new Set(engine.apiKeys.map((k) => k.toUpperCase())) : null;
   const hidden = new Set((engine.hiddenEnv ?? []).map((k) => k.toUpperCase()));
   const authOwn = envMatcher(engine.authEnv);
@@ -363,6 +367,7 @@ export function agentEnv(engine, env = process.env) {
     const key = name.toUpperCase();
     if (BOT_ONLY_ENV.has(key) || hidden.has(key) || hide.has(key) || key === 'AGENT_ENV_HIDE' || key === 'AGENT_ENV_PASS') continue;
     const provider = PROVIDER_KEYS.has(key);
+    if (personal && (provider || authOwn(key) || (own && own.has(key)))) continue;
     if (provider && (proxy || dropOwn || (own && !own.has(key)))) continue;
     if (!provider && !pass.has(key) && SECRET_ENV.test(key) && (proxy || !authOwn(key) || (!own && dropOwn))) continue;
     out[name] = value;
@@ -378,6 +383,47 @@ export function stripProviderKeys(env) {
   return out;
 }
 
+/** Убирает из окружения всё, что даёт вход «от имени администратора»: ключи провайдеров, apiKeys и authEnv движка. */
+export function stripSharedAuth(engine, env) {
+  const authOwn = envMatcher(engine.authEnv);
+  const own = new Set((engine.apiKeys ?? []).map((k) => k.toUpperCase()));
+  const out = {};
+  for (const [name, value] of Object.entries(env ?? {})) {
+    const key = name.toUpperCase();
+    if (PROVIDER_KEYS.has(key) || own.has(key) || authOwn(key)) continue;
+    out[name] = value;
+  }
+  return out;
+}
+
+/**
+ * Личные ключи сотрудника (who.auth.keys, их кладёт вызывающий из базы) → переменные окружения его процесса.
+ * Передаются только имена, которые движок объявил в personal.keys: чужое имя из базы в процесс не попадёт.
+ */
+export function personalKeyEnv(engine, who) {
+  const allowed = new Set((engine?.personal?.keys ?? []).map((key) => key.name));
+  const out = {};
+  for (const [name, value] of Object.entries(who?.auth?.keys ?? {})) {
+    if (allowed.has(name) && String(value ?? '').trim()) out[name] = String(value);
+  }
+  return out;
+}
+
+/** Работает ли процесс сотрудника на его личном входе: режим выбран вызывающим (who.auth) и движок его поддерживает. */
+export const isPersonalWho = (engine, who) => Boolean(engine?.personal) && who?.auth?.mode === 'personal';
+
+/**
+ * Вид общего входа администратора, который получили бы сотрудники в режиме «общий» (по статусу входа адаптера):
+ * 'key' — ключ API или облако, 'subscription' — вход по учётной записи (подписка), null — не определён или бесплатный.
+ * Подписку по условиям провайдеров нельзя передавать другим людям: администратор видит предупреждение.
+ */
+export function sharedKind(engine, env = process.env) {
+  const status = engine?.authStatus?.({ userId: null }, env) ?? null;
+  if (status === 'apiKey' || status === 'cloud') return 'key';
+  if (status === 'token' || status === 'login' || status === 'local') return 'subscription';
+  return null;
+}
+
 /**
  * Создаёт клиент агента (AgentClient) для движка.
  * @param {object} engine
@@ -387,8 +433,18 @@ export function stripProviderKeys(env) {
  *   wrap — запуск через программу-обёртку (песочница, sandbox.agentSandbox): {command, args, env}; её аргументы уже
  *   заканчиваются командой движка, аргументы движка добавляются следом, а окружение проходит через wrap.env.
  */
-export function createAgent(engine, { who, wrap = null, extraEnv = null, proxy = null, launch, ...opts }) {
-  const base = { ...agentEnv(engine), ...(who && engine.processEnv ? engine.processEnv(who, proxy) : {}), ...(extraEnv ?? {}) };
+export function createAgent(engine, { who, wrap = null, extraEnv = null, proxy: proxyOpt = null, launch, ...opts }) {
+  // Личный вход (who.auth.mode === 'personal'): процесс получает каталог входа сотрудника (engine.personal.env) и не
+  // получает ничего «от администратора»: ни ключей, ни токенов, ни прокси ключей — даже если их задал адаптер в processEnv.
+  const personal = isPersonalWho(engine, who);
+  const proxy = personal ? null : proxyOpt;
+  const shared = { ...agentEnv(engine, process.env, { personal }), ...(who && engine.processEnv ? engine.processEnv(who, proxy) : {}) };
+  const base = {
+    ...(personal ? stripSharedAuth(engine, shared) : shared),
+    ...(personal ? engine.personal.env(who) : {}),
+    ...(personal ? personalKeyEnv(engine, who) : {}),
+    ...(extraEnv ?? {}),
+  };
   const withProxy = proxy ? { ...stripProviderKeys(base), ...(proxy?.env ?? {}) } : base;
   const env = wrap ? wrap.env(withProxy) : withProxy;
   let command = wrap ? wrap.command : engineCommand(engine);
@@ -403,7 +459,8 @@ export function createAgent(engine, { who, wrap = null, extraEnv = null, proxy =
   const agent = new AcpAgent({ ...opts, who: who ?? null, env, command, args, noShell: Boolean(direct?.noShell), name: engine.label, quietStderr: engine.quietStderr ?? null, quietStderrBlock: engine.quietStderrBlock ?? null, reverseRequests: engine.reverseRequests ?? null });
   agent.engine = engine;
   // процесс получил собственный ключ движка: при отказе по ключу возможен откат на вход (canAuthFallback)
-  agent.keyAuth = !proxy && ownKeyPresent(engine, base);
+  agent.keyAuth = !proxy && !personal && ownKeyPresent(engine, base);
+  agent.personalAuth = personal;
   return agent;
 }
 

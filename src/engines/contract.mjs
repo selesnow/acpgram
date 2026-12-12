@@ -135,6 +135,36 @@ function validateLoginFromBot(id, value) {
   if (value.capture === 'token' && (!value.tokenPattern || !value.tokenEnv)) fail(id, 'loginFromBot.capture', 'нужны tokenPattern и tokenEnv');
 }
 
+/**
+ * Личный вход сотрудника: у движка есть собственный каталог входа, который бот подставляет процессу сотрудника.
+ * env(who) — переменные, указывающие на каталог сотрудника (и создающие его); status(who) — 'login' или 'unknown';
+ * login — как войти из бота (как loginFromBot, но доступно каждому); logout(who) — удаляет только данные входа
+ * (история и настройки сотрудника остаются); wipe(who) — убирает всё личное при отзыве доступа (необязателен);
+ * loginRequired — без входа работать нельзя (у OpenCode бесплатные модели идут и без входа).
+ */
+function validatePersonal(id, value) {
+  if (value === undefined) return;
+  if (!isObject(value)) fail(id, 'personal', 'ожидается объект { env, status, login, logout, loginRequired? }');
+  for (const field of ['env', 'status', 'logout']) {
+    if (typeof value[field] !== 'function') fail(id, `personal.${field}`, 'ожидается функция who → …');
+  }
+  if (value.loginRequired !== undefined && typeof value.loginRequired !== 'boolean') fail(id, 'personal.loginRequired', 'ожидается boolean');
+  if (value.wipe !== undefined && typeof value.wipe !== 'function') fail(id, 'personal.wipe', 'ожидается функция who → …');
+  if (value.defaultMode !== undefined && value.defaultMode !== 'personal' && value.defaultMode !== 'shared') fail(id, 'personal.defaultMode', 'ожидается personal или shared');
+  if (value.keys !== undefined) {
+    // личные ключи: движок без входа в учётную запись (или рядом с ним) принимает от сотрудника ключ API / токен
+    if (!Array.isArray(value.keys) || !value.keys.length) fail(id, 'personal.keys', 'ожидается непустой массив { name }');
+    for (const key of value.keys) {
+      if (!isObject(key) || typeof key.name !== 'string' || !ENV_NAME.test(key.name)) fail(id, 'personal.keys', 'элемент — объект с именем переменной окружения в name');
+    }
+  }
+  if (value.login === undefined && value.keys === undefined) fail(id, 'personal.login', 'нужен способ входа { acp | command } или личные ключи keys');
+  if (value.login === undefined) return;
+  validateLoginFromBot(id, value.login);
+  if (value.login.admin) fail(id, 'personal.login.admin', 'личный вход доступен каждому: admin не задаётся');
+  if (value.login.capture) fail(id, 'personal.login.capture', 'бот не перехватывает токены личного входа: вход сохраняет сам CLI');
+}
+
 function validateLists(id, spec) {
   for (const field of ['configDirs', 'configFiles', 'sandboxEnv', 'hiddenEnv', 'agentCommands']) {
     if (spec[field] !== undefined) stringArray(id, field, spec[field]);
@@ -241,6 +271,7 @@ export function validateEngine(spec) {
   if (spec.defaultAllowed !== undefined && typeof spec.defaultAllowed !== 'boolean') fail(id, 'defaultAllowed', 'ожидается boolean');
   if (spec.defaultOrder !== undefined && !Number.isFinite(spec.defaultOrder)) fail(id, 'defaultOrder', 'ожидается число');
   validateLoginFromBot(id, spec.loginFromBot);
+  validatePersonal(id, spec.personal);
   validateProbe(id, spec);
   return spec;
 }

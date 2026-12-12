@@ -2,6 +2,7 @@
 import { langOf, log, say } from './ctx.mjs';
 import { canUseEngine, grantedEngines, userEngines } from './access.mjs';
 import { proxyEnabled, proxyUnsupportedEngineIds } from './apiKeyProxy.mjs';
+import { authMode, isPersonal, personalNeedsLogin, personalStatus, supportsPersonal } from './engineAuth.mjs';
 import { DEFAULT_ENGINE, ENGINES, engineVersionState, isAvailable, needsLogin } from './engines.mjs';
 import { t } from './i18n.mjs';
 import { endAgent, engineOf, isAdmin, saveEngine } from './state.mjs';
@@ -18,9 +19,16 @@ const proxyOffIds = () => (proxyEnabled() ? new Set(proxyUnsupportedEngineIds())
  * без запуска CLI. Пусто, если адаптер способ входа не сообщает.
  */
 export function authLine(engine, userId, lang) {
-  const status = engine?.authStatus?.({ userId }) ?? null;
-  return status ? `\n\n${th('eng.auth', lang, { kind: t(`eng.auth.${status}`, lang) })}` : '';
+  // на личном входе показываем вход самого сотрудника, а не администратора
+  const status = engine && isPersonal(userId, engine) ? personalStatus(userId, engine) : engine?.authStatus?.({ userId }) ?? null;
+  if (!status) return '';
+  // у сотрудника на движке с личным входом — ещё и режим (личный или общий)
+  const mode = engine && !isAdmin(userId) && supportsPersonal(engine) ? ` (${t(`auth.mode.${authMode(userId, engine)}`, lang)})` : '';
+  return `\n\n${th('eng.auth', lang, { kind: t(`eng.auth.${status}`, lang) + mode })}`;
 }
+
+/** Движку нужен вход: на личном входе — у самого сотрудника, на общем — вход на сервере (определяется при запуске). */
+const loginNeeded = (userId, engine) => (isPersonal(userId, engine) ? personalNeedsLogin(userId, engine) : needsLogin(engine.id));
 
 /** Один пункт списка предупреждений о версии: старее требуемой, новее проверенной или не определена. */
 function versionItemText(lang, engine, state) {
@@ -65,7 +73,7 @@ function switchEngine(st, id) {
   // не блокируем выбор: только предупреждаем, что движок не авторизован или работает на непроверенной версии
   const versionWarn = engineVersionState(id);
   const warns = [
-    needsLogin(id) ? `\n\n${th('eng.needLogin', lang, { engine: e.label })}` : '',
+    loginNeeded(st.userId, e) ? `\n\n${th(isPersonal(st.userId, e) ? 'auth.needLoginShort' : 'eng.needLogin', lang, { engine: e.label })}` : '',
     versionWarn?.level === 'warn' ? `\n\n${th('engine.versionWarn', lang, { list: versionItemText(lang, e, versionWarn) })}` : '',
   ];
   const warn = hRaw(warns.filter(Boolean).join(''));
@@ -101,7 +109,7 @@ export async function handleEngine(st, arg) {
     engines,
     current: engineOf(st).id,
     defaultId: DEFAULT_ENGINE,
-    needLogin: engines.filter((x) => needsLogin(x.id)).map((x) => x.id),
+    needLogin: engines.filter((x) => loginNeeded(st.userId, x)).map((x) => x.id),
     // выданные пользователю, но не запустившиеся на сервере; причины по версии и прокси показываются отдельно
     unavailable: granted
       .filter((id) => !isAvailable(id) && !proxyOff?.has(id) && engineVersionState(id)?.level !== 'blocked')

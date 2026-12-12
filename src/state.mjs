@@ -2,10 +2,11 @@
 // Состояние по пользователям: у каждого свой процесс агента, движок, проект, флаг «занят» и разрешения.
 import { ADMIN_ID, IDLE_MINUTES, IDLE_MS, LEVEL_KEYS, MAX_AGENTS, db, langOf, levelName, log, pending, say } from './ctx.mjs';
 import { positiveEnv } from './app.mjs';
-import { availableCommandNames } from './acp.mjs';
+import { availableCommandNames, setSyncKill, syncKillEnabled } from './acp.mjs';
 import { proxySession, revokeProxyToken } from './apiKeyProxy.mjs';
 import { grokError, t } from './i18n.mjs';
 import { canUseEngine, modelAllowed, parseJson } from './access.mjs';
+import { authWho, personalNeedsLogin } from './engineAuth.mjs';
 import { actualModelFromUpdate, DEFAULT_ENGINE, ENGINES, createAgent, engineCommand, engineMode, getEngine, modeAllowed, resolveEngine } from './engines.mjs';
 import { CASE_INSENSITIVE_FS, HOME, ROOT, USER_WORKSPACES, insideRoot, isPersonalRoot, isWithin, myRootLabel, prefOfUser, pushRecent, rootModeOf, rootRel, samePath, showPath, userRoot } from './projects.mjs';
 import { SANDBOX, agentSandbox } from './sandbox.mjs';
@@ -29,7 +30,7 @@ export const AGENT_FIELDS = Object.freeze([
   'caps', 'authMethods', '#finished', 'mode', 'lastUpdateAt', 'engine',
   'startedAt', 'ready', 'commands', 'lastCostTotal', 'lastModel',
   'applied', 'costBaseUnknown', 'dbSessionId', 'sessionRules', 'costSoFar',
-  'resumeFailed', 'promptCount', 'noShell', 'keyAuth',
+  'resumeFailed', 'promptCount', 'noShell', 'keyAuth', 'personalAuth',
 ]);
 
 const states = new Map(); // userId -> состояние
@@ -328,6 +329,54 @@ export function applyRootChange(userId) {
 }
 
 /**
+ * Режим или данные входа сотрудника в движок изменились (режим сменил администратор, сотрудник вошёл или вышел):
+ * его сессии в этом движке закрываются, чтобы новая сессия началась с новым входом. Сессия чужого входа не продолжается.
+ * sync — дождаться завершения процессов до удаления данных входа (иначе работающий CLI успел бы записать вход обратно);
+ * начатый вход в этот движок отменяется: он завершился бы уже после смены режима или отзыва.
+ */
+export function applyAuthChange(userId, engineId, { sync = false, reason = 'auth' } = {}) {
+  const wasSync = syncKillEnabled();
+  if (sync) setSyncKill(true);
+  try {
+    for (const st of statesOf(userId)) {
+      if (st.login?.engineId === engineId) dropLogin(st, userId);
+      if (st.agent?.engine?.id === engineId) stopUser(st, reason);
+    }
+  } finally {
+    if (sync) setSyncKill(wasSync);
+  }
+}
+
+/** Отменяет начатый вход сотрудника (ожидание кода, ключа или процесс CLI), не дожидаясь тайм-аута. */
+function dropLogin(st, userId) {
+  const login = st.login;
+  if (!login) return;
+  st.login = null;
+  if (login.timer) clearTimeout(login.timer);
+  try {
+    login.decide?.({ action: 'cancel' });
+    login.cancel?.();
+    login.agent?.close();
+  } catch {
+    /* процесс мог завершиться сам */
+  }
+  log('начатый вход отменён: режим входа или доступ изменились | пользователь', userId, '| движок', login.engineId);
+}
+
+/**
+ * Закрывает все диалоги сотрудника (отзыв доступа). sync — успеть завершить процессы до удаления личных данных.
+ */
+export function stopAllUserSessions(userId, reason, { sync = false } = {}) {
+  const wasSync = syncKillEnabled();
+  if (sync) setSyncKill(true);
+  try {
+    for (const st of statesOf(userId)) stopUser(st, reason);
+  } finally {
+    if (sync) setSyncKill(wasSync);
+  }
+}
+
+/**
  * Явное закрытие сессии: прерывает запрос (если идёт), снимает ожидающие разрешения, убивает процесс агента.
  * Сессию можно возобновить позже через /sessions. Возвращает false, если закрывать было нечего.
  */
@@ -465,9 +514,16 @@ async function startAgent(st, options = /** @type {{resume?: string}} */ ({})) {
   reserveSlot(st);
   const engine = engineOf(st);
   const allowed = modeFor(st.userId, engine);
+  // режим входа: на личном входе процесс получает каталог входа сотрудника, а ключей и токенов администратора не получает;
+  // если сотрудник ещё не вошёл, на общий вход бот не переключается — просит войти (/login)
+  const auth = authWho(st.userId, engine);
+  if (personalNeedsLogin(st.userId, engine)) {
+    log('вход в движок не выполнен (личный режим) — агент не запущен | пользователь', st.userId, '| движок', engine.id);
+    throw new ProjectError(t('auth.needLogin', langOf(st.userId), { engine: engine.label }));
+  }
   let proxy;
   try {
-    proxy = proxySession(engine, { who: { userId: st.userId } });
+    proxy = auth.auth.mode === 'personal' ? null : proxySession(engine, { who: { userId: st.userId } });
   } catch (e) {
     log('⚠️ токен прокси ключей API не выдан — агент не запущен | пользователь', st.userId, '| причина', e.message);
     throw new ProjectError(t('state.proxyFail', langOf(st.userId), { engine: engine.label }), { cause: e });
@@ -481,7 +537,7 @@ async function startAgent(st, options = /** @type {{resume?: string}} */ ({})) {
     wrap: sandboxFor(st, cwd, engine),
     extraEnv: agentGitEnv(st.userId),
     // уровень доступа — и в окружение процесса (у OpenCode права задаются конфигом, а не режимом сессии)
-      who: { userId: st.userId, admin: isAdmin(st.userId), level: db.getUser(st.userId)?.level },
+      who: { userId: st.userId, admin: isAdmin(st.userId), level: db.getUser(st.userId)?.level, ...auth },
     proxy,
     onUpdate: (u) => {
       // собственные команды агента («/compact» у Claude Code) — приходят и во время запуска; по ним бот отличает

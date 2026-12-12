@@ -198,10 +198,12 @@ function settingsEqual(a, b) {
  * своего типа входа и адрес API. При прокси ключей — всегда тип openai: бот подставляет адрес и токен прокси.
  *
  * Приоритет моделей: QWEN_MODELS > существующий per-user settings.json > глобальный ~/.qwen/settings.json > дефолт.
- * Это позволяет использовать уже настроенный на машине Qwen Code без ручной копии моделей.
+ * Это позволяет использовать уже настроенный на машине Qwen Code без ручной копии моделей. На личном входе сотрудника
+ * глобальные настройки администратора не читаются.
  * @param {{userId?: number|string}} who
+ * @param {object} [opts] personal — личный вход сотрудника (без настроек администратора)
  */
-export function qwenProcessEnv(who = {}, env = process.env, base = DATA_DIR, proxy = null) {
+export function qwenProcessEnv(who = {}, env = process.env, base = DATA_DIR, proxy = null, { personal = false } = {}) {
   const home = qwenHome(who.userId, base);
   const file = join(home, 'settings.json');
   const authType = proxy ? 'openai' : qwenAuthType(env);
@@ -217,7 +219,7 @@ export function qwenProcessEnv(who = {}, env = process.env, base = DATA_DIR, pro
 
   const explicitModels = env.QWEN_MODELS?.trim() ? parseQwenModels(env.QWEN_MODELS) : null;
   const existing = readQwenSettingsFile(file);
-  const global = explicitModels || existing ? null : readQwenSettingsFile(globalQwenSettingsPath(env));
+  const global = personal || explicitModels || existing ? null : readQwenSettingsFile(globalQwenSettingsPath(env));
 
   const isOpenRouter = authType === 'openai' && (baseUrl === OPENROUTER_BASE_URL || proxy?.provider === 'openrouter');
   const existingModels = existing ? extractQwenModels(existing, provider.bucket) : [];

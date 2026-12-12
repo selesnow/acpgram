@@ -8,7 +8,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
 import { envMatcher } from './engines/contract.mjs';
-import { agentEnv, createAgent, engineCommand } from './engines.mjs';
+import { agentEnv, createAgent, engineCommand, isPersonalWho, stripSharedAuth } from './engines.mjs';
 
 /** Вход не состоялся: code — 'cancelled' (отменил пользователь), 'timeout', 'failed'. */
 export class LoginError extends Error {
@@ -18,9 +18,12 @@ export class LoginError extends Error {
   }
 }
 
-/** Движки со входом из бота: способ ACP или команда CLI. */
+/**
+ * Движки со входом из бота: способ ACP или команда CLI (общий вход администратора или личный вход сотрудника)
+ * либо личный ключ API, который сотрудник присылает сообщением (personal.keys).
+ */
 export const loginEngineList = (engines) =>
-  Object.values(engines ?? {}).filter((engine) => engine.loginFromBot && (engine.loginFromBot.acp || engine.loginFromBot.command));
+  Object.values(engines ?? {}).filter((engine) => [engine.loginFromBot, engine.personal?.login].some((spec) => spec && (spec.acp || spec.command)) || engine.personal?.keys);
 
 /** Убирает ANSI escape-коды (цвета, подчёркивание, OSC-ссылки), чтобы они не портили URL, код и токен. */
 // eslint-disable-next-line no-control-regex
@@ -53,11 +56,12 @@ const lastLines = (text, count = 3) => stripAnsi(text).trim().split(/\r?\n/).fil
 
 /**
  * Вход через ACP: initialize + authenticate, без сессии. Процесс агента закрывается в любом случае.
- * @param {object} engine адаптер с loginFromBot.acp
- * @param {{who?: object|null, onElicitation: (p: object) => Promise<object>, timeoutMs?: number, create?: Function}} opts
+ * @param {object} engine адаптер с loginFromBot.acp (или personal.login.acp)
+ * @param {{who?: object|null, onElicitation: (p: object) => Promise<object>, timeoutMs?: number, create?: Function, spec?: {acp?: string}}} opts
+ *   spec — способ входа (по умолчанию общий loginFromBot; для личного входа сотрудника — personal.login)
  * @returns {{agent: object, done: Promise<boolean>}}
  */
-export function runEngineLogin(engine, { who = null, onElicitation, timeoutMs = 600_000, create = createAgent } = {}) {
+export function runEngineLogin(engine, { who = null, onElicitation, timeoutMs = 600_000, create = createAgent, spec = engine.loginFromBot } = {}) {
   const agent = create(engine, {
     cwd: tmpdir(),
     who,
@@ -66,7 +70,7 @@ export function runEngineLogin(engine, { who = null, onElicitation, timeoutMs = 
   });
   const done = (async () => {
     try {
-      return await agent.login(engine.loginFromBot.acp, { timeoutMs });
+      return await agent.login(spec.acp, { timeoutMs });
     } finally {
       agent.close();
     }
@@ -78,15 +82,18 @@ export function runEngineLogin(engine, { who = null, onElicitation, timeoutMs = 
  * Вход через команду CLI: ссылка и код берутся из вывода, успех — код возврата 0 (CLI завершается сам).
  * Если `prompt`, пользователь присылает код/финальный URL в stdin процесса; если `capture: 'token'`, токен
  * забирается из вывода и отдаётся в onToken (в чат он не попадает).
- * @param {object} engine адаптер с loginFromBot.command
+ * @param {object} engine адаптер с loginFromBot.command (или personal.login.command)
  * @param {{who?: object|null, onNotice?: (p: {url: string, code: string|null}) => void, onToken?: (token: string) => void,
- *   timeoutMs?: number, spawn?: Function, envFor?: Function}} opts
+ *   timeoutMs?: number, spawn?: Function, envFor?: Function, spec?: object}} opts
+ *   spec — способ входа (по умолчанию общий loginFromBot; для личного входа сотрудника — personal.login). Личный вход
+ *   (who.auth.mode === 'personal') идёт в каталоге сотрудника и без ключей администратора.
  * @returns {{cancel: () => void, send: (text: string) => boolean, done: Promise<boolean>}}
  */
-export function runCommandLogin(engine, { who = null, onNotice, onToken, timeoutMs = 600_000, spawn: spawnFn = spawnCommand, envFor = agentEnv } = {}) {
-  const spec = engine.loginFromBot;
+export function runCommandLogin(engine, { who = null, onNotice, onToken, timeoutMs = 600_000, spawn: spawnFn = spawnCommand, envFor = agentEnv, spec = engine.loginFromBot } = {}) {
   const args = typeof spec.command === 'function' ? spec.command(who) : [...spec.command];
-  const env = { ...envFor(engine), ...(engine.processEnv ? engine.processEnv(who) : {}), ...(spec.env ? spec.env(who) : {}) };
+  const personal = isPersonalWho(engine, who);
+  const shared = { ...envFor(engine, process.env, { personal }), ...(engine.processEnv ? engine.processEnv(who) : {}) };
+  const env = { ...(personal ? stripSharedAuth(engine, shared) : shared), ...(personal ? engine.personal.env(who) : {}), ...(spec.env ? spec.env(who) : {}) };
   // Вход по учётной записи: ключи API и токены движка из окружения убираем, иначе CLI может «войти» по ним
   // и не показать ссылку с кодом.
   const authOwn = envMatcher(engine.authEnv);
