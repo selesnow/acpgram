@@ -15,7 +15,7 @@ const EXPECTED_COLUMNS = {
   ],
   tool_calls: ['id', 'request_id', 'tool_call_id', 'tool', 'kind', 'title', 'description', 'status', 'output', 'started_at', 'finished_at'],
   permissions: ['id', 'request_id', 'tool_call_id', 'title', 'options', 'chosen_option', 'outcome', 'asked_at', 'answered_at'],
-  users: ['user_id', 'username', 'first_name', 'level', 'added_by', 'added_at', 'status', 'revoked_at', 'engines', 'models'],
+  users: ['user_id', 'username', 'first_name', 'level', 'added_by', 'added_at', 'status', 'revoked_at', 'engines', 'models', 'root_mode', 'root_path'],
   invites: ['code', 'level', 'created_by', 'created_at', 'expires_at', 'used_by', 'used_at'],
   access_requests: ['user_id', 'username', 'first_name', 'requested_at', 'status', 'decided_at'],
   topics: ['user_id', 'thread_id', 'name', 'named', 'project', 'engine', 'acp_session_id', 'hidden', 'created_at', 'updated_at'],

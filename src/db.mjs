@@ -9,7 +9,7 @@ import { logError } from './log.mjs';
 const now = () => new Date().toISOString();
 const cut = (s, n) => (s == null ? null : String(s).slice(0, n));
 
-export const SCHEMA_VERSION = 30;
+export const SCHEMA_VERSION = 31;
 
 const SCHEMA_COLUMNS = {
   sessions: ['id', 'acp_session_id', 'user_id', 'chat_id', 'mode', 'cwd', 'engine', 'started_at', 'ended_at', 'end_reason'],
@@ -24,7 +24,7 @@ const SCHEMA_COLUMNS = {
   permissions: [
     'id', 'request_id', 'tool_call_id', 'title', 'options', 'chosen_option', 'outcome', 'asked_at', 'answered_at',
   ],
-  users: ['user_id', 'username', 'first_name', 'level', 'added_by', 'added_at', 'status', 'revoked_at', 'engines', 'models'],
+  users: ['user_id', 'username', 'first_name', 'level', 'added_by', 'added_at', 'status', 'revoked_at', 'engines', 'models', 'root_mode', 'root_path'],
   invites: ['code', 'level', 'created_by', 'created_at', 'expires_at', 'used_by', 'used_at'],
   access_requests: ['user_id', 'username', 'first_name', 'requested_at', 'status', 'decided_at'],
   topics: ['user_id', 'thread_id', 'name', 'named', 'project', 'engine', 'acp_session_id', 'hidden', 'created_at', 'updated_at'],
@@ -140,7 +140,9 @@ export function openDb(path = 'data/bot.db') {
       status     TEXT NOT NULL DEFAULT 'active',
       revoked_at TEXT,
       engines    TEXT,
-      models     TEXT
+      models     TEXT,
+      root_mode  TEXT,                -- папка проектов: shared | id | custom (NULL — по общей настройке)
+      root_path  TEXT                 -- при custom: путь от корня проектов
     );
 
     -- одноразовые ссылки-приглашения
@@ -229,6 +231,11 @@ export function openDb(path = 'data/bot.db') {
     ['engines', 'TEXT'],
     ['models', 'TEXT'],
   ]);
+  // v1.43: папка проектов сотрудника — root_mode: shared | id | custom (NULL — по общей настройке), root_path — путь от корня проектов
+  addColumns('users', [
+    ['root_mode', 'TEXT'],
+    ['root_path', 'TEXT'],
+  ]);
   // v1.19: тему можно убрать из списка тем проекта (Telegram не сообщает боту об удалении темы)
   addColumns('topics', [['hidden', 'INTEGER NOT NULL DEFAULT 0']]);
   // v1.30: вход по ссылке и коду — у GitLab такой токен живёт 2 часа и обновляется токеном обновления
@@ -294,6 +301,7 @@ export function openDb(path = 'data/bot.db') {
     ),
     setUserEngines: db.prepare('UPDATE users SET engines = ? WHERE user_id = ?'),
     setUserModels: db.prepare('UPDATE users SET models = ? WHERE user_id = ?'),
+    setUserRoot: db.prepare('UPDATE users SET root_mode = ?, root_path = ? WHERE user_id = ?'),
     insertTool: db.prepare(
       `INSERT OR IGNORE INTO tool_calls (request_id, tool_call_id, tool, kind, title, description, status, started_at)
        VALUES (?,?,?,?,?,?,?,?)`,
@@ -413,6 +421,7 @@ export function openDb(path = 'data/bot.db') {
       return q.interruptRequests.run(t, t, error ?? 'bot restarted').changes;
     }),
     setUserEngines: safe((id, list) => q.setUserEngines.run(list?.length ? JSON.stringify(list) : null, id)),
+    setUserRoot: safe((id, mode, path) => q.setUserRoot.run(mode || null, mode === 'custom' ? path || null : null, id)),
     setUserModels: safe((id, map) => q.setUserModels.run(map && Object.keys(map).length ? JSON.stringify(map) : null, id)),
     toolStarted: safe((requestId, t) =>
       requestId && q.insertTool.run(requestId, t.toolCallId, t.tool, t.kind ?? null, cut(t.title, 2000), cut(t.description, 1000), t.status ?? null, now())),

@@ -1,8 +1,9 @@
 // Выбор проекта (рабочей папки агента): пути, список подпапок, поиск.
-// Три режима:
-// - PROJECTS_ROOT задан (командный сервер): проект — только папка внутри корня, выход за него запрещён;
-// - PROJECTS_ROOT и USER_WORKSPACES=1 (личные пространства): у каждого сотрудника свой корень — папка
-//   <корень>/<Telegram ID>; чужие папки ему не видны и недоступны, администратор видит весь корень;
+// Режимы:
+// - PROJECTS_ROOT задан (командный сервер): проект — только папка внутри корня пользователя, выход за него запрещён.
+//   Корень сотрудника задаётся в его карточке (users.root_mode): весь корень (shared), личная папка <корень>/<Telegram ID>
+//   (id) или своя папка внутри корня на любой глубине (custom); без настройки — по общей USER_WORKSPACES (1 — id,
+//   иначе shared). Администратор всегда видит весь корень;
 // - PROJECTS_ROOT не задан (личная установка): проект — любая существующая папка, по умолчанию домашняя.
 import { mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -65,16 +66,58 @@ export const USER_WORKSPACES = (() => {
   return true;
 })();
 
+/** Режимы папки сотрудника: shared — весь корень, id — <корень>/<Telegram ID>, custom — своя папка внутри корня. */
+export const ROOT_MODES = Object.freeze(['shared', 'id', 'custom']);
+
 /**
- * Корень пользователя: внутри него он выбирает проекты. Администратору и без личных пространств — общий корень
- * (null в режиме без корня). С личными пространствами сотруднику — папка <корень>/<id>, создаётся при первом обращении.
- * Путь не разрешается через ссылки намеренно: если на месте папки окажется ссылка наружу (её мог создать сам агент),
- * ни одна проверка insideRoot с таким корнем не пройдёт — доступ закрывается, а не расширяется.
- * @param {number} userId Telegram ID
- * @param {{admin?: boolean, root?: string|null, personal?: boolean}} [o]
+ * Относительный путь своей папки сотрудника → сегменты или null. Не подходят: абсолютные и «~»-пути, «..», «.», имена,
+ * не прошедшие folderName (служебные, скрытые, с запрещёнными символами). Разделители «/» и «\» равнозначны,
+ * повторные разделители схлопываются («a//b» → a, b).
  */
-export function userRoot(userId, { admin = false, root = ROOT, personal = USER_WORKSPACES } = {}) {
-  if (!root || !personal || admin) return root;
+export function customSegments(rel) {
+  if (typeof rel !== 'string') return null;
+  const text = rel.trim();
+  if (!text || isAbsolute(text) || /^[a-z]:/i.test(text) || /^[\\/]/.test(text)) return null;
+  const parts = text.split(/[\\/]+/).filter(Boolean);
+  if (!parts.length || parts.some((x) => x === '..' || x === '.' || x === '~')) return null;
+  return parts.every((x) => folderName(x) === x) ? parts : null;
+}
+
+/** Режим папки сотрудника с учётом общей настройки: настройка сотрудника, иначе USER_WORKSPACES. */
+export const rootModeOf = (pref, personal = USER_WORKSPACES) => (ROOT_MODES.includes(pref?.mode) ? pref.mode : personal ? 'id' : 'shared');
+
+/** Настройка папки из строки сотрудника (users): {mode, path} или null, если своей настройки нет. */
+export const prefOfUser = (u) => (u?.root_mode ? { mode: u.root_mode, path: u.root_path ?? null } : null);
+
+/**
+ * Корень сотрудника как путь от корня проектов («» — весь корень, «123», «team/anna») без создания папок;
+ * null — настройка custom повреждена (доступ закрыт).
+ */
+export function rootRel(userId, pref = null, personal = USER_WORKSPACES) {
+  const mode = rootModeOf(pref, personal);
+  if (mode === 'shared') return '';
+  if (mode === 'id') return String(userId);
+  return customSegments(pref?.path)?.join('/') ?? null;
+}
+
+/**
+ * Корень пользователя: внутри него он выбирает проекты. Администратору и в режиме shared — общий корень (null в режиме
+ * без корня). Режим id — папка <корень>/<id>, создаётся при первом обращении; custom — своя папка (pref.path от корня),
+ * её выбирает администратор, сама она не создаётся. Режим сотрудника — pref.mode, иначе общая настройка USER_WORKSPACES.
+ * Путь не разрешается через ссылки намеренно: если на месте папки окажется ссылка наружу (её мог создать сам агент),
+ * ни одна проверка insideRoot с таким корнем не пройдёт — доступ закрывается, а не расширяется. Битая настройка custom
+ * тоже закрывает доступ (корень — несуществующая папка), а не открывает общий корень.
+ * @param {number} userId Telegram ID
+ * @param {{admin?: boolean, root?: string|null, personal?: boolean, pref?: {mode?: string|null, path?: string|null}|null}} [o]
+ */
+export function userRoot(userId, { admin = false, root = ROOT, personal = USER_WORKSPACES, pref = null } = {}) {
+  if (!root || admin) return root;
+  const mode = rootModeOf(pref, personal);
+  if (mode === 'shared') return root;
+  if (mode === 'custom') {
+    const parts = customSegments(pref?.path);
+    return parts ? join(root, ...parts) : join(root, '<invalid>');
+  }
   if (!Number.isSafeInteger(userId) || userId <= 0) throw new Error(`userRoot: некорректный id пользователя: ${userId}`);
   const dir = join(root, String(userId));
   try {
@@ -85,7 +128,7 @@ export function userRoot(userId, { admin = false, root = ROOT, personal = USER_W
   return dir;
 }
 
-/** Корень — личное пространство сотрудника, а не общий корень проектов. */
+/** Корень — папка сотрудника (личная или своя), а не общий корень проектов. */
 export const isPersonalRoot = (root, base = ROOT) => Boolean(base && root && !samePath(root, base));
 
 // служебные и тяжёлые папки в навигации и поиске не показываем
@@ -99,6 +142,9 @@ const norm = (p) => (CASE_INSENSITIVE_FS ? p.toLowerCase() : p);
 
 /** Один и тот же путь с учётом правил регистра текущей ОС. */
 export const samePath = (a, b) => norm(a) === norm(b);
+
+/** Ключ пути для словарей с учётом правил регистра текущей ОС (как samePath). */
+export const pathKey = (p) => norm(String(p));
 
 /** Лежит ли путь `p` внутри `root` или совпадает с ним (оба пути уже реальные). */
 export function isWithin(p, root) {
@@ -125,11 +171,21 @@ export function insideRoot(p, root = ROOT) {
 }
 
 /**
+ * Подпись корня-папки сотрудника: «Моё пространство»; у своей папки с понятным именем — «Моё пространство (имя)».
+ * Папка по Telegram ID (только цифры прямо в корне проектов) имени не получает; своя папка «2024/2025» — получает.
+ */
+export function myRootLabel(root, lang = DEFAULT_LANG, base = ROOT) {
+  const name = basename(root);
+  const byId = /^\d+$/.test(name) && Boolean(base) && samePath(dirname(root), base);
+  return byId ? t('proj.myRoot', lang) : `${t('proj.myRoot', lang)} (${name})`;
+}
+
+/**
  * Человекочитаемый путь. С корнем — относительно корня; без корня — полный путь, домашняя папка сокращается до «~».
  * personal — корень является личным пространством сотрудника: вместо пути на сервере показывается «Моё пространство».
  */
 export function display(p, root = ROOT, home = HOME, lang = DEFAULT_LANG, personal = false) {
-  if (root) return samePath(p, root) ? (personal ? t('proj.myRoot', lang) : t('proj.root', lang, { root })) : relative(root, p);
+  if (root) return samePath(p, root) ? (personal ? myRootLabel(root, lang) : t('proj.root', lang, { root })) : relative(root, p);
   if (samePath(p, home)) return '~';
   return isWithin(p, home) ? `~${sep}${relative(home, p)}` : p;
 }

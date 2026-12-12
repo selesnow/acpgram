@@ -7,7 +7,7 @@ import { proxySession, revokeProxyToken } from './apiKeyProxy.mjs';
 import { grokError, t } from './i18n.mjs';
 import { canUseEngine, modelAllowed, parseJson } from './access.mjs';
 import { actualModelFromUpdate, DEFAULT_ENGINE, ENGINES, createAgent, engineCommand, engineMode, getEngine, modeAllowed, resolveEngine } from './engines.mjs';
-import { HOME, ROOT, USER_WORKSPACES, insideRoot, isPersonalRoot, isWithin, pushRecent, samePath, showPath, userRoot } from './projects.mjs';
+import { CASE_INSENSITIVE_FS, HOME, ROOT, USER_WORKSPACES, insideRoot, isPersonalRoot, isWithin, myRootLabel, prefOfUser, pushRecent, rootModeOf, rootRel, samePath, showPath, userRoot } from './projects.mjs';
 import { SANDBOX, agentSandbox } from './sandbox.mjs';
 import { GIT_AGENT_AUTH, agentGitEnv, refreshAccounts } from './gitAccess.mjs';
 import { replyKeyboardKey, replyKeyboardOffKey } from './uiReply.mjs';
@@ -48,14 +48,34 @@ export const ADMIN_SANDBOX = process.env.ADMIN_SANDBOX === '1';
 
 export const isAdmin = (id) => id === ADMIN_ID;
 
-/**
- * Корень пользователя: проекты он выбирает только внутри него. Сотруднику при личных пространствах (USER_WORKSPACES) —
- * его папка в корне проектов, администратору и без них — общий корень; null — режим без корня.
- */
-export const rootOf = (userId) => userRoot(userId, { admin: isAdmin(userId) });
+/** Настройка папки проектов сотрудника из его карточки: {mode, path} или null (администратор и неизвестный — без настройки). */
+export const rootPrefOf = (userId) => (isAdmin(userId) ? null : prefOfUser(db.getUser(userId)));
 
-/** Корень для маскировки путей в сообщениях об ошибках: только сотрудник с личным пространством. */
-export const errorRootOf = (userId) => (USER_WORKSPACES && !isAdmin(userId) ? rootOf(userId) : null);
+/**
+ * Корень пользователя: проекты он выбирает только внутри него. Администратору — общий корень; сотруднику — по его
+ * настройке (весь корень, папка <корень>/<Telegram ID> или своя папка внутри корня), без неё — по общей USER_WORKSPACES.
+ * null — режим без корня.
+ */
+export const rootOf = (userId) => userRoot(userId, { admin: isAdmin(userId), pref: rootPrefOf(userId) });
+
+/** Сотрудник ограничен собственной папкой (личной или выбранной администратором), а не общим корнем. */
+export const isRestricted = (userId) => !isAdmin(userId) && Boolean(ROOT) && rootModeOf(rootPrefOf(userId), USER_WORKSPACES) !== 'shared';
+
+/**
+ * Папка — «своя» сотрудника: он один в ней хозяин и сам кладёт файлы и создаёт проекты при любом уровне доступа.
+ * Это личная папка по ID и своя папка, назначенная только ему; папка, общая с другим сотрудником, своей не считается:
+ * права в ней определяет уровень доступа, иначе «Чтение» писал бы в файлы «Обычного».
+ */
+export function ownsRoot(userId) {
+  if (!isRestricted(userId)) return false;
+  const mine = rootRel(userId, rootPrefOf(userId));
+  if (mine === null || mine === '') return false;
+  const key = (rel) => (CASE_INSENSITIVE_FS ? rel.toLowerCase() : rel);
+  return !db.listUsers().some((u) => u.user_id !== userId && u.status === 'active' && rootRel(u.user_id, prefOfUser(u)) !== null && key(rootRel(u.user_id, prefOfUser(u))) === key(mine));
+}
+
+/** Корень для маскировки путей в сообщениях об ошибках: только ограниченный сотрудник. */
+export const errorRootOf = (userId) => (isRestricted(userId) ? rootOf(userId) : null);
 
 /** Папка, с которой начинает пользователь: его корень, а без корня — домашняя папка. */
 const defaultDirOf = (userId) => rootOf(userId) ?? HOME;
@@ -66,7 +86,7 @@ export const userPath = (userId, p, lang = langOf(userId)) => showPath(p, lang, 
 /** Проект для названия темы: личное пространство целиком называется «Моё пространство», а не числом — именем папки. */
 export const topicProject = (userId, project, lang = langOf(userId)) => {
   const root = rootOf(userId);
-  return isPersonalRoot(root) && samePath(project, root) ? t('proj.myRoot', lang) : project;
+  return isPersonalRoot(root) && samePath(project, root) ? myRootLabel(root, lang) : project;
 };
 
 export class LimitError extends Error {
@@ -290,6 +310,21 @@ export function stopUser(st, reason) {
   dropPermissions(st);
   dropXRequests(st);
   endAgent(st, reason);
+}
+
+/**
+ * Администратор сменил папку проектов сотрудника: его сессии закрываются (агент работал в прежней папке), а проект,
+ * оказавшийся вне нового корня, заменяется корнем. Проекты тем и недавние проверяются по корню при следующем обращении.
+ */
+export function applyRootChange(userId) {
+  const root = rootOf(userId);
+  for (const st of statesOf(userId)) {
+    stopUser(st, 'root');
+    if (!(root ? insideRoot(st.project, root) : st.project)) {
+      st.project = defaultDirOf(userId);
+      st.resumeId = null;
+    }
+  }
 }
 
 /**

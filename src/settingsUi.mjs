@@ -8,6 +8,7 @@ import { langOf, log, say } from './ctx.mjs';
 import { t } from './i18n.mjs';
 import { activeSessions } from './state.mjs';
 import { isPendingExpired } from './pendingInput.mjs';
+import { onUserRootInput } from './userRootsUi.mjs';
 import { CATEGORIES, SECRET_KEYS, SETTINGS, checkValue, defaultOf, settingByKey } from './settingsSchema.mjs';
 import { applySetting, fileText, pendingSettings, requestRestartMarker, revertSettings, runningValue, savedValue } from './settingsStore.mjs';
 import { btnText, cbCtx } from './uiActions.mjs';
@@ -242,10 +243,13 @@ export function cancelSettingsInput(userId) {
   waiting.delete(String(userId));
 }
 
-/** Текст администратора, пока бот ждёт число для настройки. Возвращает true, если текст обработан здесь. */
+/**
+ * Текст администратора, пока бот ждёт число для настройки или (карточка сотрудника) название папки и путь.
+ * Возвращает true, если текст обработан здесь.
+ */
 export async function onSettingsInput(st, text, now = Date.now()) {
   const wait = waiting.get(String(st.userId));
-  if (!wait) return false;
+  if (!wait) return onUserRootInput(st, text, now);
   const lang = langOf(st.userId);
   const s = settingByKey(wait.key);
   if (!s || isPendingExpired(wait, now)) {

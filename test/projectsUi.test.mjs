@@ -50,6 +50,10 @@ export const findDirs = async () => ({ results: json('FAKE_FIND', []), truncated
 export const folderName = (name) => /^[A-Za-z0-9_-]+$/.test(String(name ?? ''));
 export const insideRoot = (p, root) => (flag('FAKE_OUTSIDE') ? null : (p ?? root));
 export const isPersonalRoot = () => flag('FAKE_PERSONAL');
+export const ownsRoot = () => flag('FAKE_PERSONAL');
+export const pathKey = (p) => String(p).toLowerCase();
+export const prefOfUser = (u) => (u?.root_mode ? { mode: u.root_mode, path: u.root_path ?? null } : null);
+export const rootModeOf = (pref, personal) => pref?.mode ?? (personal ? 'id' : 'shared');
 export const listDirs = () => json('FAKE_KIDS', []);
 export const navStart = (p) => p;
 export const resolveAsPath = () => null;

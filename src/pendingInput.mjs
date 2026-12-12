@@ -21,6 +21,8 @@ export const PENDING_INPUTS = Object.freeze({
   gitRepoName: { ttl: GIT_WAIT_MS, secret: false, group: 'publish' },
   gitMrTitle: { ttl: GIT_WAIT_MS, secret: false, group: 'publish' },
   newProject: { ttl: NEW_PROJECT_WAIT_MS, secret: false },
+  userRootNew: { ttl: NEW_PROJECT_WAIT_MS, secret: false },
+  userRootPath: { ttl: NEW_PROJECT_WAIT_MS, secret: false },
   fileName: { ttl: FILE_WAIT_MS, secret: false },
   fileContent: { ttl: FILE_WAIT_MS, secret: false },
   fileUpload: { ttl: FILE_WAIT_MS, secret: false },

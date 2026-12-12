@@ -313,6 +313,25 @@ By default all teammates browse the same projects root. `USER_WORKSPACES=1` (tog
 
 Personal workspaces limit which working folder can be chosen in the bot. The agent process itself is isolated by the sandbox (Linux, below); without it the note at the end of this section applies.
 
+#### A separate projects folder for each teammate
+
+`USER_WORKSPACES` sets the default mode. It can be overridden per teammate: `/users` → the teammate card → "📁 Project folder" (requires `PROJECTS_ROOT`):
+
+- **🌐 Whole root** — the teammate sees the whole projects root, like the administrator;
+- **👤 Personal folder by ID** — `<root>/<Telegram ID>`, as with `USER_WORKSPACES=1`;
+- **📂 Choose a folder…** — any existing folder inside the root at any depth and with a readable name: `ice`, `team/anna`. Pick it in the navigator, create a new one with "➕ New folder", or send the path as text with "✏️ Enter a path" (relative to the root or full);
+- **↩️ Default** — the global `USER_WORKSPACES` setting applies again.
+
+Notes:
+
+- The teammate works in the assigned folder exactly as in a personal workspace: paths are relative to it ("My workspace (ice)"), server paths in errors are hidden. "➕ New project" and `/files` are available at any access level when the folder is assigned to this teammate only; if several teammates share one folder, the access level decides ("Read" cannot change files).
+- Only an existing folder inside `PROJECTS_ROOT` without links or junctions can be assigned. Folders that hold the bot's `.env`, the bot data or the bot itself cannot be assigned (marked 🔒 in the navigator).
+- Nesting is allowed: whoever has `team` also sees another teammate's `team/anna`. The card and the navigator warn about overlaps in both directions (the folder is inside someone else's, or other workspaces end up inside it).
+- Assigning the same folder again changes nothing: sessions are not closed and nobody is notified.
+- Changing the folder closes the teammate's sessions, resets a project outside the new folder and notifies the teammate. The bot never moves or deletes folders and files.
+- If the assigned folder is deleted or replaced by a link, access is closed (the shared root is not opened) and the card shows a warning.
+- In the administrator's `/project` assigned folders are labelled with the teammate's name (`ice · @ivan`).
+
 ### Agent sandbox (Linux)
 
 `AGENT_SANDBOX=bwrap` runs each teammate's agent isolated with [bubblewrap](https://github.com/containers/bubblewrap), a Linux system utility (`apt install bubblewrap`). The bot gets no new dependencies. There is no sandbox on Windows and macOS: with this setting the bot does not start there, and without it it works as before.

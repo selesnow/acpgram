@@ -163,9 +163,9 @@ export const messages_settings = {
     uk: 'Запускати агента адміністратора в пісочниці й у спільних теках (потрібен bubblewrap).',
   },
   'cfg.desc.USER_WORKSPACES': {
-    en: 'Each employee works only in their own folder inside the projects root.',
-    ru: 'Каждый сотрудник работает только в своей папке внутри корня проектов.',
-    uk: 'Кожен співробітник працює лише у своїй теці всередині кореня проєктів.',
+    en: 'Default for teammates without their own setting: a personal folder named by Telegram ID inside the projects root. The administrator can give any teammate a different folder or the whole root in the teammate card.',
+    ru: 'По умолчанию для сотрудников без своей настройки: личная папка с именем Telegram ID внутри корня проектов. В карточке сотрудника администратор может назначить любую другую папку или весь корень.',
+    uk: 'За замовчуванням для співробітників без власного налаштування: особиста тека з іменем Telegram ID усередині кореня проєктів. У картці співробітника адміністратор може призначити будь-яку іншу теку або весь корінь.',
   },
   'cfg.desc.API_KEY_PROXY': {
     en: 'Agents get short-lived tokens; the real API keys stay with the bot.',

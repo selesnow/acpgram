@@ -1,11 +1,11 @@
 // Команда /project: выбор проекта (рабочей папки агента) кнопками или поиском по названию.
 import { dirname, join } from 'node:path';
 import { botInfo, db, langOf, log, say, who } from './ctx.mjs';
-import { ROOT, USER_WORKSPACES, canGoUp, createDir, findDirs, folderName, insideRoot, isPersonalRoot, listDirs, navStart, resolveAsPath, samePath, showPath } from './projects.mjs';
+import { ROOT, USER_WORKSPACES, canGoUp, createDir, findDirs, folderName, insideRoot, isPersonalRoot, listDirs, navStart, pathKey, prefOfUser, resolveAsPath, rootModeOf, samePath, showPath } from './projects.mjs';
 import { gitAvailable } from './git.mjs';
 import { errText, t } from './i18n.mjs';
 import { clearPendingInput, isPendingExpired, pendingKindMatches, setPendingInput } from './pendingInput.mjs';
-import { endAgent, errorRootOf, isAdmin, recentProjects, rootOf, saveProject, topicsOn } from './state.mjs';
+import { endAgent, errorRootOf, isAdmin, ownsRoot, recentProjects, rootOf, saveProject, topicsOn } from './state.mjs';
 import { topicLink } from './topics.mjs';
 import { newTopic } from './topicsUi.mjs';
 import { dest, tg } from './telegram.mjs';
@@ -51,16 +51,30 @@ const pathFor = (st, p, lang) => showPath(p, lang, rootOf(st.userId));
  * Может ли пользователь создавать папки проектов кнопкой «Новый проект»: администратор — везде, сотрудник — только
  * в личном пространстве (в общем корне папки заводит администратор).
  */
-export const canCreateProject = (userId) => isAdmin(userId) || isPersonalRoot(rootOf(userId));
+export const canCreateProject = (userId) => isAdmin(userId) || ownsRoot(userId);
 
 /**
- * Подпись папки в навигации. Администратору в корне проектов личные папки сотрудников (имя — Telegram ID)
- * показываются с именем сотрудника: «123456 · @nick».
+ * Подписи папок в навигации (функция имя → подпись для открытой папки dir). Администратору личные папки сотрудников
+ * в корне проектов (имя — Telegram ID, у сотрудника режим «по ID») и папки, назначенные сотрудникам своими,
+ * показываются с именем сотрудника: «123456 · @nick», «ice · @ivan». Без корня проектов подписей нет.
  */
-function folderLabel(st, dir, name) {
-  if (!USER_WORKSPACES || !isAdmin(st.userId) || !samePath(dir, ROOT) || !/^\d+$/.test(name)) return name;
-  const u = db.getUser(Number(name));
-  return u ? `${name} · ${who(u)}` : name;
+function folderLabeler(st, dir) {
+  if (!isAdmin(st.userId) || !ROOT) return (name) => name;
+  // папки, назначенные сотрудникам своими (карточка сотрудника → «Папка проектов»): путь → имена, один раз на экран
+  const owners = new Map();
+  for (const u of db.listUsers?.() ?? []) {
+    if (u.status !== 'active' || u.root_mode !== 'custom' || !u.root_path) continue;
+    const key = pathKey(join(ROOT, u.root_path));
+    owners.set(key, [...(owners.get(key) ?? []), who(u)]);
+  }
+  return (name) => {
+    if (samePath(dir, ROOT) && /^\d+$/.test(name)) {
+      const u = db.getUser(Number(name));
+      if (u && rootModeOf(prefOfUser(u), USER_WORKSPACES) === 'id') return `${name} · ${who(u)}`;
+    }
+    const names = owners.get(pathKey(join(dir, name))) ?? [];
+    return names.length ? `${name} · ${names.join(', ')}` : name;
+  };
 }
 
 /** Текст экрана навигации (HTML): открытая папка и текущий проект — моноширинным, чтобы путь читался и копировался. */
@@ -70,7 +84,7 @@ const navText = (st, dir, lang) =>
 /** recent — недавние проекты: кнопки «🕘» в начале списка (только на первом экране /project). */
 function navKeyboard(st, dir, page = 0, recent = [], lang) {
   const root = rootOf(st.userId);
-  const label = (n) => folderLabel(st, dir, n);
+  const label = folderLabeler(st, dir);
   const kids = listDirs(dir);
   const { page: current, pages } = pageInfo(kids.length, PAGE, page);
   const rows = [

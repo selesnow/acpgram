@@ -6,7 +6,8 @@ import { ADMIN_ID, LEVEL_KEYS, MAX_AGENTS, botInfo, db, isLevel, langOf, levelDe
 import { DEFAULT_ENGINE, ENGINES } from './engines.mjs';
 import { t } from './i18n.mjs';
 import { activeSessions, closeSession, markReplyKeyboard, needReplyKeyboard, replyKeyboardOpts, saveEngine, statesOf, stopUser } from './state.mjs';
-import { USER_WORKSPACES, showPath, userRoot } from './projects.mjs';
+import { showPath } from './projects.mjs';
+import { clearAdminInput, rootAskAction, rootButtons, rootLines, rootMenuAction, rootNavAction, rootPickAction, rootSetAction } from './userRootsUi.mjs';
 import { activeSessionsView, engineGrants, modelGrantsOverview, modelGrantsView, replyKeyboard, sessionStatus, usageView } from './ui.mjs';
 import { cbCtx } from './uiActions.mjs';
 
@@ -211,7 +212,7 @@ function userCard(u) {
   const eg = engineGrants({ userId: u.user_id, engines: engineList(u.user_id), lang: al });
   const lev = isLevel(u.level) ? levelEngine(u.user_id) : null;
   // личные пространства: папка сотрудника в корне проектов (имя — его Telegram ID), путь — как видит администратор
-  const folder = USER_WORKSPACES ? `\n${t('adm.userFolder', al, { p: showPath(userRoot(u.user_id), al) })}` : '';
+  const folder = rootLines(u, al);
   return {
     text:
       t('adm.userLine', al, {
@@ -227,6 +228,7 @@ function userCard(u) {
       inline_keyboard: [
         ...levelButtons(`adm:l:${u.user_id}`, u.level, al, lev),
         ...eg.rows,
+        ...rootButtons(u, al),
         ...(s ? [[{ text: t('adm.killUserBtn', al), callback_data: `adm:k:${u.user_id}` }]] : []),
         [{ text: t('adm.revokeBtn', al), callback_data: `adm:r:${u.user_id}` }],
         [{ text: t('adm.toList', al), callback_data: 'adm:list' }],
@@ -240,10 +242,12 @@ const grantsPage = new Map();
 
 /** Все кнопки adm:* — только от главного администратора (проверяется в bot.mjs). */
 export async function onAdminCallback(cb) {
-  const [, action, a, b] = cb.data.split(':');
+  const [, action, a, b, c] = cb.data.split(':');
   const al = adminLang();
   const { ack, edit } = cbCtx({ chatId: cb.message?.chat?.id }, cb, { notModified: true, label: 'adm edit:' });
-  const ctx = { action, al, ack, edit, id: Number(a), a, b, cb };
+  const ctx = { action, al, ack, edit, id: Number(a), a, b, c, cb };
+  // любая другая кнопка администратора отменяет ожидание названия папки или пути (экран «Папка проектов»)
+  if (action !== 'rc' && action !== 'rp') clearAdminInput(cb);
   if (!NO_USER_ACTIONS.has(action) && !(await requireUser(ctx))) return undefined;
   const handler = ADMIN_ACTIONS.get(action) ?? noopAction;
   return handler(ctx);
@@ -454,6 +458,12 @@ const ADMIN_ACTIONS = new Map([
   ['mg', modelAction],
   ['ms', modelAction],
   ['l', levelAction],
+  ['rt', rootMenuAction],
+  ['rm', (ctx) => rootSetAction(ctx, userCard)],
+  ['rn', rootNavAction],
+  ['ra', (ctx) => rootPickAction(ctx, userCard)],
+  ['rc', rootAskAction],
+  ['rp', rootAskAction],
   ['r', revokeAskAction],
   ['ro', revokeAction],
 ]);

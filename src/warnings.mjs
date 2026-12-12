@@ -3,7 +3,7 @@ import { proxyEnabled } from './apiKeyProxy.mjs';
 import { ADMIN_ID, db, langOf, log, say } from './ctx.mjs';
 import { t } from './i18n.mjs';
 import { envAclRisk } from './protect.mjs';
-import { USER_WORKSPACES } from './projects.mjs';
+import { ROOT, USER_WORKSPACES, prefOfUser, rootModeOf } from './projects.mjs';
 import { SANDBOX } from './sandbox.mjs';
 import { newWarningIds, SAFETY_WARNING_IDS, safetyWarningIds } from './safety.mjs';
 import { ADMIN_SANDBOX } from './state.mjs';
@@ -17,12 +17,16 @@ const parse = (value) => {
   }
 };
 
+/** Все сотрудники с доступом ограничены своими папками (ни у кого нет общего корня, где пишут и администратор). */
+export const allRestricted = (users = db.listUsers()) =>
+  Boolean(ROOT) && users.filter((u) => u.status === 'active').every((u) => rootModeOf(prefOfUser(u), USER_WORKSPACES) !== 'shared');
+
 export function maybeNotifySafety({
   database = db,
   sandbox = SANDBOX,
   activeUsers = db.listUsers().some((u) => u.status === 'active'),
   adminSandbox = ADMIN_SANDBOX,
-  personalWorkspaces = USER_WORKSPACES,
+  personalWorkspaces = allRestricted(),
   aclRisk = envAclRisk(ENV_PATH),
   proxy = proxyEnabled(process.env),
   lang = langOf(ADMIN_ID),

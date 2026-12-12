@@ -7,9 +7,9 @@ import { MAX_FILE_BYTES, describeAttachment, safeFileName } from './files.mjs';
 import { errText, t } from './i18n.mjs';
 import { clearPendingInput, isPendingExpired, pendingKindMatches, setPendingInput } from './pendingInput.mjs';
 import { FileError, deleteProjectFile, fmtSize, listProjectDir, projectFileInfo, relPath, resolveTarget, writeProjectFile } from './projectFiles.mjs';
-import { insideRoot, isPersonalRoot, samePath } from './projects.mjs';
+import { insideRoot, samePath } from './projects.mjs';
 import { folderRows, pathToken, tokenPath } from './projectsUi.mjs';
-import { errorRootOf, isAdmin, rootOf, userPath } from './state.mjs';
+import { errorRootOf, isAdmin, ownsRoot, rootOf, userPath } from './state.mjs';
 import { dest, downloadFile, tg } from './telegram.mjs';
 import { hCode, th } from './ui.mjs';
 import { pageInfo, pageNav } from './pagination.mjs';
@@ -31,7 +31,7 @@ const ALBUM_MS = 60_000;
  * Может ли пользователь сам класть и удалять файлы в проекте: администратор — всегда; сотрудник — в личном
  * пространстве, а в общем корне — если его уровень разрешает агенту менять файлы («Обычный», «Полный»).
  */
-export const canManageFiles = (userId) => isAdmin(userId) || isPersonalRoot(rootOf(userId)) || ['normal', 'full'].includes(db.getUser(userId)?.level);
+export const canManageFiles = (userId) => isAdmin(userId) || ownsRoot(userId) || ['normal', 'full'].includes(db.getUser(userId)?.level);
 
 /**
  * Может ли пользователь класть в проект настройки движков (.claude/, .gemini/, opencode.json…): в них бывают хуки и

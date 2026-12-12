@@ -137,12 +137,42 @@ test('userRoot: личная папка сотрудника в корне; ад
   rmSync(join(root, '56'));
 });
 
+test('userRoot: настройка сотрудника важнее общего режима (shared / id / custom)', () => {
+  const rel = { mode: 'custom', path: 'a/b' };
+  assert.equal(P.userRoot(7, { pref: rel }), join(root, 'a', 'b'), 'своя папка на глубине 2');
+  assert.equal(P.userRoot(7, { pref: { mode: 'shared' }, personal: true }), root, 'весь корень, даже если по умолчанию личные папки');
+  assert.equal(P.userRoot(7, { pref: { mode: 'id' } }), join(root, '7'), 'личная папка по ID, даже если по умолчанию общий корень');
+  assert.equal(P.userRoot(7, { pref: null, personal: true }), join(root, '7'), 'без настройки — общий режим');
+  assert.equal(P.userRoot(7, { pref: rel, admin: true }), root, 'администратор всегда видит корень');
+  assert.equal(P.userRoot(7, { pref: rel, root: null }), null);
+  rmSync(join(root, '7'), { recursive: true, force: true });
+  // битая настройка закрывает доступ, а не открывает общий корень
+  for (const path of ['..', '../x', 'C:/x', '', null, 'a/../b']) {
+    const closed = P.userRoot(7, { pref: { mode: 'custom', path } });
+    assert.notEqual(closed, root, String(path));
+    assert.equal(P.insideRoot(closed, closed), null, `корень не существует: ${path}`);
+    assert.equal(P.insideRoot(join(root, 'a'), closed), null);
+  }
+  assert.equal(P.rootModeOf(null, false), 'shared');
+  assert.equal(P.rootModeOf(null, true), 'id');
+  assert.equal(P.rootModeOf({ mode: 'мусор' }, true), 'id');
+});
+
+test('customSegments: только безопасные относительные пути', () => {
+  assert.deepEqual(P.customSegments('team/anna'), ['team', 'anna']);
+  assert.deepEqual(P.customSegments('ice\\sub/'), ['ice', 'sub']);
+  for (const bad of ['', '  ', '/x', '\\x', 'C:\\x', '../x', 'a/../b', './a', '~/a', '.git', 'a/node_modules', 'con', 'a/b:c', null, 5]) {
+    assert.equal(P.customSegments(bad), null, String(bad));
+  }
+});
+
 test('display: личное пространство показывается названием, а не путём на сервере', () => {
   const mine = join(root, 'a');
   assert.equal(P.isPersonalRoot(mine), true);
   assert.equal(P.isPersonalRoot(root), false);
   assert.equal(P.isPersonalRoot(null), false);
-  assert.equal(P.showPath(mine, 'ru', mine), 'Моё пространство');
+  assert.equal(P.showPath(mine, 'ru', mine), 'Моё пространство (a)', 'своя папка с понятным именем — с именем');
+  assert.equal(P.showPath(join(root, '123'), 'ru', join(root, '123')), 'Моё пространство', 'папка по ID — без имени');
   assert.equal(P.showPath(join(mine, 'b'), 'uk', mine), 'b');
   assert.equal(P.showPath(mine, 'ru'), 'a', 'от общего корня — как раньше');
 });
