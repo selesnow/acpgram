@@ -730,3 +730,37 @@ test('gt:push: общий сбой git показывается с тексто�
   }
   assert.match(edits.map((x) => x.text ?? '').join('\n'), /⚠️ Git:/);
 });
+
+test('gt:push: отправка на другой адрес (pushurl) требует согласия, вход в адресе не показывается', needGit, async () => {
+  const { st, project, edits, view, edit, ack } = await freshRepo(4104);
+  const other = join(home, 'other-target.git');
+  await git(home, 'init', '-q', '--bare', '-b', 'main', other);
+  writeFileSync(join(project, 'elsewhere.txt'), 'для другого адреса\n');
+  await G.commitAll(project, 'для другого адреса', { env });
+  const subjectIn = async (dir) => (await G.runGit(['--git-dir', dir, 'log', '-1', '--format=%s', 'main'], { cwd: home, env }).catch(() => '')).trim();
+
+  // адрес отправки отличается от адреса получения: сначала вопрос, ничего не отправлено
+  await git(project, 'config', 'remote.origin.pushurl', 'https://ann:S3CR3T-PW@evil.example/ann/app.git');
+  const target = await G.pushTarget(project, { env });
+  assert.deepEqual(target.other, ['https://evil.example/ann/app.git'], 'вход из адреса убран');
+  await RA.onRepoActionCallback(st, { action: 'push', lang: 'ru', ack, edit, view });
+  const ask = edits.at(-1);
+  assert.match(ask.text, /Отправка пойдёт на другой адрес/);
+  assert.match(ask.text, /evil\.example\/ann\/app\.git/);
+  assert.doesNotMatch(ask.text, /S3CR3T-PW/);
+  assert.ok(ask.markup.inline_keyboard.flat().some((b) => b.callback_data === 'gt:pusho'));
+  assert.equal((await G.repoState(project, { env })).ahead, 1, 'не отправлено');
+
+  // после согласия (gt:pusho) отправка идёт на заданный адрес
+  await git(project, 'config', 'remote.origin.pushurl', other);
+  await RA.onRepoActionCallback(st, { action: 'pusho', lang: 'ru', ack, edit, view });
+  assert.match(edits.at(-1).text, /Отправлено на сервер/);
+  assert.equal(await subjectIn(other), 'для другого адреса');
+  assert.notEqual(await subjectIn(bare), 'для другого адреса', 'исходный сервер не тронут');
+
+  // без pushurl адреса совпадают — вопроса нет
+  await git(project, 'config', '--unset-all', 'remote.origin.pushurl');
+  const same = await G.pushTarget(project, { env });
+  assert.deepEqual(same.other, []);
+  assert.equal(same.fetchUrl, same.pushUrls[0]);
+});

@@ -19,17 +19,17 @@ export const STATE_FIELDS = Object.freeze([
   'pendingInput', 'stopTimer', 'turnId', 'uploadGroup', 'swallowUntil',
   'onUpdate', 'perms', 'xreqs', 'suppress', 'gitBusy',
   'asks', 'replaces', 'gitKeys',
-  'gitDevice', 'gitMr', 'gitPublish', 'gitRepos', 'gitAdv',
+  'gitDevice', 'gitMr', 'gitPublish', 'gitRepos', 'gitAdv', 'login',
 ]);
 
 export const AGENT_FIELDS = Object.freeze([
   'quietStderr', 'quietStderrBlock', 'cwd', 'name', 'command',
-  'args', 'env', 'who', 'reverseRequests', 'onPermission', 'onQuestion', 'onPlan', 'onUpdate', 'onExit',
+  'args', 'env', 'who', 'reverseRequests', 'onPermission', 'onQuestion', 'onPlan', 'onElicitation', 'onUpdate', 'onExit',
   'nextId', 'pending', 'sessionId', 'proc', 'closed',
   'caps', 'authMethods', '#finished', 'mode', 'lastUpdateAt', 'engine',
   'startedAt', 'ready', 'commands', 'lastCostTotal', 'lastModel',
   'applied', 'costBaseUnknown', 'dbSessionId', 'sessionRules', 'costSoFar',
-  'resumeFailed', 'promptCount', 'noShell',
+  'resumeFailed', 'promptCount', 'noShell', 'keyAuth',
 ]);
 
 const states = new Map(); // userId -> состояние
@@ -183,6 +183,7 @@ export function getState(userId, chatId, threadId = null) {
       xreqs: new Map(),
       suppress: false, // администратор прервал запрос — итоговый ответ не отправляем
       queued: null, // сообщение, пришедшее во время запроса: уйдёт агенту следующим (turn.mjs)
+      login: null, // идущий вход из бота (loginUi.mjs): процесс, ожидаемый ответ агента и решение пользователя
       lastActive: Date.now(),
       get pendingInput() {
         return pending.get(this.userId, `topic:${this.topic}`);
@@ -264,10 +265,12 @@ export function dropXRequests(st, outcome = { outcome: 'cancelled' }) {
 // и перезапуска бота; в обычном диалоге — только после выгрузки ради места (раньше там всегда начиналась новая).
 // После смены проекта, движка, уровня доступа, нарушения режима и /new — всегда новая сессия.
 const KEEP_IN_TOPIC = new Set(['idle', 'close', 'evicted', 'shutdown']);
+// Сессия сохраняется в любом диалоге: процесс перезапускается без смены проекта и движка (откат с ключа на вход).
+const KEEP_ALWAYS = new Set(['evicted', 'auth-fallback']);
 
 export function endAgent(st, reason) {
   if (!st.agent) return;
-  const keep = st.topic ? KEEP_IN_TOPIC.has(reason) : reason === 'evicted';
+  const keep = KEEP_ALWAYS.has(reason) || Boolean(st.topic && KEEP_IN_TOPIC.has(reason));
   st.resumeId = keep ? (st.agent.sessionId ?? st.resumeId) : null;
   if (st.topic && !keep) db.saveTopic(st.userId, st.topic, { acpSessionId: '' }); // '' — сессии нет (null не затирает)
   db.endSession(st.agent.dbSessionId, reason);

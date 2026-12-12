@@ -5,13 +5,16 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { ENGINES, parseCatalog } from '../src/engines.mjs';
 import {
+  DASHSCOPE_BASE_URL,
   DEFAULT_QWEN_MODELS,
   DEFAULT_QWEN_OPENAI_MODELS,
   OPENROUTER_BASE_URL,
+  QWEN_AUTH_TYPES,
   ensureQwenSettings,
   extractQwenModels,
   globalQwenSettingsPath,
   parseQwenModels,
+  qwenAuthType,
   qwenBaseUrl,
   qwenHome,
   qwenProcessEnv,
@@ -251,6 +254,118 @@ test('qwenProcessEnv: в proxy-режиме settings и окружение ис�
 test('ENGINES.qwen.processEnv: прокси передаётся в qwenProcessEnv', () => {
   const src = readFileSync(new URL('../src/engines/adapters/qwen.mjs', import.meta.url), 'utf8');
   assert.match(src, /processEnv:\s*\(who,\s*proxy\)\s*=>\s*qwenProcessEnv\(who,\s*process\.env,\s*DATA_DIR,\s*proxy\)/);
+});
+
+test('qwenAuthType: типы входа Qwen и безопасное значение по умолчанию', () => {
+  assert.equal(qwenAuthType({}), 'openai');
+  assert.equal(qwenAuthType({ QWEN_AUTH_TYPE: ' Anthropic ' }), 'anthropic');
+  for (const type of QWEN_AUTH_TYPES) assert.equal(qwenAuthType({ QWEN_AUTH_TYPE: type }), type);
+  assert.equal(qwenAuthType({ QWEN_AUTH_TYPE: 'qwen-oauth' }), 'openai', 'вход по подписке Qwen в боте не настраивается');
+  assert.equal(qwenAuthType({ QWEN_AUTH_TYPE: 'нет-такого' }), 'openai');
+});
+
+test('qwenSettings: тип входа задаёт секцию modelProviders, envKey и selectedType', () => {
+  const cases = [
+    ['anthropic', 'anthropic', 'ANTHROPIC_API_KEY'],
+    ['gemini', 'gemini', 'GEMINI_API_KEY'],
+    ['vertex-ai', 'vertex-ai', 'GOOGLE_API_KEY'],
+    ['openai-responses', 'openai-responses', 'OPENAI_API_KEY'],
+  ];
+  for (const [type, bucket, envKey] of cases) {
+    const s = qwenSettings({ authType: type });
+    assert.deepEqual(Object.keys(s.modelProviders), [bucket], type);
+    assert.equal(s.security.auth.selectedType, type, type);
+    assert.ok(s.modelProviders[bucket].length > 0, type);
+    for (const m of s.modelProviders[bucket]) assert.equal(m.envKey, envKey, type);
+  }
+});
+
+test('qwenProcessEnv: Anthropic, Gemini и Vertex AI берут ключ своего типа', () => {
+  const base = temp();
+  try {
+    const anthropic = qwenProcessEnv({ userId: 21 }, { QWEN_AUTH_TYPE: 'anthropic', ANTHROPIC_API_KEY: 'ant-key', OPENAI_API_KEY: 'oa' }, base);
+    assert.equal(anthropic.ANTHROPIC_API_KEY, 'ant-key');
+    assert.equal(anthropic.OPENAI_API_KEY, undefined);
+    const anthropicSettings = JSON.parse(readFileSync(join(anthropic.QWEN_HOME, 'settings.json'), 'utf8'));
+    assert.equal(anthropicSettings.security.auth.selectedType, 'anthropic');
+    assert.deepEqual(Object.keys(anthropicSettings.modelProviders), ['anthropic']);
+    assert.equal(anthropicSettings.modelProviders.anthropic[0].envKey, 'ANTHROPIC_API_KEY');
+    assert.equal(anthropicSettings.modelProviders.anthropic[0].baseUrl, 'https://api.anthropic.com/v1', 'Anthropic требует адрес в каждой модели');
+
+    const gateway = qwenProcessEnv({ userId: 26 }, { QWEN_AUTH_TYPE: 'anthropic', ANTHROPIC_API_KEY: 'k', ANTHROPIC_BASE_URL: 'https://gw.example/v1' }, base);
+    const gatewaySettings = JSON.parse(readFileSync(join(gateway.QWEN_HOME, 'settings.json'), 'utf8'));
+    assert.equal(gatewaySettings.modelProviders.anthropic[0].baseUrl, 'https://gw.example/v1', 'ANTHROPIC_BASE_URL важнее');
+
+    const gemini = qwenProcessEnv({ userId: 22 }, { QWEN_AUTH_TYPE: 'gemini', GEMINI_API_KEY: 'gem-key' }, base);
+    assert.equal(gemini.GEMINI_API_KEY, 'gem-key');
+    assert.equal(gemini.OPENAI_API_KEY, undefined);
+    const geminiSettings = JSON.parse(readFileSync(join(gemini.QWEN_HOME, 'settings.json'), 'utf8'));
+    assert.equal(geminiSettings.security.auth.selectedType, 'gemini');
+    assert.equal(JSON.stringify(geminiSettings).includes('gem-key'), false, 'ключ не попадает в файл');
+
+    const vertex = qwenProcessEnv({ userId: 23 }, { QWEN_AUTH_TYPE: 'vertex-ai', GOOGLE_APPLICATION_CREDENTIALS: 'C:/keys/sa.json', GOOGLE_CLOUD_PROJECT: 'p' }, base);
+    assert.equal(vertex.GOOGLE_API_KEY, undefined, 'ключ не нужен: работает сервисный аккаунт');
+    const vertexSettings = JSON.parse(readFileSync(join(vertex.QWEN_HOME, 'settings.json'), 'utf8'));
+    assert.equal(vertexSettings.security.auth.selectedType, 'vertex-ai');
+    assert.deepEqual(Object.keys(vertexSettings.modelProviders), ['vertex-ai']);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('qwenProcessEnv: DashScope — ключ в openai, адрес берётся из QWEN_BASE_URL', () => {
+  const base = temp();
+  try {
+    const env = qwenProcessEnv({ userId: 24 }, { QWEN_BASE_URL: DASHSCOPE_BASE_URL, DASHSCOPE_API_KEY: 'ds-key' }, base);
+    assert.equal(env.OPENAI_API_KEY, 'ds-key');
+    assert.equal(env.OPENAI_BASE_URL, DASHSCOPE_BASE_URL);
+    const settings = JSON.parse(readFileSync(join(env.QWEN_HOME, 'settings.json'), 'utf8'));
+    assert.equal(settings.modelProviders.openai[0].baseUrl, DASHSCOPE_BASE_URL);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('qwenProcessEnv: при прокси ключей тип входа всегда openai', () => {
+  const base = temp();
+  try {
+    const proxy = { baseUrl: 'http://127.0.0.1:4321/api-key-proxy/openrouter/v1', token: 'proxy-token', provider: 'openrouter' };
+    const env = qwenProcessEnv({ userId: 25 }, { QWEN_AUTH_TYPE: 'anthropic', ANTHROPIC_API_KEY: 'ant-key' }, base, proxy);
+    assert.equal(env.OPENAI_API_KEY, 'proxy-token');
+    assert.equal(env.OPENAI_BASE_URL, proxy.baseUrl);
+    const settings = JSON.parse(readFileSync(join(env.QWEN_HOME, 'settings.json'), 'utf8'));
+    assert.equal(settings.security.auth.selectedType, 'openai');
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('ENGINES.qwen: --auth-type из QWEN_AUTH_TYPE, статус входа по типу, Key API', () => {
+  const saved = process.env.QWEN_AUTH_TYPE;
+  const savedProxy = process.env.API_KEY_PROXY;
+  try {
+    delete process.env.QWEN_AUTH_TYPE;
+    delete process.env.API_KEY_PROXY;
+    const args = ENGINES.qwen.processArgs(null, [...ENGINES.qwen.args]);
+    assert.equal(args[args.indexOf('--auth-type') + 1], 'openai');
+    process.env.QWEN_AUTH_TYPE = 'gemini';
+    const geminiArgs = ENGINES.qwen.processArgs(null, [...ENGINES.qwen.args]);
+    assert.equal(geminiArgs[geminiArgs.indexOf('--auth-type') + 1], 'gemini');
+    process.env.API_KEY_PROXY = '1';
+    const proxyArgs = ENGINES.qwen.processArgs(null, [...ENGINES.qwen.args]);
+    assert.equal(proxyArgs[proxyArgs.indexOf('--auth-type') + 1], 'openai', 'с прокси тип всегда openai');
+    process.env.API_KEY_PROXY = savedProxy;
+
+    assert.equal(ENGINES.qwen.authStatus({}, { QWEN_AUTH_TYPE: 'anthropic', ANTHROPIC_API_KEY: 'k' }), 'apiKey');
+    assert.equal(ENGINES.qwen.authStatus({}, { QWEN_AUTH_TYPE: 'anthropic', OPENAI_API_KEY: 'k' }), 'unknown', 'ключ другого типа не считается');
+    assert.equal(ENGINES.qwen.authStatus({}, { QWEN_AUTH_TYPE: 'gemini', GEMINI_API_KEY: 'k' }), 'apiKey');
+    assert.equal(ENGINES.qwen.authStatus({}, { QWEN_AUTH_TYPE: 'vertex-ai', GOOGLE_APPLICATION_CREDENTIALS: 'C:/keys/sa.json' }), 'cloud');
+    assert.equal(ENGINES.qwen.authStatus({}, { QWEN_AUTH_TYPE: 'vertex-ai', GOOGLE_API_KEY: 'k' }), 'apiKey');
+    assert.equal(ENGINES.qwen.authStatus({}, { QWEN_AUTH_TYPE: 'openai', DASHSCOPE_API_KEY: 'k' }), 'apiKey');
+  } finally {
+    if (saved === undefined) delete process.env.QWEN_AUTH_TYPE; else process.env.QWEN_AUTH_TYPE = saved;
+    if (savedProxy === undefined) delete process.env.API_KEY_PROXY; else process.env.API_KEY_PROXY = savedProxy;
+  }
 });
 
 test('parseCatalog Qwen: модели и режим из configOptions, «Авто» вне списка, уровня рассуждений нет', () => {

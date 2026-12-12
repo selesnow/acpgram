@@ -2,8 +2,9 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DATA_DIR } from '../../app.mjs';
-import { qwenProcessEnv } from '../../qwen.mjs';
+import { DASHSCOPE_BASE_URL, qwenAuthType, qwenProcessEnv } from '../../qwen.mjs';
 import { defineEngine, envMode } from '../contract.mjs';
+import { anyKey } from '../helpers/auth.mjs';
 
 const QWEN_EXIT_PLAN = {
   proceed_always: 'auto-edit',
@@ -18,7 +19,7 @@ const qwenPlanMode = (o) => {
   return QWEN_EXIT_PLAN[o.optionId] ?? null;
 };
 
-/** Qwen Code: OpenAI-совместимый API (OpenRouter или OpenAI) либо уже готовый глобальный settings.json. */
+/** Qwen Code: OpenAI-совместимый API (OpenRouter или OpenAI), Anthropic, Gemini, Vertex AI либо готовый settings.json. */
 async function configureQwen({ prompt, env, tc, askKey }) {
   const globalQwen = env.QWEN_SETTINGS_FILE || process.env.QWEN_SETTINGS_FILE || join(homedir(), '.qwen', 'settings.json');
   const hasGlobal = existsSync(globalQwen);
@@ -27,33 +28,64 @@ async function configureQwen({ prompt, env, tc, askKey }) {
   const hasOpenRouter = !!(env.OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY);
   const hasOpenAi = !!(env.OPENAI_API_KEY || process.env.OPENAI_API_KEY);
   const hasBase = !!(env.QWEN_BASE_URL || process.env.QWEN_BASE_URL);
-  const detected = [hasOpenRouter ? 'OpenRouter' : null, hasOpenAi ? 'OPENAI_API_KEY' : null, hasBase ? 'QWEN_BASE_URL' : null].filter(Boolean);
+  const hasAnthropic = !!(env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY);
+  const hasGemini = !!(env.GEMINI_API_KEY || process.env.GEMINI_API_KEY || env.GOOGLE_API_KEY || process.env.GOOGLE_API_KEY);
+  const hasDashScope = !!(env.DASHSCOPE_API_KEY || process.env.DASHSCOPE_API_KEY);
+  const detected = [
+    hasOpenRouter ? 'OpenRouter' : null,
+    hasOpenAi ? 'OPENAI_API_KEY' : null,
+    hasBase ? 'QWEN_BASE_URL' : null,
+    hasAnthropic ? 'ANTHROPIC_API_KEY' : null,
+    hasGemini ? 'GEMINI_API_KEY' : null,
+    hasDashScope ? 'DASHSCOPE_API_KEY' : null,
+  ].filter(Boolean);
   if (detected.length) console.log(tc('setup.qwenDetected', { list: detected.join(', ') }));
-  const def = hasOpenRouter ? '1' : (hasOpenAi || hasBase) ? '2' : hasGlobal ? '3' : '1';
+  const def = hasOpenRouter ? '1' : (hasOpenAi || hasBase) ? '2' : hasAnthropic ? '4' : hasGemini ? '5' : hasDashScope ? '6' : hasGlobal ? '3' : '1';
   let mode = (await prompt.ask(tc('setup.qwenModeAsk'), def)).trim();
-  if (!['1', '2', '3'].includes(mode)) mode = def;
+  if (!['1', '2', '3', '4', '5', '6'].includes(mode)) mode = def;
   if (mode === '1') {
+    env.QWEN_AUTH_TYPE = 'openai';
     await askKey('OPENROUTER_API_KEY', tc('setup.keyQwen'));
   } else if (mode === '2') {
+    env.QWEN_AUTH_TYPE = 'openai';
     await askKey('OPENAI_API_KEY', tc('setup.keyQwenOpenAi'));
     const base = await prompt.ask(tc('setup.qwenBaseUrlOptional'), env.QWEN_BASE_URL || process.env.QWEN_BASE_URL || '');
     if (base) env.QWEN_BASE_URL = base;
+  } else if (mode === '4') {
+    env.QWEN_AUTH_TYPE = 'anthropic';
+    await askKey('ANTHROPIC_API_KEY', tc('setup.keyQwenAnthropic'));
+  } else if (mode === '5') {
+    env.QWEN_AUTH_TYPE = 'gemini';
+    await askKey('GEMINI_API_KEY', tc('setup.keyQwenGemini'));
+  } else if (mode === '6') {
+    env.QWEN_AUTH_TYPE = 'openai';
+    env.QWEN_BASE_URL = DASHSCOPE_BASE_URL;
+    await askKey('DASHSCOPE_API_KEY', tc('setup.keyQwenDashScope'));
   } else {
     console.log(tc('setup.qwenSkip'));
   }
 }
+
+/** Переменные ключей по типу входа Qwen: что считать ключом API для статуса в /engine. */
+const STATUS_KEYS = {
+  openai: ['OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'DASHSCOPE_API_KEY'],
+  'openai-responses': ['OPENAI_API_KEY'],
+  anthropic: ['ANTHROPIC_API_KEY'],
+  gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+  'vertex-ai': ['GOOGLE_API_KEY'],
+};
 
 export default defineEngine({
   id: 'qwen',
   label: 'Qwen Code',
   short: 'Qwen',
   envVar: 'QWEN_COMMAND',
-  // OpenAI-совместимый API: OpenRouter (бесплатные модели) или OpenAI; ключ в файл настроек не пишется
-  apiKeys: ['OPENROUTER_API_KEY', 'OPENAI_API_KEY'],
+  // типы входа QWEN_AUTH_TYPE: openai (OpenRouter, OpenAI, DashScope), openai-responses, anthropic, gemini, vertex-ai
+  apiKeys: ['OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'DASHSCOPE_API_KEY'],
   defaultCommand: 'qwen',
   args: ['--acp', '--auth-type', 'openai', '--channel', 'ACP'],
   versionArgs: ['--version'],
-  install: 'npm i -g @qwen-code/qwen-code@0.29.0 (OpenAI-совместимый API: OPENROUTER_API_KEY или OPENAI_API_KEY; список моделей — QWEN_MODELS)',
+  install: 'npm i -g @qwen-code/qwen-code@0.29.0 (тип входа — QWEN_AUTH_TYPE: OpenRouter/OpenAI/DashScope, Anthropic, Gemini или Vertex AI; список моделей — QWEN_MODELS)',
   installKey: 'install.qwen',
   defaultOrder: 5,
   minVersion: '0.29.0',
@@ -63,6 +95,20 @@ export default defineEngine({
   update: 'npm i -g @qwen-code/qwen-code@0.29.0',
   proxyProvider: (env) => (env.OPENROUTER_API_KEY ? 'openrouter' : env.OPENAI_API_KEY ? 'openai' : null),
   proxyEnv: (proxy) => ({ OPENAI_API_KEY: proxy.token, QWEN_BASE_URL: proxy.baseUrl }),
+  // бот передаёт тип входа флагом и в settings.json; при прокси ключей всегда openai — токен и адрес даёт прокси
+  processArgs: (_who, argv) => {
+    const type = process.env.API_KEY_PROXY ? 'openai' : qwenAuthType(process.env);
+    const at = argv.indexOf('--auth-type');
+    return at < 0 || argv[at + 1] === type ? argv : argv.map((value, i) => (i === at + 1 ? type : value));
+  },
+  // секреты, которые не проходят как ключи провайдеров: DashScope, сервисный аккаунт и проект Vertex AI
+  authEnv: ['DASHSCOPE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION', 'GOOGLE_GENAI_USE_VERTEXAI'],
+  authStatus: (_who, env = process.env) => {
+    const type = qwenAuthType(env);
+    const keys = STATUS_KEYS[type] ?? STATUS_KEYS.openai;
+    if (type === 'vertex-ai' && String(env.GOOGLE_APPLICATION_CREDENTIALS ?? '').trim()) return 'cloud';
+    return anyKey(env, keys) ? 'apiKey' : 'unknown';
+  },
   configDirs: ['.qwen'],
   sandboxEnv: ['QWEN_BASE_URL', 'QWEN_HOME'],
   // Служебная переменная бота (путь к глобальному settings.json) агенту не нужна.

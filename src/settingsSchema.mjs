@@ -45,6 +45,8 @@ export const SECRET_KEYS = Object.freeze([
   'MISTRAL_API_KEY',
   'XAI_API_KEY',
   'COPILOT_GITHUB_TOKEN',
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'DASHSCOPE_API_KEY',
 ]);
 
 export const settingByKey = (key) => SETTINGS.find((s) => s.key === key) ?? null;

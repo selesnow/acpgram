@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -10,7 +10,7 @@ process.env.TELEGRAM_BOT_TOKEN ??= 'test';
 process.env.ALLOWED_USER_ID ??= '1';
 
 const { db } = await import('../src/ctx.mjs');
-const { getEngine } = await import('../src/engines.mjs');
+const { getEngine, preferLoginAuth, setPreferLoginAuth } = await import('../src/engines.mjs');
 db.setSetting('catalog:claude', JSON.stringify({
   models: [{ id: 'm1', name: 'Model One' }],
   efforts: [{ id: 'high', name: 'High' }],
@@ -67,6 +67,13 @@ function fakeStream({ pushDraftError = null, ...extra } = {}) {
   return {
     answer: '',
     lastUsage: null,
+    steps: [],
+    resets: 0,
+    resetAttempt() {
+      this.resets++;
+      this.answer = '';
+      this.steps = [];
+    },
     pushDraftCalls: 0,
     added: [],
     async pushDraft() {
@@ -275,3 +282,76 @@ test('callAgent: подавленный ход не запускает аген�
   assert.equal(a.prompts.length, 0);
   assert.equal(beginCalls, 1);
 });
+
+/** Окружение, в котором у Claude Code есть и ключ, и сохранённый вход: откат на вход возможен. */
+async function withClaudeLogin(fn) {
+  const dir = mkdtempSync(join(tmpdir(), 'acpgram-turn-claude-'));
+  writeFileSync(join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok' } }));
+  const names = ['ANTHROPIC_API_KEY', 'CLAUDE_CONFIG_DIR', 'API_KEY_PROXY'];
+  const saved = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+  process.env.ANTHROPIC_API_KEY = 'sk-ant-bad';
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  delete process.env.API_KEY_PROXY;
+  setPreferLoginAuth('claude', false);
+  try {
+    await fn();
+  } finally {
+    for (const n of names) {
+      if (saved[n] === undefined) delete process.env[n];
+      else process.env[n] = saved[n];
+    }
+    setPreferLoginAuth('claude', false);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const keyRejected = async () => {
+  throw new Error('ACP -32000: Invalid API key · Please run /login');
+};
+
+test('callAgent: откат на вход сохраняет сессию диалога, сбрасывает попытку и включает режим входа', () =>
+  withClaudeLogin(async () => {
+    const stream = fakeStream();
+    const a = fakeAgent({ keyAuth: true, close() {}, prompt: keyRejected });
+    const st = { userId: USER, suppress: false, agent: a, to: USER, project: join(home, 'нет-такого-проекта'), resumeId: null };
+    const result = await callAgent({
+      st, text: 'привет', files: [], quote: null, lang: 'en', naming: false, stream,
+      beginRequest: () => (st.requestId = 1),
+      getRequestId: () => st.requestId ?? null,
+    });
+
+    assert.equal(stream.resets, 1, 'следы первой попытки сброшены');
+    assert.equal(st.resumeId, 's-agent', 'новый процесс возобновит ту же сессию');
+    assert.equal(preferLoginAuth('claude'), true);
+    assert.equal(result.limited, true, 'повтор дошёл до запуска нового агента');
+  }));
+
+test('callAgent: откат не повторяет запрос, если агент уже вызывал инструменты', () =>
+  withClaudeLogin(async () => {
+    const stream = fakeStream({ steps: [{ toolCallId: 't1', tool: 'edit' }] });
+    const a = fakeAgent({ keyAuth: true, close() {}, prompt: keyRejected });
+    const result = await invoke(a, { stream });
+
+    assert.equal(stream.resets, 0);
+    assert.equal(a.prompts.length, 1);
+    assert.match(result.error, /Invalid API key/);
+    assert.equal(preferLoginAuth('claude'), false);
+  }));
+
+test('callAgent: процесс без ключа и посторонние ошибки со словом auth откат не запускают', () =>
+  withClaudeLogin(async () => {
+    const noKey = fakeAgent({ keyAuth: false, close() {}, prompt: keyRejected });
+    await invoke(noKey, { stream: fakeStream() });
+    assert.equal(noKey.prompts.length, 1);
+
+    const pathError = fakeAgent({
+      keyAuth: true,
+      close() {},
+      prompt: async () => {
+        throw new Error('ENOENT: no such file src/auth-service/login.ts');
+      },
+    });
+    await invoke(pathError, { stream: fakeStream() });
+    assert.equal(pathError.prompts.length, 1);
+    assert.equal(preferLoginAuth('claude'), false);
+  }));

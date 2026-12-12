@@ -183,10 +183,12 @@ export class AcpAgent {
    * @param {string} [o.name]           название агента для логов
    * @param {Record<string,string>} [o.env]  окружение процесса агента целиком (engines.agentEnv: без токена бота); без него — окружение бота
    * @param {(p:object)=>Promise<object>} [o.onPermission]  обработчик session/request_permission, возвращает outcome
+   * @param {(p:object)=>Promise<object>} [o.onElicitation]  обработчик elicitation/create (вход по коду), возвращает
+   *   { action: 'accept' | 'decline' | 'cancel' }
    * @param {(u:object)=>void} [o.onUpdate]                 обработчик session/update
    * @param {(code:number|null)=>void} [o.onExit]
    */
-  constructor({ cwd, command, args = [], name = command, env = null, who = null, noShell = false, quietStderr = null, quietStderrBlock = null, reverseRequests = null, onPermission, onQuestion, onPlan, onUpdate, onExit }) {
+  constructor({ cwd, command, args = [], name = command, env = null, who = null, noShell = false, quietStderr = null, quietStderrBlock = null, reverseRequests = null, onPermission, onQuestion, onPlan, onElicitation, onUpdate, onExit }) {
     this.quietStderr = quietStderr; // RegExp служебных строк stderr, которые не пишем в лог бота
     this.quietStderrBlock = quietStderrBlock; // {start, end}: многострочный служебный блок stderr (трассировка), пропускается целиком
     this.noShell = noShell;
@@ -199,6 +201,7 @@ export class AcpAgent {
     this.onPermission = onPermission;
     this.onQuestion = onQuestion;
     this.onPlan = onPlan;
+    this.onElicitation = onElicitation;
     this.reverseRequests = reverseRequests;
     this.onUpdate = onUpdate;
     this.onExit = onExit;
@@ -310,7 +313,15 @@ export class AcpAgent {
     return { cwd: this.cwd, mcpServers: [], ...extra };
   }
 
-  async #init(mode, { resume } = {}) {
+  #init(mode, { resume } = {}) {
+    return this.#initialize().then((init) => this.#openSession(mode, { resume, init }));
+  }
+
+  /**
+   * initialize без создания сессии: возможности агента и способы входа. Нужен и обычной сессии, и входу из бота.
+   * @returns {Promise<object>} ответ initialize
+   */
+  async #initialize() {
     this.start();
     const init = await this.request('initialize', {
       protocolVersion: 1,
@@ -318,6 +329,11 @@ export class AcpAgent {
     });
     this.caps = init?.agentCapabilities ?? {}; // что принимает агент (promptCapabilities.image и др.)
     this.authMethods = Array.isArray(init?.authMethods) ? init.authMethods : []; // способы входа из initialize
+    return init;
+  }
+
+  /** Создание или загрузка сессии после initialize. */
+  async #openSession(mode, { resume, init } = {}) {
     const lazy = Boolean(this.engine?.lazyAuth);
     if (!lazy) await this.#authenticate(init);
     const openSession = async () => {
@@ -371,16 +387,44 @@ export class AcpAgent {
     if (this.sessionId) this.#write({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: this.sessionId } });
   }
 
-  request(method, params) {
+  /**
+   * Вход из бота: initialize и authenticate выбранным способом, без создания сессии.
+   * Обратные запросы агента (elicitation/create — ссылка и код) идут в onElicitation.
+   * @param {string} methodId способ из authMethods ответа initialize
+   * @param {{timeoutMs?: number}} [opts] timeoutMs — сколько ждать подтверждения входа (0 — без ограничения)
+   */
+  async login(methodId, { timeoutMs = 0 } = {}) {
+    await this.#initialize();
+    const supported = this.authMethods.map((m) => (typeof m === 'string' ? m : m?.id)).filter(Boolean);
+    if (!supported.includes(methodId)) {
+      throw i18nError(`${this.name}: способ входа «${methodId}» не поддерживается`, 'err.loginMethodUnsupported', { engine: this.name, method: methodId });
+    }
+    await this.request('authenticate', { methodId }, timeoutMs);
+    return true;
+  }
+
+  /** @param {number} [timeoutMs] сколько ждать ответа (0 — без ограничения) */
+  request(method, params, timeoutMs = 0) {
     // процесс уже закрыт или завершился: ответа не будет, иначе промис повиснет навсегда
     if (this.closed) return Promise.reject(i18nError(`${this.name}: процесс агента уже завершён`, 'err.agentClosed', { engine: this.name }));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      const timer = timeoutMs
+        ? setTimeout(() => {
+          if (this.pending.delete(id)) reject(i18nError(`${this.name}: нет ответа на ${method} за ${Math.round(timeoutMs / 1000)} с`, 'err.agentNoReply', { engine: this.name, sec: Math.round(timeoutMs / 1000) }));
+        }, timeoutMs)
+        : null;
+      timer?.unref?.();
+      const done = (fn) => (value) => {
+        if (timer) clearTimeout(timer);
+        fn(value);
+      };
+      this.pending.set(id, { resolve: done(resolve), reject: done(reject) });
       try {
         this.#write({ jsonrpc: '2.0', id, method, params });
       } catch (e) {
         this.pending.delete(id);
+        if (timer) clearTimeout(timer);
         reject(e);
       }
     });
@@ -427,9 +471,10 @@ export class AcpAgent {
     if (msg.id !== undefined && msg.method) {
       const own = (map) => (map && Object.hasOwn(map, msg.method) ? map[msg.method] : null);
       const reverse = own(this.reverseRequests) ?? own(this.engine?.reverseRequests);
-      if (reverse === 'onQuestion' || reverse === 'onPlan') {
-        // Обработчика может не быть (план без onPlan) — fail-closed cancelled, а не -32601.
-        let result = reverseFallback();
+      const isElicitation = reverse === 'onElicitation';
+      if (reverse === 'onQuestion' || reverse === 'onPlan' || isElicitation) {
+        // Обработчика может не быть (план без onPlan) — fail-closed: cancelled для вопроса, cancel для входа по коду.
+        let result = isElicitation ? { action: 'cancel' } : reverseFallback();
         const handler = this[reverse];
         if (handler) {
           try {

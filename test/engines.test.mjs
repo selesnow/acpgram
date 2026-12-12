@@ -10,6 +10,7 @@ import {
   DEFAULT_ENGINE, ENGINES, PROVIDER_KEYS, agentEnv, checkEngines, cleanupGrokHomeBins, createAgent, copilotHome, copilotProcessEnv, engineCommand, engineMode, engineVersionState, getEngine, grokAuthSource, grokHome, grokLaunch, grokProcessEnv, isAvailable, isRequired, modeAllowed, permissionOptions, resolveEngine, setAvailability, isAuthError, needsLogin, setNeedsLogin, opencodeConfig, opencodeGoogleKey, opencodeModelsPath, parseCatalog, parseOpencodeModels, parseOpencodeModelsJson, vendorName,
 } from '../src/engines.mjs';
 import { parseTool } from '../src/tools.mjs';
+import { agyDirFlags } from '../src/engines/helpers/agy.mjs';
 
 // ключи уровней доступа из ctx.mjs (сам ctx.mjs не импортируем: он открывает базу бота)
 const LEVEL_KEYS = ['read', 'normal', 'full'];
@@ -102,11 +103,13 @@ test('engineMode: уровни Gemini, неизвестный уровень —
 
 test('agy processArgs: --dangerously-skip-permissions только для админа и уровня full', () => {
   const { processArgs } = ENGINES.agy;
-  assert.deepEqual(processArgs({ admin: true }, ['acp']), ['acp', '--dangerously-skip-permissions']);
-  assert.deepEqual(processArgs({ level: 'full' }, ['acp']), ['acp', '--dangerously-skip-permissions']);
-  assert.deepEqual(processArgs({ level: 'normal' }, ['acp']), ['acp']);
-  assert.deepEqual(processArgs({ level: 'read' }, ['acp']), ['acp']);
-  assert.deepEqual(processArgs(null, ['acp']), ['acp']);
+  const dirs = agyDirFlags({});
+  assert.deepEqual(processArgs({ admin: true }, ['acp']), ['acp', ...dirs, '--dangerously-skip-permissions']);
+  assert.deepEqual(processArgs({ level: 'full' }, ['acp']), ['acp', ...dirs, '--dangerously-skip-permissions']);
+  assert.deepEqual(processArgs({ level: 'normal' }, ['acp']), ['acp', ...dirs]);
+  assert.deepEqual(processArgs({ level: 'read' }, ['acp']), ['acp', ...dirs]);
+  assert.deepEqual(processArgs(null, ['acp']), ['acp', ...dirs]);
+  assert.equal(dirs.includes('--gemini-dir'), true, 'у каждого сотрудника свой каталог');
 });
 
 test('доступность: недоступный движок не выбирается, пользователь откатывается на движок по умолчанию', () => {
@@ -758,11 +761,15 @@ test('agentEnv: токен бота и ключи чужих провайдер�
   assert.deepEqual(keys('codex'), [...common.slice(0, 1), 'OPENAI_API_KEY', ...common.slice(1)]);
   assert.deepEqual(keys('gemini'), ['GEMINI_API_KEY', 'GOOGLE_API_KEY', ...common]);
   assert.deepEqual(keys('agy'), keys('gemini'));
-  // OpenCode работает с моделями всех провайдеров — ключи все, но не переменные бота
-  assert.deepEqual(keys('opencode'), ['ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GROQ_API_KEY', 'HTTPS_PROXY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'PATH']);
-  // Copilot без провайдерских ключей: токен добавляет только его processEnv, а не agentEnv
-  assert.deepEqual(keys('copilot'), common);
+  // OpenCode работает с моделями всех провайдеров — любые *_API_KEY (authEnv), но не переменные бота и не прочие секреты
+  assert.deepEqual(keys('opencode'), ['ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GROQ_API_KEY', 'HTTPS_PROXY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'PATH', 'PLANFIX_API_KEY']);
+  // Copilot без провайдерских ключей; GH_TOKEN и GITHUB_TOKEN — его способ входа (authEnv), COPILOT_GITHUB_TOKEN добавляет processEnv
+  assert.deepEqual(keys('copilot'), ['GH_TOKEN', 'GITHUB_TOKEN', ...common]);
+  for (const id of Object.keys(ENGINES).filter((x) => x !== 'copilot')) {
+    for (const hidden of ['GITHUB_TOKEN', 'GH_TOKEN']) assert.ok(!Object.keys(agentEnv(ENGINES[id], env)).includes(hidden), `${id}: ${hidden}`);
+  }
   for (const hidden of ['GITHUB_TOKEN', 'GH_TOKEN', 'COPILOT_GITHUB_TOKEN', 'PLANFIX_API_KEY', 'DEPT_EMAIL_PWD', 'TELEGRAM_BOT_TOKEN']) assert.ok(!Object.keys(agentEnv(ENGINES.gemini, env)).includes(hidden), hidden);
+  for (const id of Object.keys(ENGINES)) assert.ok(!('DEPT_EMAIL_PWD' in agentEnv(ENGINES[id], env)), `${id}: пароль ни одному движку`);
   assert.equal(env.TELEGRAM_BOT_TOKEN, 't', 'исходное окружение не меняется');
   // у каждого движка ключи заданы явно: забытое поле означало бы «все ключи»
   for (const e of Object.values(ENGINES)) assert.ok(e.apiKeys === null ? e.id === 'opencode' : e.apiKeys.every((k) => PROVIDER_KEYS.has(k)), e.id);
@@ -771,6 +778,57 @@ test('agentEnv: токен бота и ключи чужих провайдер�
 test('agentEnv: AGENT_ENV_HIDE и AGENT_ENV_PASS задают исключения из фильтра секретов', () => {
   const env = { PATH: '/bin', PLANFIX_API_KEY: 'pf', CUSTOM_SECRET: 's', AGENT_ENV_HIDE: 'PATH', AGENT_ENV_PASS: 'PLANFIX_API_KEY' };
   assert.deepEqual(agentEnv(ENGINES.gemini, env), { PLANFIX_API_KEY: 'pf' });
+});
+
+test('agentEnv: переменные входа (authEnv) получает только свой движок и только без прокси ключей', () => {
+  const env = {
+    PATH: '/bin', CLAUDE_CODE_OAUTH_TOKEN: 'oauth', ANTHROPIC_AUTH_TOKEN: 'gw', AWS_SECRET_ACCESS_KEY: 'aws', AWS_SESSION_TOKEN: 'sess',
+    ANTHROPIC_FOUNDRY_API_KEY: 'fd', CODEX_API_KEY: 'cx', AZURE_OPENAI_API_KEY: 'az', FIREWORKS_API_KEY: 'fw', CLAUDE_CODE_USE_BEDROCK: '1',
+    COPILOT_PROVIDER_API_KEY: 'byok', COPILOT_PROVIDER_TYPE: 'openai',
+  };
+  const keys = (id, extra = {}) => Object.keys(agentEnv(ENGINES[id], { ...env, ...extra })).sort();
+  assert.deepEqual(keys('claude'), ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_FOUNDRY_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'COPILOT_PROVIDER_TYPE', 'PATH']);
+  assert.deepEqual(keys('codex'), ['AZURE_OPENAI_API_KEY', 'CLAUDE_CODE_USE_BEDROCK', 'CODEX_API_KEY', 'COPILOT_PROVIDER_TYPE', 'PATH'], 'несекретный флаг Claude виден всем, как и раньше');
+  assert.deepEqual(keys('gemini'), ['CLAUDE_CODE_USE_BEDROCK', 'COPILOT_PROVIDER_TYPE', 'PATH']);
+  // Copilot: GH_TOKEN / GITHUB_TOKEN — вход, COPILOT_PROVIDER_API_KEY — свой провайдер (BYOK); чужой движок их не получает
+  assert.deepEqual(keys('copilot'), ['CLAUDE_CODE_USE_BEDROCK', 'COPILOT_PROVIDER_API_KEY', 'COPILOT_PROVIDER_TYPE', 'PATH']);
+  assert.ok(!keys('gemini').includes('COPILOT_PROVIDER_API_KEY'), 'BYOK-ключ только у Copilot');
+  assert.ok(!keys('copilot', { API_KEY_PROXY: '1' }).includes('COPILOT_PROVIDER_API_KEY'), 'с прокси секреты не передаются');
+  // OpenCode: любые *_API_KEY и облако AWS / Azure — но не токены Claude
+  assert.deepEqual(keys('opencode'), ['ANTHROPIC_FOUNDRY_API_KEY', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AZURE_OPENAI_API_KEY', 'CLAUDE_CODE_USE_BEDROCK', 'CODEX_API_KEY', 'COPILOT_PROVIDER_API_KEY', 'COPILOT_PROVIDER_TYPE', 'FIREWORKS_API_KEY', 'PATH']);
+  // с прокси ключей секреты входа не передаются никому, флаги — как обычно
+  assert.deepEqual(keys('claude', { API_KEY_PROXY: '1' }), ['API_KEY_PROXY', 'CLAUDE_CODE_USE_BEDROCK', 'COPILOT_PROVIDER_TYPE', 'PATH']);
+  assert.deepEqual(keys('opencode', { API_KEY_PROXY: '1' }), ['API_KEY_PROXY', 'CLAUDE_CODE_USE_BEDROCK', 'COPILOT_PROVIDER_TYPE', 'PATH']);
+  // AGENT_ENV_HIDE по-прежнему сильнее
+  assert.ok(!keys('claude', { AGENT_ENV_HIDE: 'CLAUDE_CODE_OAUTH_TOKEN' }).includes('CLAUDE_CODE_OAUTH_TOKEN'));
+});
+
+test('authStatus: движок сообщает способ входа по окружению (файлы входа — в auth.test.mjs)', () => {
+  const clean = { USERPROFILE: join(tmpdir(), 'acpgram-auth-status-none'), HOME: join(tmpdir(), 'acpgram-auth-status-none'), XDG_DATA_HOME: join(tmpdir(), 'acpgram-auth-status-data') };
+  const status = (id, extra = {}) => ENGINES[id].authStatus({ userId: 1 }, { ...clean, ...extra });
+  assert.equal(status('qwen', { OPENROUTER_API_KEY: 'k' }), 'apiKey');
+  assert.equal(status('qwen', { OPENAI_API_KEY: 'k' }), 'apiKey');
+  assert.equal(status('qwen'), 'unknown', 'бот всегда запускает Qwen с --auth-type openai');
+  assert.equal(status('claude', { ANTHROPIC_API_KEY: 'k' }), 'apiKey');
+  assert.equal(status('claude', { CLAUDE_CODE_OAUTH_TOKEN: 't' }), 'token');
+  assert.equal(status('claude', { CLAUDE_CODE_USE_BEDROCK: '1' }), 'cloud');
+  assert.equal(status('claude'), 'unknown');
+  assert.equal(status('gemini', { GEMINI_API_KEY: 'k' }), 'apiKey');
+  assert.equal(status('gemini', { GOOGLE_GENAI_USE_VERTEXAI: 'true' }), 'cloud');
+  assert.equal(status('gemini'), 'unknown');
+  assert.equal(status('agy', { GOOGLE_API_KEY: 'k' }), 'apiKey');
+  assert.equal(status('agy', { GOOGLE_GENAI_USE_VERTEXAI: 'true' }), 'cloud');
+  assert.equal(status('agy'), 'unknown', 'вход Antigravity бот проверить не умеет');
+  assert.equal(status('codex', { CODEX_API_KEY: 'k' }), 'apiKey');
+  assert.equal(status('codex', { AZURE_OPENAI_API_KEY: 'k' }), 'apiKey');
+  assert.equal(status('codex'), 'unknown');
+  assert.equal(status('copilot', { GH_TOKEN: 'k' }), 'token');
+  assert.equal(status('copilot', { GITHUB_TOKEN: 'k' }), 'token');
+  assert.equal(status('copilot', { COPILOT_PROVIDER_API_KEY: 'k' }), 'apiKey', 'свой провайдер (BYOK)');
+  assert.equal(status('copilot', { COPILOT_PROVIDER_API_KEY_COMMAND: 'cmd' }), 'apiKey');
+  assert.equal(status('copilot'), 'unknown');
+  assert.equal(status('opencode', { FIREWORKS_API_KEY: 'k' }), 'apiKey');
+  assert.equal(status('opencode'), 'free', 'без ключей — бесплатные модели');
 });
 
 test('agentEnv: при API_KEY_PROXY ключи провайдеров не доходят ни к какому движку', () => {

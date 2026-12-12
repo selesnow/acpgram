@@ -1,4 +1,6 @@
 import { defineEngine, envMode } from '../contract.mjs';
+import { agyDirFlags, agyDirsArgs, agyHasLogin, agyLoginMarker, ensureAgyDirs } from '../helpers/agy.mjs';
+import { anyKey, googleCloud } from '../helpers/auth.mjs';
 
 const GOOGLE_KEYS = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'];
 
@@ -20,6 +22,9 @@ export default defineEngine({
   installKey: 'install.agy',
   defaultOrder: 4,
   proxyProvider: () => 'google',
+  authEnv: ['GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION', 'GOOGLE_APPLICATION_CREDENTIALS'],
+  // вход Google у каждого сотрудника свой (каталог `.gemini` в его домашней папке; бот токены не хранит)
+  authStatus: (who, env = process.env) => (googleCloud(env) ? 'cloud' : anyKey(env, GOOGLE_KEYS) ? 'apiKey' : agyHasLogin(who?.userId) ? 'login' : 'unknown'),
   setup: { noteKey: 'setup.agyNote' },
   // подкоманда `agy acp` появилась в 1.5: более старая версия запускается, но работать с ботом не может
   minVersion: '1.5.0',
@@ -33,7 +38,23 @@ export default defineEngine({
   adminMode,
   processArgs: (who, argv) => {
     const full = (who?.admin && adminMode === 'accept-edits') || who?.level === 'full';
-    return full ? [...argv, '--dangerously-skip-permissions'] : argv;
+    const args = [...argv, ...agyDirFlags(who)];
+    return full ? [...args, '--dangerously-skip-permissions'] : args;
+  },
+  // каталоги сотрудника создаются до запуска (вход, настройки, сессии), окружение не меняется
+  processEnv: (who) => {
+    ensureAgyDirs(who);
+    return {};
+  },
+  // Вход из бота: `agy acp --login` печатает ссылку Google, затем ждёт код или финальный URL в stdin.
+  loginFromBot: {
+    command: (who) => ['acp', '--login', ...agyDirsArgs(who)],
+    env: (who) => {
+      ensureAgyDirs(who);
+      return {};
+    },
+    prompt: true,
+    marker: (who) => agyLoginMarker(who?.userId),
   },
   cleanText: (s) => s,
   toolName: genericToolName,

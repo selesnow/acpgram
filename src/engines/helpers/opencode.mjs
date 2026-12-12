@@ -4,9 +4,11 @@
 // а в plan запрещены только правки (bash остаётся) — поэтому конфиг передаётся всегда, на любом уровне.
 // deny — инструмент вообще не доступен модели; ask — запрос разрешения кнопками в Telegram.
 import { createHash } from 'node:crypto';
-import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { DATA_DIR } from '../../app.mjs';
+import { nonEmptyFile } from './auth.mjs';
 
 const OPENCODE_PERMISSIONS = {
   read: { edit: 'deny', bash: 'deny', webfetch: 'ask' },
@@ -127,10 +129,31 @@ export function opencodeKeysToAsk(asked = []) {
   return OPENCODE_KEYS.filter((key) => !askedSet.has(key.name));
 }
 
+/** Путь к auth.json OpenCode: входы провайдеров, полученные `opencode auth login` (в окружении их не видно). */
+export function opencodeAuthPath(env = process.env) {
+  return join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'opencode', 'auth.json');
+}
+
+/** Отметка «вход из бота выполнен» (OpenCode 2.x хранит входы в своей базе, файла auth.json может не быть). */
+export const opencodeLoginMarker = (base = DATA_DIR) => join(base, 'opencode', 'login.ok');
+
+/** Есть ли сохранённый вход OpenCode: по auth.json старых версий или по отметке бота. */
+export const opencodeHasLogin = (env = process.env, base = DATA_DIR) =>
+  nonEmptyFile(opencodeAuthPath(env)) || existsSync(opencodeLoginMarker(base));
+
+/** Отпечаток входа для обновления каталога моделей после `/login` (время отметки; 'none' — входа не было). */
+export function opencodeLoginSig(base = DATA_DIR) {
+  try {
+    return String(Math.trunc(statSync(opencodeLoginMarker(base)).mtimeMs));
+  } catch {
+    return 'none';
+  }
+}
+
 /** Отпечаток имён подключённых провайдеров из auth.json OpenCode: `opencode auth login` не виден в окружении. */
 export function opencodeAuthSig(env = process.env) {
   try {
-    const file = join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'opencode', 'auth.json');
+    const file = opencodeAuthPath(env);
     const fd = openSync(file, 'r');
     try {
       const info = fstatSync(fd);

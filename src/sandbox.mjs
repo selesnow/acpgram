@@ -14,6 +14,7 @@ import { accessSync, constants, mkdirSync, realpathSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, sep } from 'node:path';
 import { checkCommand } from './acp.mjs';
 import { ENGINES, PROVIDER_KEYS } from './engines.mjs';
+import { envMatcher } from './engines/contract.mjs';
 import { DATA_DIR, ENV_PATH } from './app.mjs';
 import { outboxDir, uploadsDir } from './files.mjs';
 import { isWithin } from './projects.mjs';
@@ -138,6 +139,8 @@ const SANDBOX_ENV_EXACT = new Set([
   ...Object.values(ENGINES).flatMap((engine) => engine.sandboxEnv ?? []),
 ]);
 const SANDBOX_ENV_MATCH = /^(LANG(UAGE)?|LC_|TERM|TZ|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE)/i;
+// переменные входа движков (authEnv): на вход сюда приходит окружение, уже отфильтрованное для своего движка (agentEnv)
+const SANDBOX_AUTH_ENV = envMatcher(Object.values(ENGINES).flatMap((engine) => engine.authEnv ?? []));
 const SANDBOX_GIT_ENV = /^GIT_(?:AUTHOR_(?:NAME|EMAIL|DATE)|COMMITTER_(?:NAME|EMAIL|DATE)|CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|GLOBAL|NOSYSTEM)|TERMINAL_PROMPT|ASKPASS|EDITOR|PAGER)$/;
 const envList = (value) => new Set(String(value ?? '').split(/[,\s]+/).map((s) => s.trim().toUpperCase()).filter(Boolean));
 
@@ -148,7 +151,7 @@ export function sandboxEnv(env, { home, nodeDir = dirname(process.execPath) } = 
   for (const [k, v] of Object.entries(env)) {
     const key = k.toUpperCase();
     if (HOST_ONLY_ENV.test(k)) continue;
-    if (!(SANDBOX_ENV_EXACT.has(key) || SANDBOX_ENV_MATCH.test(k) || SANDBOX_GIT_ENV.test(k) || pass.has(key) || PROVIDER_KEYS.has(key))) continue;
+    if (!(SANDBOX_ENV_EXACT.has(key) || SANDBOX_ENV_MATCH.test(k) || SANDBOX_GIT_ENV.test(k) || pass.has(key) || PROVIDER_KEYS.has(key) || SANDBOX_AUTH_ENV(key))) continue;
     out[k] = v;
   }
   const path = pathList(out.PATH);

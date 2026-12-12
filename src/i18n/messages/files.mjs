@@ -30,6 +30,7 @@ export const messages_files = {
   'files.cancelled': { en: "✖ Cancelled.", ru: "✖ Отменено.", uk: "✖ Скасовано." },
   'files.noRights': { en: "Your access level does not allow changing project files.", ru: "Ваш уровень доступа не позволяет менять файлы проекта.", uk: "Ваш рівень доступу не дозволяє змінювати файли проєкту." },
   'files.err.outside': { en: "the path is outside the project", ru: "путь лежит вне проекта", uk: "шлях розташований поза проєктом" },
+  'files.err.reserved': { en: "this name leads to a service folder or engine settings, which /files does not touch", ru: "это имя ведёт в служебную папку или настройки движка — через /files их не трогаем", uk: "це ім’я веде до службової папки або налаштувань рушія — через /files їх не чіпаємо" },
   'files.err.link': { en: "there is a link at this path — the bot does not write through links", ru: "по этому пути лежит ссылка — через ссылки бот не пишет", uk: "за цим шляхом лежить посилання — через посилання бот не пише" },
   'files.err.notdir': { en: "a file is in the place of the folder", ru: "на месте папки лежит файл", uk: "на місці папки лежить файл" },
   'files.err.isdir': { en: "there is a folder with this name", ru: "с таким именем уже есть папка", uk: "з таким ім’ям уже є папка" },

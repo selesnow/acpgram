@@ -6,7 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, unlinkSync, writeSync } from 'node:fs';
 import { lstat as lstatAsync, readdir as readdirAsync } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { AgentFileError, openVerified, verifyStable } from './agentFiles.mjs';
 import { ENGINES } from './engines.mjs';
 import { isWithin } from './projects.mjs';
@@ -20,6 +20,24 @@ const SKIP_DIRS = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv
 // Служебные каталоги и файлы движков — из метаданных адаптеров (configDirs/configFiles), без списка id.
 const CONFIG_DIRS = new Set(Object.values(ENGINES).flatMap((engine) => engine.configDirs ?? []));
 const CONFIG_FILES = new Set(Object.values(ENGINES).flatMap((engine) => engine.configFiles ?? []));
+
+/** Имя (в нижнем регистре) закрыто для /files: служебная папка, а при hideConfig — ещё и настройки движков. */
+const blockedName = (lower, hideConfig) => SKIP_DIRS.has(lower) || (hideConfig && (CONFIG_DIRS.has(lower) || CONFIG_FILES.has(lower)));
+
+/**
+ * Не ведёт ли существующий путь в закрытое место под другим именем. На Windows у «.git» есть короткое имя «GIT~1»,
+ * а у «.claude» — «CLAUDE~1»: по тексту они проходят проверку имени, а lstat открывает ту же папку. Настоящее имя
+ * (realpathSync.native отдаёт длинное) проверяется тем же правилом. Пути, которого нет, проверять нечего.
+ */
+function assertNotReserved(path, hideConfig) {
+  let name;
+  try {
+    name = basename(realpathSync.native(path));
+  } catch {
+    return;
+  }
+  if (blockedName(name.toLowerCase(), hideConfig)) throw new FileError('reserved');
+}
 
 /** Ошибка операции с файлом проекта: code — причина для сообщения пользователю (ключ files.err.<code>). */
 export class FileError extends Error {
@@ -44,9 +62,7 @@ export function relPath(input, { hideConfig = false } = {}) {
     // eslint-disable-next-line no-control-regex -- управляющие символы в имени файла недопустимы
     if (/[\u0000-\u001f<>:"|?*]/.test(p) || /[. ]$/.test(p)) return null;
     if (/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(p)) return null;
-    const lower = p.toLowerCase();
-    if (SKIP_DIRS.has(lower)) return null;
-    if (hideConfig && (CONFIG_DIRS.has(lower) || CONFIG_FILES.has(lower))) return null;
+    if (blockedName(p.toLowerCase(), hideConfig)) return null;
   }
   return parts;
 }
@@ -76,9 +92,11 @@ function inProject(project, dir) {
 
 /**
  * Куда ляжет файл: проходит по частям пути от папки dir, не заходя в ссылки. create — создавать недостающие папки.
+ * hideConfig — как в relPath: настройки движков закрыты; проверка идёт и по настоящим именам существующих частей пути
+ * (короткие имена Windows вида «GIT~1» ведут в ту же папку, но проходят проверку по тексту).
  * @returns {{path: string, dir: string, exists: boolean}} path — полный путь файла; exists — такой файл уже есть
  */
-export function resolveTarget(project, dir, parts, { create = false } = {}) {
+export function resolveTarget(project, dir, parts, { create = false, hideConfig = false } = {}) {
   const { real } = inProject(project, dir);
   let cur = real;
   for (const name of parts.slice(0, -1)) {
@@ -88,10 +106,12 @@ export function resolveTarget(project, dir, parts, { create = false } = {}) {
       if (!create) return { path: join(real, ...parts), dir: null, exists: false };
       mkdirSync(cur);
     } else if (!st.isDirectory()) throw new FileError(st.isSymbolicLink() ? 'link' : 'notdir'); // ссылка или файл на месте папки
+    else assertNotReserved(cur, hideConfig);
   }
   const path = join(cur, parts.at(-1));
   const st = lstat(path);
   if (st && !st.isFile()) throw new FileError(st.isSymbolicLink() ? 'link' : 'isdir');
+  if (st) assertNotReserved(path, hideConfig);
   return { path, dir: cur, exists: Boolean(st) };
 }
 
@@ -102,11 +122,12 @@ export function resolveTarget(project, dir, parts, { create = false } = {}) {
  * @param {string} dir     папка внутри проекта, от которой задан путь
  * @param {string[]} parts части пути (relPath)
  * @param {Buffer|string} data
+ * @param {{replace?: boolean, hideConfig?: boolean}} [opts] replace — заменить существующий файл; hideConfig — настройки движков закрыты
  * @returns {{path: string, size: number, replaced: boolean}}
  */
-export function writeProjectFile(project, dir, parts, data, { replace = false } = {}) {
+export function writeProjectFile(project, dir, parts, data, { replace = false, hideConfig = false } = {}) {
   const { root } = inProject(project, dir);
-  const target = resolveTarget(project, dir, parts, { create: true });
+  const target = resolveTarget(project, dir, parts, { create: true, hideConfig });
   if (target.exists && !replace) throw new FileError('exists');
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf8');
   const tmp = join(target.dir, `.acpgram-${randomBytes(6).toString('hex')}.tmp`);

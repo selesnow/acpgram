@@ -96,16 +96,57 @@ test('assertPlainConfig: отклоняет команды, фильтры, incl
     ['diff.evil.textconv', 'secret-textconv'],
     ['diff.evil.command', 'secret-command'],
     ['diff.external', 'secret-external'],
+    ['gpg.ssh.program', 'secret-gpg-ssh'],
+    ['gpg.x509.program', 'secret-gpg-x509'],
+    ['gpg.openpgp.program', 'secret-gpg-pgp'],
+    ['gpg.ssh.defaultKeyCommand', 'secret-key-command'],
+    ['merge.evil.driver', 'secret-merge-driver'],
+    ['submodule.evil.update', '!secret-submodule'],
+    ['http.sslCAInfo', 'C:\\secret\\ca.pem'],
+    ['http.https://h/.sslCAPath', 'C:\\secret\\certs'],
+    ['http.curloptResolve', 'secret-host:443:10.0.0.1'],
+    ['lfs.customtransfer.evil.path', 'secret-transfer'],
+    ['lfs.standaloneTransferAgent', 'secret-agent'],
+    ['filter.lfs.process', 'secret-lfs-process'],
+    ['filter.lfs.clean', 'secret-lfs-clean'],
+    ['filter.lfs.smudge', 'sh -c secret-lfs-smudge'],
   ];
   for (const [key, value] of bad) {
     await git(repo, 'config', '--local', key, value);
     await assert.rejects(
       () => G.assertPlainConfig(repo, { env }),
       (e) => e instanceof G.GitConfigError && e.keys.includes(key.toLowerCase()) && !e.message.includes(value),
+      key,
     );
     await git(repo, 'config', '--local', '--unset', key);
   }
-  await git(repo, 'config', '--local', 'filter.lfs.process', 'git-lfs filter-process');
+  // обычные настройки LFS, подмодулей и прокси проходят
+  const fine = [
+    ['filter.lfs.process', 'git-lfs filter-process'],
+    ['filter.lfs.clean', 'git-lfs clean -- %f'],
+    ['filter.lfs.smudge', 'git-lfs smudge -- %f'],
+    ['filter.lfs.required', 'true'],
+    ['submodule.lib.update', 'checkout'],
+    ['http.proxy', 'http://proxy.local:3128'],
+  ];
+  for (const [key, value] of fine) await git(repo, 'config', '--local', key, value);
+  await G.assertPlainConfig(repo, { env });
+});
+
+test('assertPlainConfig: настройки из config.worktree проверяются так же, как из .git/config', needGit, async () => {
+  const repo = join(home, 'worktree-config-repo');
+  mkdirSync(repo);
+  await git(repo, 'init', '-q');
+  await git(repo, 'config', '--local', 'extensions.worktreeConfig', 'true');
+  await git(repo, 'config', '--worktree', 'core.sshCommand', 'secret-worktree-command');
+  // «--local --list» этот файл не видит: прежняя проверка его пропускала
+  assert.doesNotMatch(await git(repo, 'config', '--local', '--list'), /sshcommand/i);
+  await assert.rejects(
+    () => G.assertPlainConfig(repo, { env }),
+    (e) => e instanceof G.GitConfigError && e.keys.includes('core.sshcommand') && !e.message.includes('secret-worktree-command'),
+  );
+  await git(repo, 'config', '--worktree', '--unset', 'core.sshCommand');
+  await git(repo, 'config', '--worktree', 'sparse.expectFilesOutsideOfPatterns', 'true'); // обычная настройка расширения
   await G.assertPlainConfig(repo, { env });
 });
 

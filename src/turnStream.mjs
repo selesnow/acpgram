@@ -132,6 +132,20 @@ export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRe
     get lastUsage() {
       return lastUsage;
     },
+    /** Сброс перед повтором запроса (откат на вход): следы неудачной попытки не попадают в черновик и итог. */
+    resetAttempt() {
+      answer = '';
+      answerTruncated = false;
+      thoughtBuf = '';
+      thought = '';
+      steps.length = 0;
+      stepsTruncated = false;
+      plan = [];
+      breakBeforeText = false;
+      lastUsage = null;
+      lastEvent = Date.now();
+      dirty = true;
+    },
     async waitDraft() {
       if (inFlight) await Promise.race([inFlight, new Promise((r) => setTimeout(r, DRAFT_WAIT_MS).unref())]);
     },

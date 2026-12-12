@@ -1,4 +1,5 @@
 import { defineEngine, envMode } from '../contract.mjs';
+import { anyKey, googleCloud, hasGeminiLogin } from '../helpers/auth.mjs';
 
 const GOOGLE_KEYS = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'];
 
@@ -17,6 +18,19 @@ export default defineEngine({
   install: 'npm i -g @google/gemini-cli',
   defaultOrder: 1,
   proxyProvider: () => 'google',
+  // Живой initialize Gemini CLI 0.72.1: oauth-personal, gemini-api-key, vertex-ai, gateway. Вход Google и браузерный
+  // шлюз бот не запускает: authenticate только переключает уже настроенный способ (ключ или Vertex) после отказа входа.
+  auth: {
+    prefer: ['vertex-ai', 'gemini-api-key'],
+    env: { 'vertex-ai': 'GOOGLE_GENAI_USE_VERTEXAI', 'gemini-api-key': 'GEMINI_API_KEY' },
+    ignoreAlreadyAuthenticated: true,
+  },
+  lazyAuth: true,
+  // Vertex AI и сервисный аккаунт Google: флаги и путь к ключу, в песочнице тоже
+  authEnv: ['GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION', 'GOOGLE_APPLICATION_CREDENTIALS'],
+  // вход Google (oauth_creds.json): при отказе ключа повтор без ключа
+  canFallbackToLogin: (env) => hasGeminiLogin(env),
+  authStatus: (_who, env = process.env) => (googleCloud(env) ? 'cloud' : anyKey(env, GOOGLE_KEYS) ? 'apiKey' : hasGeminiLogin(env) ? 'login' : 'unknown'),
   configDirs: ['.gemini'],
   setup: { keys: [{ name: 'GEMINI_API_KEY' }] },
   modes: { read: 'plan', normal: 'default', full: 'yolo' },

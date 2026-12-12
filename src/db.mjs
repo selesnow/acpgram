@@ -278,6 +278,7 @@ export function openDb(path = 'data/bot.db') {
     startSession: db.prepare('INSERT INTO sessions (acp_session_id, user_id, chat_id, mode, cwd, started_at, engine) VALUES (?,?,?,?,?,?,?)'),
     endSession: db.prepare('UPDATE sessions SET ended_at = ?, end_reason = ? WHERE id = ? AND ended_at IS NULL'),
     startRequest: db.prepare('INSERT INTO requests (session_id, user_text, started_at) VALUES (?,?,?)'),
+    setRequestSession: db.prepare('UPDATE requests SET session_id = ? WHERE id = ?'),
     finishRequest: db.prepare(
       `UPDATE requests SET finished_at = ?, duration_ms = CAST((julianday(?) - julianday(started_at)) * 86400000 AS INTEGER),
        stop_reason = ?, answer = ?, error = ?, model = ?, effort = ?, input_tokens = ?, output_tokens = ?, cached_tokens = ?,
@@ -392,6 +393,8 @@ export function openDb(path = 'data/bot.db') {
       Number(q.startSession.run(acpSessionId, userId, chatId, mode ?? null, cwd ?? null, now(), engine ?? null).lastInsertRowid)),
     endSession: safe((id, reason) => id && q.endSession.run(now(), reason, id)),
     startRequest: safe((sessionId, text) => Number(q.startRequest.run(sessionId, text, now()).lastInsertRowid)),
+    /** Перепривязывает запрос к другой сессии (повтор после отката на вход идёт в новом процессе). */
+    setRequestSession: safe((id, sessionId) => id && sessionId && q.setRequestSession.run(sessionId, id)),
     /**
      * usage — расход запроса: {model, effort, input, output, cachedRead, thought, total, cost} (что прислал агент).
      * @param {number} id @param {{stopReason?: string, answer?: string, error?: string, usage?: Usage}} args

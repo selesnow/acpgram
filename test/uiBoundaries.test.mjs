@@ -31,7 +31,7 @@ globalThis.fetch = async (url, init) => {
 const { db } = await import('../src/ctx.mjs');
 const { ENGINES, getEngine, setAvailability, setNeedsLogin } = await import('../src/engines.mjs');
 const { getState } = await import('../src/state.mjs');
-const { handleEngine, onEngineCallback } = await import('../src/engineUi.mjs');
+const { handleEngine, onEngineCallback, authLine } = await import('../src/engineUi.mjs');
 const { WIDGETS, sendWidgetMessage } = await import('../src/widgetHost.mjs');
 const { widgetFits } = await import('../src/widgets.mjs');
 const { onWidgetQuery } = await import('../src/widgetsUi.mjs');
@@ -120,6 +120,8 @@ test('/engine: меню, псевдоним, предупреждение о в�
   assert.equal(st.engine, 'claude');
   assert.equal(agent.closed, true);
   assert.match(findCall('sendMessage').body.text, /not signed in|sign-in/i);
+  // строка «🔑 Вход: …» есть у любого движка со статусом: ключ, токен, сохранённый вход, облако или «не определён»
+  assert.match(findCall('sendMessage').body.text, /\n\n🔑 Sign-in: /);
 
   calls.length = 0;
   await handleEngine(st, 'не-движок');
@@ -174,6 +176,14 @@ test('/engine: меню, псевдоним, предупреждение о в�
   busy.busy = true;
   await handleEngine(busy, 'claude');
   assert.match(findCall('sendMessage').body.text, /Stop the current request/);
+});
+
+test('authLine: строка входа по статусу движка, пусто без authStatus', () => {
+  assert.equal(authLine({}, USER, 'en'), '', 'адаптер без статуса ничего не добавляет');
+  assert.equal(authLine({ authStatus: () => null }, USER, 'en'), '');
+  assert.match(authLine({ authStatus: () => 'apiKey' }, USER, 'en'), /^\n\n🔑 Sign-in: API key$/);
+  assert.match(authLine({ authStatus: () => 'login' }, USER, 'ru'), /Вход: сохранённый вход учётной записи на сервере/);
+  assert.match(authLine({ authStatus: () => 'cloud' }, USER, 'uk'), /Вхід: хмарний провайдер/);
 });
 
 test('onEngineCallback: редактирует сообщение, при отказе Telegram пишет новым', async () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { regQuery } from '../src/winReg.mjs';
+import { regQuery, system32Exe } from '../src/winReg.mjs';
 
 test('regQuery: общий запуск reg.exe с нужными аргументами и параметрами', () => {
   const calls = [];
@@ -26,4 +26,13 @@ test('regQuery: без кодировки вывод остаётся байта
     spawn: (_exe, _args, opts) => ((options = opts), { status: 0, stdout: Buffer.from('ok') }),
   });
   assert.deepEqual(options, { windowsHide: true });
+});
+
+test('regQuery: по умолчанию reg.exe берётся из папки Windows', () => {
+  assert.equal(system32Exe('reg', { SystemRoot: 'C:\\Windows' }), 'C:\\Windows\\System32\\reg.exe');
+  assert.equal(system32Exe('reg', {}), 'reg');
+  let called;
+  regQuery(['query', 'K'], { spawn: (exe) => ((called = exe), { status: 0, stdout: '' }) });
+  assert.equal(called, system32Exe('reg'));
+  if (process.platform === 'win32') assert.match(called, /System32\\reg\.exe$/i);
 });

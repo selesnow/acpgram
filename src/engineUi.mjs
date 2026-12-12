@@ -13,6 +13,15 @@ const HTML = { parse_mode: 'HTML' };
 /** Движки, недоступные именно из-за режима API_KEY_PROXY (не умеют работать через прокси ключей). */
 const proxyOffIds = () => (proxyEnabled() ? new Set(proxyUnsupportedEngineIds()) : null);
 
+/**
+ * Строка «🔑 Вход: …» для движка: как он будет входить (ключ, токен, сохранённый вход, облако) — по окружению и файлам,
+ * без запуска CLI. Пусто, если адаптер способ входа не сообщает.
+ */
+export function authLine(engine, userId, lang) {
+  const status = engine?.authStatus?.({ userId }) ?? null;
+  return status ? `\n\n${th('eng.auth', lang, { kind: t(`eng.auth.${status}`, lang) })}` : '';
+}
+
 /** Один пункт списка предупреждений о версии: старее требуемой, новее проверенной или не определена. */
 function versionItemText(lang, engine, state) {
   const key = state.kind === 'old' ? 'engine.versionOldItem' : state.kind === 'newer' ? 'engine.versionNewerItem' : 'engine.versionUnknownItem';
@@ -60,7 +69,7 @@ function switchEngine(st, id) {
     versionWarn?.level === 'warn' ? `\n\n${th('engine.versionWarn', lang, { list: versionItemText(lang, e, versionWarn) })}` : '',
   ];
   const warn = hRaw(warns.filter(Boolean).join(''));
-  const note = e.chatNoteKey ? `\n\n${th(e.chatNoteKey, lang)}` : '';
+  const note = authLine(e, st.userId, lang) + (e.chatNoteKey ? `\n\n${th(e.chatNoteKey, lang)}` : '');
   if (before.id === id) return th('eng.already', lang, { engine, warn }) + note;
   endAgent(st, 'engine');
   log('движок переключён:', st.userId, id);
@@ -104,7 +113,7 @@ export async function handleEngine(st, arg) {
   });
   const more = !isAdmin(st.userId) && granted.length < Object.keys(ENGINES).length ? `\n\n${th('engine.more', lang)}` : '';
   const current = engineOf(st);
-  const note = current.chatNoteKey ? `\n\n${th(current.chatNoteKey, lang)}` : '';
+  const note = authLine(current, st.userId, lang) + (current.chatNoteKey ? `\n\n${th(current.chatNoteKey, lang)}` : '');
   return say(st.to, v.text + more + note, { ...HTML, reply_markup: v.markup });
 }
 

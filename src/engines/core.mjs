@@ -1,6 +1,7 @@
 // Ядро движков: реестр, доступность, режимы доступа, каталог моделей, создание ACP-клиента и проверка версий.
 // Описания конкретных CLI — в src/engines/adapters; ядро не знает их id и не содержит веток по движку.
 import { AcpAgent, checkCommand } from '../acp.mjs';
+import { envMatcher } from './contract.mjs';
 
 const GOOGLE_KEYS = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'];
 
@@ -100,6 +101,13 @@ const loginNeeded = new Set();
 /** Ошибка запуска агента из-за отсутствия входа или ключа API («Authentication required», «API key is missing», 401…). */
 export const isAuthError = (err) => /auth(?!or\b)|api[ _-]?key|log ?in|sign ?in|unauthori[sz]ed|credential|\b401\b/i.test(String(err?.message ?? err ?? ''));
 
+/**
+ * Ошибка именно отказа по API-ключу, после которой есть смысл повторить запрос со входом по учётной записи.
+ * Уже, чем isAuthError: слово «auth» или «login» в пути или в подсказке инструмента откат не запускает.
+ */
+export const isKeyAuthError = (err) =>
+  /\b401\b|unauthori[sz]ed|authentication[_ ]error|authentication required|not authenticated|invalid[ _-]?(?:x-)?api[ _-]?key|api[ _-]?key\b[^\n]{0,40}\b(?:invalid|expired|revoked|missing|not valid|incorrect|disabled)/i.test(String(err?.message ?? err ?? ''));
+
 /** Отмечает движок, которому нужен вход или ключ API (on = true), или снимает отметку. */
 export function setNeedsLogin(id, on) {
   if (on) loginNeeded.add(id);
@@ -110,28 +118,51 @@ export function setNeedsLogin(id, on) {
 export const needsLogin = (id) => loginNeeded.has(id);
 
 // ---- откат с API-ключа на локальный вход (OAuth / подписка) при ошибке авторизации ----
-const loginAuthPreferred = new Set();
+/** Сколько действует откат: потом новые процессы снова получают ключ (его могли исправить в .env). */
+export const LOGIN_FALLBACK_MS = 30 * 60_000;
+const loginAuthPreferred = new Map(); // id движка → момент, до которого ключ не передаётся
 
 /** Движок переведён в режим входа по учётной записи (API-ключи этого движка не передаются в процесс). */
-export const preferLoginAuth = (id) => loginAuthPreferred.has(id);
+export function preferLoginAuth(id, now = Date.now()) {
+  const until = loginAuthPreferred.get(id);
+  if (until === undefined) return false;
+  if (now < until) return true;
+  loginAuthPreferred.delete(id);
+  return false;
+}
 
-/** Включает или сбрасывает откат движка на локальный вход. */
-export function setPreferLoginAuth(id, on) {
-  if (on) loginAuthPreferred.add(id);
+/** Включает (на ttlMs) или сбрасывает откат движка на локальный вход. */
+export function setPreferLoginAuth(id, on, { ttlMs = LOGIN_FALLBACK_MS, now = Date.now() } = {}) {
+  if (on) loginAuthPreferred.set(id, now + ttlMs);
   else loginAuthPreferred.delete(id);
 }
 
 /**
  * Можно ли после ошибки авторизации по API-ключу переключить движок на локальный вход:
- * прокси ключей выключен, откат ещё не включён, ключ движка реально задан в окружении, и адаптер подтверждает наличие входа.
+ * прокси ключей выключен, ключ движка реально задан в окружении, и адаптер подтверждает наличие входа.
+ * agent — процесс, на котором случилась ошибка: откат нужен, только если он запущен с ключом (agent.keyAuth).
+ * Так откатываются и процессы, запущенные с ключом до того, как откат включил другой диалог.
+ * Без agent — проверка по движку: откат ещё не включён.
  */
-export function canAuthFallback(engine, env = process.env) {
+/**
+ * Есть ли в окружении собственный ключ движка: объявленный в apiKeys или, у движка со всеми ключами (OpenCode,
+ * apiKeys: null), любая секретная переменная из его authEnv. Несекретные флаги (AWS_REGION, GOOGLE_APPLICATION_CREDENTIALS
+ * как путь) ключом не считаются: откат нужен только когда есть что убирать.
+ */
+function ownKeyPresent(engine, env = process.env) {
+  const own = engine?.apiKeys?.length ? new Set(engine.apiKeys.map((k) => k.toUpperCase())) : null;
+  const authOwn = own ? null : envMatcher(engine?.authEnv);
+  return Object.entries(env ?? {}).some(([name, value]) => {
+    if (!String(value ?? '').trim()) return false;
+    return own ? own.has(name.toUpperCase()) : SECRET_ENV.test(name) && authOwn(name);
+  });
+}
+
+export function canAuthFallback(engine, env = process.env, agent = null) {
   if (!engine || typeof engine.canFallbackToLogin !== 'function') return false;
-  if (proxyMode(env) || preferLoginAuth(engine.id)) return false;
-  const own = engine.apiKeys?.length ? new Set(engine.apiKeys.map((k) => k.toUpperCase())) : null;
-  if (!own) return false;
-  const hasKey = Object.entries(env ?? {}).some(([name, value]) => own.has(name.toUpperCase()) && Boolean(String(value ?? '').trim()));
-  if (!hasKey) return false;
+  if (proxyMode(env)) return false;
+  if (agent ? !agent.keyAuth : preferLoginAuth(engine.id)) return false;
+  if (!ownKeyPresent(engine, env)) return false;
   return Boolean(engine.canFallbackToLogin(env));
 }
 
@@ -315,11 +346,14 @@ export function parseUsage(res, usageUpdate) {
  * провайдеров. Агент выполняет команды пользователя, и раньше любой сотрудник мог попросить его показать
  * TELEGRAM_BOT_TOKEN или ключ провайдера, к движку которого у него нет доступа. Остальные переменные (PATH, прокси,
  * переменные скриптов проекта) передаются как есть. Имена сравниваются без учёта регистра (Windows).
- * @param {{apiKeys?: string[]|null}} engine
+ * Секретные переменные входа, которые объявил адаптер (authEnv: токен подписки, ключи облака), получает только свой
+ * движок и только без прокси ключей (API_KEY_PROXY=1): в этом режиме настоящие секреты в процесс агента не попадают.
+ * @param {{apiKeys?: string[]|null, authEnv?: readonly string[], hiddenEnv?: readonly string[], id?: string}} engine
  */
 export function agentEnv(engine, env = process.env) {
   const own = engine.apiKeys ? new Set(engine.apiKeys.map((k) => k.toUpperCase())) : null;
   const hidden = new Set((engine.hiddenEnv ?? []).map((k) => k.toUpperCase()));
+  const authOwn = envMatcher(engine.authEnv);
   const hide = envList(env.AGENT_ENV_HIDE);
   const pass = envList(env.AGENT_ENV_PASS);
   const proxy = proxyMode(env);
@@ -329,8 +363,8 @@ export function agentEnv(engine, env = process.env) {
     const key = name.toUpperCase();
     if (BOT_ONLY_ENV.has(key) || hidden.has(key) || hide.has(key) || key === 'AGENT_ENV_HIDE' || key === 'AGENT_ENV_PASS') continue;
     const provider = PROVIDER_KEYS.has(key);
-    if (provider && (proxy || (own && (!own.has(key) || dropOwn)))) continue;
-    if (!provider && !pass.has(key) && SECRET_ENV.test(key)) continue;
+    if (provider && (proxy || dropOwn || (own && !own.has(key)))) continue;
+    if (!provider && !pass.has(key) && SECRET_ENV.test(key) && (proxy || !authOwn(key) || (!own && dropOwn))) continue;
     out[name] = value;
   }
   return out;
@@ -368,6 +402,8 @@ export function createAgent(engine, { who, wrap = null, extraEnv = null, proxy =
   }
   const agent = new AcpAgent({ ...opts, who: who ?? null, env, command, args, noShell: Boolean(direct?.noShell), name: engine.label, quietStderr: engine.quietStderr ?? null, quietStderrBlock: engine.quietStderrBlock ?? null, reverseRequests: engine.reverseRequests ?? null });
   agent.engine = engine;
+  // процесс получил собственный ключ движка: при отказе по ключу возможен откат на вход (canAuthFallback)
+  agent.keyAuth = !proxy && ownKeyPresent(engine, base);
   return agent;
 }
 

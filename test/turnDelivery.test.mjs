@@ -156,10 +156,10 @@ test('deliverTurn: недоступный файл заменяется текс
   assert.equal(findCall('sendDocument'), undefined);
 });
 
-test('deliverTurn: подавленный ход завершает запрос, сбрасывает очередь и ничего не отправляет', async () => {
+test('deliverTurn: подавленный ход завершает запрос и ничего не отправляет', async () => {
   const st = state();
   st.suppress = true;
-  st.queued = { text: 'следующее сообщение', quote: null, messageId: null };
+  st.queued = null; // очередь на момент остановки очистил stopUser
   const params = delivery({ st, to: st.to });
   resetCalls();
   assert.equal(await deliverTurn(params), false);
@@ -167,4 +167,16 @@ test('deliverTurn: подавленный ход завершает запрос
   assert.equal(st.queued, null);
   assert.equal(calls.length, 0);
   assert.equal(db.unfinishedRequests().some((r) => r.id === params.requestId), false, 'запрос закрыт в базе');
+});
+
+test('deliverTurn: сообщение, поставленное в очередь после остановки, не теряется', async () => {
+  const st = state();
+  st.suppress = true;
+  const queued = { text: 'написал после /close', quote: null, messageId: null };
+  st.queued = queued;
+  const params = delivery({ st, to: st.to });
+  resetCalls();
+  assert.equal(await deliverTurn(params), true, 'очередь будет отправлена');
+  assert.equal(st.queued, queued);
+  assert.equal(calls.length, 0, 'ответ прерванного запроса не показан');
 });

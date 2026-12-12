@@ -33,6 +33,13 @@ const ALBUM_MS = 60_000;
  */
 export const canManageFiles = (userId) => isAdmin(userId) || isPersonalRoot(rootOf(userId)) || ['normal', 'full'].includes(db.getUser(userId)?.level);
 
+/**
+ * Может ли пользователь класть в проект настройки движков (.claude/, .gemini/, opencode.json…): в них бывают хуки и
+ * серверы MCP, которые агент выполнит. Уровню «Чтение» это превратило бы чтение в запуск команд (SEC-08),
+ * поэтому — только администратор и уровни, при которых агент и так меняет файлы и запускает команды.
+ */
+export const canEditEngineConfig = (userId) => isAdmin(userId) || ['normal', 'full'].includes(db.getUser(userId)?.level);
+
 /** Папка проекта диалога, если она доступна (существует и лежит в корне пользователя), иначе null. */
 const projectOf = (st) => insideRoot(st.project, rootOf(st.userId));
 
@@ -44,7 +51,7 @@ const whyText = (e, lang, userId) => (e instanceof FileError ? t(`files.err.${e.
 
 /** Экран папки проекта: папки, файлы с размером, «Вверх», «Создать файл» и «Загрузить файл». Текст — HTML. */
 async function filesView(st, project, dir, page = 0, lang = langOf(st.userId)) {
-  const { dirs, files } = await listProjectDir(project, dir, { hideConfig: !canManageFiles(st.userId) });
+  const { dirs, files } = await listProjectDir(project, dir, { hideConfig: !canEditEngineConfig(st.userId) });
   const entries = [...dirs.map((name) => ({ name, dir: true })), ...files];
   const { page: current, pages } = pageInfo(entries.length, PAGE, page);
   const shown = entries.slice(current * PAGE, (current + 1) * PAGE);
@@ -117,7 +124,7 @@ async function saveUpload(st, project, { dir, parts, meta, messageId }, lang, { 
   }
   if (data.length > MAX_FILE_BYTES) return say(st.to, t('file.tooBig', lang));
   try {
-    const r = writeProjectFile(project, dir, parts, data, { replace });
+    const r = writeProjectFile(project, dir, parts, data, { replace, hideConfig: !canEditEngineConfig(st.userId) });
     log('файл загружен в проект:', st.userId, r.path, `${r.size} Б`);
     await dropMessage(st, messageId, 'files: сообщение не удалено:');
     return say(st.to, th('files.saved', lang, { path: hCode(relShow(project, r.path)), size: fmtSize(r.size) }), HTML);
@@ -175,7 +182,7 @@ export async function onFilesCallback(st, cb) {
       return edit(await filesView(st, project, dirname(path), 0, lang));
     }
     if (action === 'n' || action === 'u') {
-      await listProjectDir(project, path, { hideConfig: !canManageFiles(st.userId) }); // папка должна быть внутри проекта
+      await listProjectDir(project, path, { hideConfig: !canEditEngineConfig(st.userId) }); // папка должна быть внутри проекта
       await ack();
       setPendingInput(st, action === 'n' ? 'fileName' : 'fileUpload', { dir: path });
       return say(st.to, th(action === 'n' ? 'files.nameAsk' : 'files.uploadAsk', lang, { dir: hCode(relShow(project, path)) }), { ...HTML, reply_markup: cancelRow('fl', lang) });
@@ -216,7 +223,7 @@ export async function onFileInput(st, text, { messageId, now = Date.now() } = {}
       return (await say(st.to, t('files.contentLong', lang, { max: INLINE_MAX }), { reply_markup: markup }), true);
     }
     try {
-      const r = writeProjectFile(project, wait.dir, wait.parts, text.endsWith('\n') ? text : `${text}\n`, { replace: wait.replace });
+      const r = writeProjectFile(project, wait.dir, wait.parts, text.endsWith('\n') ? text : `${text}\n`, { replace: wait.replace, hideConfig: !canEditEngineConfig(st.userId) });
       log('файл создан в проекте:', st.userId, r.path, `${r.size} Б`);
       await say(st.to, th('files.saved', lang, { path: hCode(relShow(project, r.path)), size: fmtSize(r.size) }), HTML);
     } catch (e) {
@@ -235,11 +242,11 @@ export async function onFileInput(st, text, { messageId, now = Date.now() } = {}
     clearPendingInput(st);
     return (await say(st.to, t('state.projectGone', lang)), true);
   }
-  const parts = relPath(text, { hideConfig: !canManageFiles(st.userId) });
+  const parts = relPath(text, { hideConfig: !canEditEngineConfig(st.userId) });
   if (!parts) return (await say(st.to, t('files.nameBad', lang), { reply_markup: cancelRow('fl', lang) }), true);
   let target;
   try {
-    target = resolveTarget(project, wait.dir, parts);
+    target = resolveTarget(project, wait.dir, parts, { hideConfig: !canEditEngineConfig(st.userId) });
   } catch (e) {
     return (await say(st.to, th('files.saveFail', lang, { why: whyText(e, lang, st.userId) }), { ...HTML, reply_markup: cancelRow('fl', lang) }), true);
   }
@@ -268,12 +275,12 @@ export async function onFileUpload(st, msg, now = Date.now()) {
   if (!meta) return false;
   if (meta.size > MAX_FILE_BYTES) return (await say(st.to, t('file.tooBig', lang)), true);
   // имя — как у присланного файла (с точкой в начале, если она есть); непригодное заменяется безопасным
-  const opts = { hideConfig: !canManageFiles(st.userId) };
+  const opts = { hideConfig: !canEditEngineConfig(st.userId) };
   const parts = relPath(basename(String(meta.name).replace(/\\/g, '/')), opts) ?? relPath(safeFileName(meta.name), opts);
   if (!parts) return (await say(st.to, t('files.nameBad', lang)), true);
   const job = { dir, parts, meta, messageId: msg.message_id };
   try {
-    if (resolveTarget(project, dir, parts).exists) return (await askReplace(st, project, job, lang), true);
+    if (resolveTarget(project, dir, parts, { hideConfig: !canEditEngineConfig(st.userId) }).exists) return (await askReplace(st, project, job, lang), true);
   } catch (e) {
     return (await say(st.to, th('files.saveFail', lang, { why: whyText(e, lang, st.userId) }), HTML), true);
   }

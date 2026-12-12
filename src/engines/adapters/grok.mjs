@@ -1,6 +1,7 @@
+import { join } from 'node:path';
 import { i18nError } from '../../i18n.mjs';
 import { defineEngine } from '../contract.mjs';
-import { grokAuthSource, grokLaunch, grokProcessEnv } from '../helpers/grok.mjs';
+import { grokAuthSource, grokHome, grokLaunch, grokProcessEnv } from '../helpers/grok.mjs';
 
 const GROK_VERSION = '1.0.92';
 const GROK_OLD = /(version|версия).{0,80}(old|стар|below|ниже|required|нужна)|protocol version|too old|unsupported version/i;
@@ -114,6 +115,11 @@ export default defineEngine({
   processEnv: (who) => grokProcessEnv(who),
   launch: (command) => grokLaunch(command),
   authStatus: (who) => grokAuthSource(who?.userId),
+  // Вход из бота: `grok login --device-auth` печатает ссылку и код, а auth.json пишет в GROK_HOME сотрудника.
+  loginFromBot: {
+    command: (who) => ['login', '--device-auth', '--leader-socket', join(grokHome(who?.userId), 'login-leader.sock')],
+    env: (who) => grokProcessEnv(who),
+  },
   authNoteKey: 'final.grokAuth',
   chatNoteKey: 'grok.note',
   levelI18nPrefix: 'level.grok',

@@ -46,13 +46,25 @@ export function cleanFailedClone(st, target, base) {
   }
 }
 
+/** По этому пути уже что-то есть (файл, папка или ссылка, даже битая). */
+function occupied(path) {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Клонирует выбранный репозиторий в пространство пользователя и выбирает его проектом. */
 async function cloneChosen(st, repo, host, account, lang, edit) {
   const base = cloneBase(st);
   const name = folderName(repoFolder(repo.url));
   if (!base || !name) return edit({ text: th('git.cloneBadName', lang) });
   const target = join(base, name);
-  if (insideRoot(target, rootOf(st.userId))) return edit({ text: th('git.cloneExists', lang, { name: hCode(name), dir: hCode(userPath(st.userId, base, lang)) }) });
+  // место занято чем угодно, в том числе ссылкой на папку вне корня: insideRoot такую ссылку не видит (она ведёт наружу),
+  // а git клонирует в пустую существующую папку — репозиторий оказался бы вне пространства пользователя
+  if (occupied(target) || insideRoot(target, rootOf(st.userId))) return edit({ text: th('git.cloneExists', lang, { name: hCode(name), dir: hCode(userPath(st.userId, base, lang)) }) });
   await edit({ text: th('git.cloning', lang, { name: hCode(repo.name) }) });
   try {
     await cloneRepo(repo.url, name, { cwd: base, ...gitNetOpts(st, base, { host, account }) });

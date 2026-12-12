@@ -1,5 +1,6 @@
 import { defineEngine, envMode } from '../contract.mjs';
-import { opencodeAuthSig, opencodeConfig, opencodeGoogleKey, opencodeKeysToAsk, opencodeModelsPath, parseOpencodeModels, parseOpencodeModelsJson } from '../helpers/opencode.mjs';
+import { nonEmptyFile } from '../helpers/auth.mjs';
+import { opencodeAuthPath, opencodeAuthSig, opencodeConfig, opencodeGoogleKey, opencodeHasLogin, opencodeKeysToAsk, opencodeLoginMarker, opencodeLoginSig, opencodeModelsPath, parseOpencodeModels, parseOpencodeModelsJson } from '../helpers/opencode.mjs';
 
 export default defineEngine({
   id: 'opencode',
@@ -16,7 +17,23 @@ export default defineEngine({
   update: 'npm i -g opencode-ai@latest',
   configDirs: ['.opencode'],
   configFiles: ['opencode.json'],
-  catalogEnvSig: (env) => `opencode-auth:${opencodeAuthSig(env)}`,
+  catalogEnvSig: (env) => `opencode-auth:${opencodeAuthSig(env)}:${opencodeLoginSig()}`,
+  // OpenCode знает десятки провайдеров (models.dev): ключ любого — переменная *_API_KEY; облака — AWS, Azure, Vertex.
+  // Ненужный ключ скрывается AGENT_ENV_HIDE. Другим движкам эти переменные не передаются.
+  authEnv: ['*_API_KEY', 'AWS_*', 'AZURE_*', 'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_VERTEX_*', 'VERTEX_*'],
+  // вход, сохранённый `opencode auth login` (auth.json или база OpenCode 2.x): при отказе ключа повтор без ключа
+  canFallbackToLogin: (env) => nonEmptyFile(opencodeAuthPath(env)) || opencodeHasLogin(env),
+  authStatus: (_who, env = process.env) => {
+    if (Object.entries(env).some(([name, value]) => /_API_KEY$/i.test(name) && String(value ?? '').trim())) return 'apiKey';
+    return nonEmptyFile(opencodeAuthPath(env)) || opencodeHasLogin(env) ? 'login' : 'free';
+  },
+  // Вход из бота: device-flow GitHub Copilot (`--method device`, тип развёртывания GitHub.com); вход общий для сервера,
+  // поэтому только администратор. Для GitHub Enterprise достаточно токена в .env.
+  loginFromBot: {
+    command: ['auth', 'login', 'github-copilot', '--method', 'device', '--answer', 'deploymentType=github.com'],
+    marker: () => opencodeLoginMarker(),
+    admin: true,
+  },
   setup: {
     noteKey: 'setup.opencodeNote',
     keys: ({ askedKeys }) => opencodeKeysToAsk([...(askedKeys ?? [])]),

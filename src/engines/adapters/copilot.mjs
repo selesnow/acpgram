@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { DATA_DIR } from '../../app.mjs';
 import { defineEngine, envMode } from '../contract.mjs';
+import { anyKey } from '../helpers/auth.mjs';
 import { copilotProcessEnv } from '../helpers/copilot.mjs';
 
 const COPILOT_VERSION = '1.0.122';
@@ -47,6 +48,18 @@ export default defineEngine({
   // COPILOT_GITHUB_TOKEN нужен процессу агента и в песочнице (иначе вход не работает), но из окружения
   // его команд его убирает --secret-env-vars.
   sandboxEnv: ['COPILOT_HOME', 'COPILOT_AUTO_UPDATE', 'COPILOT_GITHUB_TOKEN'],
+  // CLI принимает и GH_TOKEN / GITHUB_TOKEN (после COPILOT_GITHUB_TOKEN), а COPILOT_PROVIDER_* — свой провайдер (BYOK):
+  // адрес, тип, ключ или токен. Секреты получает только Copilot.
+  authEnv: ['GH_TOKEN', 'GITHUB_TOKEN', 'COPILOT_PROVIDER_*'],
+  authStatus: (_who, env = process.env) =>
+    anyKey(env, ['COPILOT_PROVIDER_API_KEY', 'COPILOT_PROVIDER_BEARER_TOKEN', 'COPILOT_PROVIDER_API_KEY_COMMAND'])
+      ? 'apiKey'
+      : anyKey(env, ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'])
+        ? 'token'
+        : 'unknown',
+  // Вход из бота: `copilot login --device-code` печатает ссылку и код; токен сохраняется в хранилище учётной записи,
+  // поэтому вход общий для сервера — только администратор.
+  loginFromBot: { command: ['login', '--device-code'], env: (who) => copilotProcessEnv(who), admin: true },
   modes,
   modeRank: [MODE.plan, MODE.agent, MODE.autopilot],
   adminMode,

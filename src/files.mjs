@@ -2,7 +2,7 @@
 // Файлы от пользователя сохраняются на диск (агент читает их своими инструментами по пути) — так работает любой
 // движок и любой формат; изображения дополнительно уходят блоком image, если агент это заявил (promptCapabilities).
 // Файлы агента — по метке [[send:путь]] в ответе: отправляются только из каталога исходящих и из папки проекта.
-import { realpathSync } from 'node:fs';
+import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { readStable } from './agentFiles.mjs';
@@ -356,6 +356,35 @@ export function isSecret(path) {
 }
 
 /**
+ * Файл — это .env или файл в корне каталога данных бота (база, журналы), достижимый под другим именем: жёсткая ссылка
+ * в папке проекта или в outbox обходит проверку по пути. Сравниваются том и номер файла (bigint: на Windows номер
+ * не помещается в обычное число). У файла с единственной ссылкой (обычный случай) сравнивать нечего.
+ */
+function isLinkedSecret(file) {
+  let info;
+  try {
+    info = statSync(file, { bigint: true });
+  } catch {
+    return false;
+  }
+  if (info.nlink < 2n) return false;
+  const same = (p) => {
+    try {
+      const other = statSync(p, { bigint: true });
+      return other.ino === info.ino && other.dev === info.dev;
+    } catch {
+      return false;
+    }
+  };
+  if (same(ENV_PATH)) return true;
+  try {
+    return readdirSync(DATA_DIR).some((name) => same(join(DATA_DIR, name)));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Проверка файла к отправке пользователю. Разрешено: каталог исходящих пользователя (outbox) и папка проекта (cwd),
  * без секретов, только обычные файлы до MAX_FILE_BYTES. Ссылки и «..» разрешаются до проверки.
  * @returns {{ok: true, path: string, name: string, size: number, buffer: Buffer} | {ok: false, reason: 'missing'|'notfile'|'denied'|'changed'|'empty'|'big'}}
@@ -366,7 +395,8 @@ export function resolveSendable(p, { cwd, outbox, maxBytes = MAX_FILE_BYTES }) {
   const cwdReal = cwd && real(cwd);
   const allowed = (file) => {
     const inOutbox = Boolean(outboxReal && isWithin(file, outboxReal));
-    return inOutbox ? !isSecretName(join(sep, relative(outboxReal, file))) : Boolean(cwdReal && isWithin(file, cwdReal) && !isSecret(file));
+    const ok = inOutbox ? !isSecretName(join(sep, relative(outboxReal, file))) : Boolean(cwdReal && isWithin(file, cwdReal) && !isSecret(file));
+    return ok && !isLinkedSecret(file);
   };
   const r = readStable(abs, { allowed, maxBytes });
   if (!r.ok) return r;

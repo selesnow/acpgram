@@ -8,10 +8,33 @@ export const ENGINE_PROXY_PROVIDERS = Object.freeze(['google', 'anthropic', 'ope
 
 export const ENGINE_LEVEL_KEYS = Object.freeze(['read', 'normal', 'full']);
 const MODEL_SOURCES = new Set(['models', 'config']);
-const REVERSE_HANDLERS = new Set(['onQuestion', 'onPlan']);
+const REVERSE_HANDLERS = new Set(['onQuestion', 'onPlan', 'onElicitation']);
 const ENGINE_ID = /^[a-z][a-z0-9_-]*$/;
 const RESERVED_IDS = new Set(['constructor', 'prototype', 'tostring', 'valueof', 'hasownproperty']);
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// Шаблон переменной в authEnv: имя, «ПРЕФИКС*» (AWS_*) или «*СУФФИКС» (*_API_KEY); звёздочка только с одного края.
+const ENV_PATTERN = /^(?:\*[A-Za-z0-9_]+|[A-Za-z_][A-Za-z0-9_]*\*?)$/;
+
+/**
+ * Проверка имени переменной по списку authEnv (без учёта регистра): точное имя, «ПРЕФИКС*» или «*СУФФИКС».
+ * @param {readonly string[]|undefined} patterns
+ * @returns {(name: string) => boolean}
+ */
+export function envMatcher(patterns) {
+  const exact = new Set();
+  const prefixes = [];
+  const suffixes = [];
+  for (const raw of patterns ?? []) {
+    const p = String(raw).toUpperCase();
+    if (p.startsWith('*')) suffixes.push(p.slice(1));
+    else if (p.endsWith('*')) prefixes.push(p.slice(0, -1));
+    else exact.add(p);
+  }
+  return (name) => {
+    const key = String(name).toUpperCase();
+    return exact.has(key) || prefixes.some((p) => key.startsWith(p)) || suffixes.some((s) => key.endsWith(s));
+  };
+}
 
 const REQUIRED_STRINGS = ['id', 'label', 'short', 'envVar', 'defaultCommand', 'install'];
 const OPTIONAL_STRINGS = ['installKey', 'chatNoteKey', 'authNoteKey', 'levelI18nPrefix', 'minVersion', 'testedVersion'];
@@ -94,12 +117,34 @@ function validateHooks(id, spec) {
   }
 }
 
+/** Вход из бота, который движок умеет сам: способ ACP `authenticate` или команда CLI, кому доступен (admin — общий вход). */
+function validateLoginFromBot(id, value) {
+  if (value === undefined) return;
+  if (!isObject(value)) fail(id, 'loginFromBot', 'ожидается объект { acp?, command?, env?, admin? }');
+  if (value.acp !== undefined && !isFilledString(value.acp)) fail(id, 'loginFromBot.acp', 'ожидается непустая строка');
+  if (value.command !== undefined && typeof value.command !== 'function') stringArray(id, 'loginFromBot.command', value.command, { allowEmpty: false });
+  if (!value.acp && !value.command) fail(id, 'loginFromBot', 'нужен acp или command');
+  if (value.env !== undefined && typeof value.env !== 'function') fail(id, 'loginFromBot.env', 'ожидается функция who → объект');
+  if (value.admin !== undefined && typeof value.admin !== 'boolean') fail(id, 'loginFromBot.admin', 'ожидается boolean');
+  if (value.prompt !== undefined && typeof value.prompt !== 'boolean') fail(id, 'loginFromBot.prompt', 'ожидается boolean');
+  if (value.prompt && !value.command) fail(id, 'loginFromBot.prompt', 'ввод кода возможен только с command');
+  if (value.marker !== undefined && typeof value.marker !== 'function') fail(id, 'loginFromBot.marker', 'ожидается функция who → путь');
+  if (value.capture !== undefined && value.capture !== 'token') fail(id, 'loginFromBot.capture', 'поддерживается только token');
+  if (value.tokenPattern !== undefined) validateRegExp(id, 'loginFromBot.tokenPattern', value.tokenPattern);
+  if (value.tokenEnv !== undefined && !ENV_NAME.test(value.tokenEnv)) fail(id, 'loginFromBot.tokenEnv', 'ожидается имя переменной');
+  if (value.capture === 'token' && (!value.tokenPattern || !value.tokenEnv)) fail(id, 'loginFromBot.capture', 'нужны tokenPattern и tokenEnv');
+}
+
 function validateLists(id, spec) {
   for (const field of ['configDirs', 'configFiles', 'sandboxEnv', 'hiddenEnv', 'agentCommands']) {
     if (spec[field] !== undefined) stringArray(id, field, spec[field]);
   }
   if (spec.hiddenEnv !== undefined) {
     for (const key of spec.hiddenEnv) if (!ENV_NAME.test(key)) fail(id, 'hiddenEnv', `не имя переменной: ${key}`);
+  }
+  if (spec.authEnv !== undefined) {
+    stringArray(id, 'authEnv', spec.authEnv);
+    for (const key of spec.authEnv) if (!ENV_PATTERN.test(key)) fail(id, 'authEnv', `ожидается имя переменной, «ПРЕФИКС*» или «*СУФФИКС»: ${key}`);
   }
   if (spec.reverseRequests !== undefined) {
     if (!isObject(spec.reverseRequests)) fail(id, 'reverseRequests', 'ожидается объект { метод: обработчик }');
@@ -195,6 +240,7 @@ export function validateEngine(spec) {
   validateSetup(id, spec);
   if (spec.defaultAllowed !== undefined && typeof spec.defaultAllowed !== 'boolean') fail(id, 'defaultAllowed', 'ожидается boolean');
   if (spec.defaultOrder !== undefined && !Number.isFinite(spec.defaultOrder)) fail(id, 'defaultOrder', 'ожидается число');
+  validateLoginFromBot(id, spec.loginFromBot);
   validateProbe(id, spec);
   return spec;
 }

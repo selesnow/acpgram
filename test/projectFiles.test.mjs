@@ -1,6 +1,7 @@
 // Файлы проекта в обход агента (/files): безопасная запись и удаление, сценарии экрана.
 // Модули открывают базу бота и читают настройки при загрузке, поэтому каталог данных и корень проектов — временные.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -301,4 +302,72 @@ test('подсказка агенту о секретах: не открыват
   assert.match(SECRETS_NOTE, /\/files/);
   assert.match(SECRETS_NOTE, /never show/);
   assert.match(SECRETS_NOTE, /may load them at run time/, 'приложениям доступ к секретам не закрыт');
+});
+
+/** Короткое имя Windows (8.3) существующей папки в dir, например «NODE_M~1» для node_modules; null — их нет или не Windows. */
+function shortNameOf(dir, longName) {
+  if (process.platform !== 'win32') return null;
+  const r = spawnSync('cmd.exe', ['/d', '/c', 'dir', '/x', '/a:d'], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  const escaped = longName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(\\S+~\\d+)\\s+${escaped}\\s*$`, 'im').exec(r.stdout ?? '')?.[1] ?? null;
+}
+
+test('resolveTarget: короткое имя Windows (8.3) не обходит запрет служебных папок и настроек движков', (t) => {
+  const project = join(home, 'short-names');
+  mkdirSync(join(project, 'node_modules'), { recursive: true });
+  mkdirSync(join(project, '.claude'));
+  mkdirSync(join(project, 'docs'));
+  const nodeAlias = shortNameOf(project, 'node_modules');
+  const claudeAlias = shortNameOf(project, '.claude');
+  if (!nodeAlias || !claudeAlias) return t.skip('короткие имена 8.3 недоступны (не Windows или отключены на томе)');
+
+  // служебная папка закрыта всем
+  for (const hideConfig of [false, true]) {
+    assert.throws(() => F.resolveTarget(project, project, [nodeAlias, 'x.js'], { hideConfig }), (e) => e.code === 'reserved', nodeAlias);
+    assert.throws(() => F.writeProjectFile(project, project, [nodeAlias, 'x.js'], 'x', { hideConfig }), (e) => e.code === 'reserved');
+  }
+  assert.equal(existsSync(join(project, 'node_modules', 'x.js')), false, 'через короткое имя ничего не записано');
+  // настройки движков закрыты уровню «Чтение» и открыты тем, кто их и так может менять
+  assert.throws(() => F.resolveTarget(project, project, [claudeAlias, 'settings.json'], { hideConfig: true }), (e) => e.code === 'reserved', claudeAlias);
+  assert.throws(() => F.writeProjectFile(project, project, [claudeAlias, 'settings.json'], '{}', { hideConfig: true }), (e) => e.code === 'reserved');
+  assert.equal(existsSync(join(project, '.claude', 'settings.json')), false);
+  assert.equal(F.resolveTarget(project, project, [claudeAlias, 'settings.json'], { hideConfig: false }).exists, false, 'без hideConfig — как раньше');
+  // существующий файл настроек по короткому имени тоже закрыт
+  writeFileSync(join(project, 'opencode.json'), '{}');
+  const fileAlias = /(\S+~\d+)\s+opencode\.json\s*$/im.exec(spawnSync('cmd.exe', ['/d', '/c', 'dir', '/x', '/a-d'], { cwd: project, encoding: 'utf8', windowsHide: true }).stdout ?? '')?.[1];
+  if (fileAlias) assert.throws(() => F.resolveTarget(project, project, [fileAlias], { hideConfig: true }), (e) => e.code === 'reserved', fileAlias);
+  // обычная папка и имя с «~», которое никуда не ведёт, работают
+  assert.equal(F.writeProjectFile(project, project, ['docs', 'a.txt'], 'a').replaced, false);
+  assert.equal(F.writeProjectFile(project, project, ['notes~1.txt'], 'a', { hideConfig: true }).replaced, false);
+});
+
+test('/files (SEC-08): «Чтение» в личном пространстве не кладёт настройки движков, обычные файлы — может', async () => {
+  assert.equal(U.canManageFiles(ANN), true);
+  assert.equal(U.canEditEngineConfig(ANN), false, 'уровень «Чтение»');
+  assert.equal(U.canEditEngineConfig(ADMIN), true);
+  const doc = (id, name) => ({ message_id: id, document: { file_id: `F${id}`, file_unique_id: `U${id}`, file_name: name, file_size: 11 } });
+  const openUpload = async () => {
+    await U.handleFiles(ann);
+    const upload = buttons(take()).find((b) => b.callback_data.startsWith('fl:u:'));
+    await U.onFilesCallback(ann, press(ANN, upload.callback_data));
+    take();
+  };
+
+  await openUpload();
+  assert.equal(await U.onFileUpload(ann, doc(200, 'opencode.json')), true);
+  assert.equal(existsSync(join(proj, 'opencode.json')), false, 'файл настроек движка не сохранён');
+  assert.match(texts(take()), /Такое имя не подойдёт/);
+
+  await U.handleFiles(ann);
+  const create = buttons(take()).find((b) => b.callback_data.startsWith('fl:n:'));
+  await U.onFilesCallback(ann, press(ANN, create.callback_data));
+  take();
+  assert.equal(await U.onFileInput(ann, '.claude/settings.json', { messageId: 201 }), true);
+  assert.match(texts(take()), /Такое имя не подойдёт/);
+  ann.pendingInput = null; // бот всё ещё ждёт имя — снимаем ожидание
+
+  await openUpload();
+  assert.equal(await U.onFileUpload(ann, doc(203, 'notes.md')), true);
+  assert.ok(existsSync(join(proj, 'notes.md')), 'обычный файл сохраняется');
+  take();
 });

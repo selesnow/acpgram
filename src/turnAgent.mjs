@@ -1,8 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { ASK_NOTE } from './asks.mjs';
 import { ModelAccessError, choiceName, getCatalog, syncSelection } from './access.mjs';
-import { dbg, log } from './ctx.mjs';
-import { canAuthFallback, isAuthError, parseUsage, setPreferLoginAuth } from './engines.mjs';
+import { db, dbg, log } from './ctx.mjs';
+import { canAuthFallback, isKeyAuthError, parseUsage, setPreferLoginAuth } from './engines.mjs';
 import { errText, grokError, t } from './i18n.mjs';
 import { SECRETS_NOTE, buildPromptBlocks, generatedFileNote, outboxDir } from './files.mjs';
 import { gitNote } from './gitAccess.mjs';
@@ -39,6 +39,7 @@ export async function callAgent({ st, text, files, quote, lang, naming, stream, 
       const a = (agent = await ensureAgent(st));
       await syncSelection(st.userId, a);
       if (!getRequestId()) beginRequest(a.dbSessionId);
+      else if (attempt > 0) db.setRequestSession(getRequestId(), a.dbSessionId);
       const outbox = outboxDir(st.userId);
       mkdirSync(outbox, { recursive: true });
       const noteNow = (a.promptCount ?? 0) % OUTBOX_NOTE_EVERY === 0;
@@ -54,11 +55,12 @@ export async function callAgent({ st, text, files, quote, lang, naming, stream, 
         usage = turnUsage(a, res, stream.lastUsage);
         break;
       } catch (e) {
-        if (attempt === 0 && isAuthError(e) && canAuthFallback(a.engine)) {
+        // повтор — только если агент ещё ничего не делал: иначе правки и команды выполнились бы второй раз
+        if (attempt === 0 && !stream.steps.length && isKeyAuthError(e) && canAuthFallback(a.engine, process.env, a)) {
           setPreferLoginAuth(a.engine.id, true);
           log(`⚠️ ${a.engine.label}: ошибка авторизации по API-ключу, переключение на вход по учётной записи | пользователь`, st.userId);
-          stream.answer = '';
-          endAgent(st, 'auth-fallback');
+          stream.resetAttempt();
+          endAgent(st, 'auth-fallback'); // сессия сохраняется: новый процесс без ключа возобновит её
           continue;
         }
         throw e;

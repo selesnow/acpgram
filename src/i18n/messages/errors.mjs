@@ -6,6 +6,7 @@ export const messages_errors = {
   'err.agentExit': { en: '{engine} exited (code {code})', ru: '{engine} завершился (код {code})', uk: '{engine} завершився (код {code})' },
   'err.agentClosed': { en: '{engine}: the agent process has already exited', ru: '{engine}: процесс агента уже завершён', uk: '{engine}: процес агента вже завершено' },
   'err.agentNoReply': { en: '{engine}: no reply in {sec} s', ru: '{engine}: нет ответа за {sec} с', uk: '{engine}: немає відповіді за {sec} с' },
+  'err.loginMethodUnsupported': { en: '{engine}: sign-in method “{method}” is not supported', ru: '{engine}: способ входа «{method}» не поддерживается', uk: '{engine}: спосіб входу «{method}» не підтримується' },
   'err.grok.noKey': {
     en: '⚠️ Grok is not signed in: set XAI_API_KEY in the bot .env or sign in on the server. Do not send the key in chat.',
     ru: '⚠️ Grok не авторизован: задайте XAI_API_KEY в .env бота или выполните вход на сервере. Не присылайте ключ в чат.',

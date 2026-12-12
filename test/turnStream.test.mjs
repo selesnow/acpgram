@@ -185,3 +185,21 @@ test('createTurnStream: waitDraft не ждёт зависшую отправк�
     calls.length = 0;
   }
 });
+
+test('createTurnStream: resetAttempt убирает следы неудачной попытки', () => {
+  const stream = startStream({ requestId: null });
+  try {
+    stream.addAnswer('x'.repeat(1024 * 1024 + 1));
+    stream.onUpdate({ sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'read', title: 'read' });
+    stream.onUpdate({ sessionUpdate: 'usage_update', used: 10 });
+    assert.ok(stream.lastUsage);
+    stream.resetAttempt();
+    assert.equal(stream.answer, '');
+    assert.equal(stream.truncated, false);
+    assert.equal(stream.steps.length, 0);
+    assert.equal(stream.lastUsage, null);
+  } finally {
+    stream.stop();
+    calls.length = 0;
+  }
+});

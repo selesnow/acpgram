@@ -7,6 +7,7 @@ import { SANDBOX, checkInSandbox, probeSandbox } from './sandbox.mjs';
 import { choiceName, effectiveSelection, killProbes, refreshCatalogs } from './access.mjs';
 import { cleanupAsks } from './asks.mjs';
 import { handleEngine, onEngineCallback } from './engineUi.mjs';
+import { handleLogin, onLoginCallback, onLoginInput } from './loginUi.mjs';
 import { handleModel, onModelCallback } from './modelUi.mjs';
 import { ADMIN_ID, DATA_DIR, HISTORY_KEEP_DAYS, IDLE_MINUTES, LEVEL_KEYS, LOGS_KEEP_DAYS, MAX_AGENTS, botInfo, db, langOf, log, noteTgLang, say, setLang, sweepLangCache } from './ctx.mjs';
 import { adminCommand, handleBotInvite, handleUnknownUser, onAdminCallback, sweepUnknownUsers, welcomeNote } from './admin.mjs';
@@ -96,6 +97,7 @@ configureBotRouting({
   handleEngine,
   handleFiles,
   handleGit,
+  handleLogin,
   handleModel,
   handleProject,
   handleSessions,
@@ -122,6 +124,8 @@ configureBotRouting({
   onFileUpload,
   onGitCallback,
   onGitInput,
+  onLoginCallback,
+  onLoginInput,
   onModelCallback,
   onNavCallback,
   onGrokRequestCallback,

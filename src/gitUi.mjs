@@ -179,7 +179,7 @@ export async function onGitCallback(st, cb) {
     // ---- клонирование ----
     if (['cl', 'r', 's', 'k'].includes(action)) return onCloneCallback(st, h);
     // ---- репозиторий проекта ----
-    if (['pull', 'push', 'pushf', 'save', 'savenow'].includes(action)) return onRepoActionCallback(st, h);
+    if (['pull', 'push', 'pushf', 'pusho', 'save', 'savenow'].includes(action)) return onRepoActionCallback(st, h);
     return ack(t('proj.stale', lang));
   } catch (e) {
     log('git:', e.message, '| пользователь', st.userId);

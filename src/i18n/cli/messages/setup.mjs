@@ -213,9 +213,9 @@ export const cliMessages_setup = {
     uk: ' — OPENAI_API_KEY для Qwen Code (якщо використовуєте OpenAI або інший сумісний API)',
   },
   'setup.qwenNote': {
-    en: '\n  Qwen Code: AcpGram runs it as ACP with --auth-type openai, so native Qwen OAuth is not used here. Use an OpenAI-compatible API key, or keep existing local Qwen settings.',
-    ru: '\n  Qwen Code: AcpGram запускает его в ACP с --auth-type openai, поэтому нативный Qwen OAuth здесь не используется. Нужен OpenAI-совместимый API-ключ, либо можно оставить уже настроенный локальный Qwen.',
-    uk: '\n  Qwen Code: AcpGram запускає його в ACP з --auth-type openai, тому нативний Qwen OAuth тут не використовується. Потрібен OpenAI-сумісний API-ключ, або можна залишити вже налаштований локальний Qwen.',
+    en: '\n  Qwen Code: AcpGram controls its sign-in type (QWEN_AUTH_TYPE: openai, openai-responses, anthropic, gemini, vertex-ai) and runs it as ACP, so native Qwen OAuth is not used here. Use an API key, or keep existing local Qwen settings.',
+    ru: '\n  Qwen Code: AcpGram сам задаёт тип входа (QWEN_AUTH_TYPE: openai, openai-responses, anthropic, gemini, vertex-ai) и запускает его как ACP, поэтому нативный Qwen OAuth здесь не используется. Нужен ключ API, либо можно оставить уже настроенный локальный Qwen.',
+    uk: '\n  Qwen Code: AcpGram сам задає тип входу (QWEN_AUTH_TYPE: openai, openai-responses, anthropic, gemini, vertex-ai) і запускає його як ACP, тому нативний Qwen OAuth тут не використовується. Потрібен ключ API, або можна залишити вже налаштований локальний Qwen.',
   },
   'setup.qwenFound': {
     en: '  Found existing Qwen settings: {path}. AcpGram can import models into the user sandbox without copying secrets.',
@@ -228,9 +228,24 @@ export const cliMessages_setup = {
     uk: '  Виявлено сумісні для Qwen ключі/env: {list}.',
   },
   'setup.qwenModeAsk': {
-    en: '  Qwen auth for AcpGram: 1) OpenRouter key, 2) OPENAI_API_KEY + optional QWEN_BASE_URL, 3) skip (use existing env/settings)',
-    ru: '  Авторизация Qwen для AcpGram: 1) ключ OpenRouter, 2) OPENAI_API_KEY + опциональный QWEN_BASE_URL, 3) пропустить (использовать текущие env/настройки)',
-    uk: '  Авторизація Qwen для AcpGram: 1) ключ OpenRouter, 2) OPENAI_API_KEY + необов\'язковий QWEN_BASE_URL, 3) пропустити (використати поточні env/налаштування)',
+    en: '  Qwen auth for AcpGram: 1) OpenRouter key, 2) OPENAI_API_KEY + optional QWEN_BASE_URL, 3) skip (use existing env/settings), 4) Anthropic key, 5) Gemini key, 6) DashScope key',
+    ru: '  Авторизация Qwen для AcpGram: 1) ключ OpenRouter, 2) OPENAI_API_KEY + опциональный QWEN_BASE_URL, 3) пропустить (использовать текущие env/настройки), 4) ключ Anthropic, 5) ключ Gemini, 6) ключ DashScope',
+    uk: '  Авторизація Qwen для AcpGram: 1) ключ OpenRouter, 2) OPENAI_API_KEY + необов\'язковий QWEN_BASE_URL, 3) пропустити (використати поточні env/налаштування), 4) ключ Anthropic, 5) ключ Gemini, 6) ключ DashScope',
+  },
+  'setup.keyQwenAnthropic': {
+    en: ' — ANTHROPIC_API_KEY for Qwen Code (auth type anthropic)',
+    ru: ' — ANTHROPIC_API_KEY для Qwen Code (тип входа anthropic)',
+    uk: ' — ANTHROPIC_API_KEY для Qwen Code (тип входу anthropic)',
+  },
+  'setup.keyQwenGemini': {
+    en: ' — GEMINI_API_KEY for Qwen Code (auth type gemini)',
+    ru: ' — GEMINI_API_KEY для Qwen Code (тип входа gemini)',
+    uk: ' — GEMINI_API_KEY для Qwen Code (тип входу gemini)',
+  },
+  'setup.keyQwenDashScope': {
+    en: ' — DASHSCOPE_API_KEY for Qwen Code (Alibaba Cloud DashScope, OpenAI-compatible endpoint)',
+    ru: ' — DASHSCOPE_API_KEY для Qwen Code (Alibaba Cloud DashScope, OpenAI-совместимый адрес)',
+    uk: ' — DASHSCOPE_API_KEY для Qwen Code (Alibaba Cloud DashScope, OpenAI-сумісна адреса)',
   },
   'setup.qwenBaseUrlOptional': {
     en: '  QWEN_BASE_URL (optional; leave empty for OpenAI API, or set for another compatible API)',

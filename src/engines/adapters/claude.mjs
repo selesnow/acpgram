@@ -1,17 +1,5 @@
-import { statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { defineEngine, envMode } from '../contract.mjs';
-
-/** Проверяет наличие непустого файла OAuth-входа Claude Code (~/.claude/.credentials.json). */
-function hasClaudeLogin(env = process.env) {
-  const dir = String(env?.CLAUDE_CONFIG_DIR ?? '').trim() || join(String(env?.USERPROFILE || env?.HOME || homedir()), '.claude');
-  try {
-    return statSync(join(dir, '.credentials.json')).size > 2;
-  } catch {
-    return false;
-  }
-}
+import { claudeCloud, hasClaudeLogin, hasEnv } from '../helpers/auth.mjs';
 
 /** Имя инструмента по умолчанию: метаданные Claude Code, имя или вид действия. */
 const genericToolName = (u) => u._meta?.claudeCode?.toolName || u.name || u.kind || u.toolCallId || 'tool';
@@ -43,6 +31,25 @@ export default defineEngine({
   defaultOrder: 2,
   proxyProvider: () => 'anthropic',
   canFallbackToLogin: (env) => hasClaudeLogin(env),
+  // Способы входа Claude Code кроме ANTHROPIC_API_KEY: токен подписки (claude setup-token), шлюз, Bedrock, Vertex AI,
+  // Microsoft Foundry. Секретные из них получает только Claude Code и только без прокси ключей.
+  authEnv: [
+    'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS',
+    'CLAUDE_CODE_USE_BEDROCK', 'ANTHROPIC_BEDROCK_BASE_URL', 'AWS_*',
+    'CLAUDE_CODE_USE_VERTEX', 'ANTHROPIC_VERTEX_PROJECT_ID', 'ANTHROPIC_VERTEX_BASE_URL', 'CLOUD_ML_REGION', 'VERTEX_REGION_*', 'GOOGLE_APPLICATION_CREDENTIALS',
+    'CLAUDE_CODE_USE_FOUNDRY', 'ANTHROPIC_FOUNDRY_*',
+  ],
+  authStatus: (_who, env = process.env) => (claudeCloud(env) ? 'cloud' : hasEnv(env, 'ANTHROPIC_API_KEY') ? 'apiKey' : hasEnv(env, 'CLAUDE_CODE_OAUTH_TOKEN') ? 'token' : hasClaudeLogin(env) ? 'login' : 'unknown'),
+  // Вход из бота: `claude setup-token` печатает ссылку, ждёт код и выдаёт долгоживущий токен.
+  // Токен бот забирает из вывода и пишет в .env; в чат он не попадает. Вход общий для сервера.
+  loginFromBot: {
+    command: ['setup-token'],
+    prompt: true,
+    capture: 'token',
+    tokenPattern: /CLAUDE_CODE_OAUTH_TOKEN=(\S+)/,
+    tokenEnv: 'CLAUDE_CODE_OAUTH_TOKEN',
+    admin: true,
+  },
   configDirs: ['.claude'],
   setup: { keys: [{ name: 'ANTHROPIC_API_KEY', hintKey: 'setup.keyClaude' }] },
   // «Полный» — без подтверждений вообще (bypassPermissions); по умолчанию мост стартует в режиме auto, поэтому режим задаём всегда

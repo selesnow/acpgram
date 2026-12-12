@@ -24,3 +24,14 @@ test('envAclRisk: широкие группы в ACL .env — риск, конк
   assert.equal(envAclRisk('/home/a/.env', { platform: 'linux', run: () => ({ status: 0, stdout: 'Users:(F)' }) }), false);
   assert.equal(envAclRisk('x', { platform: 'win32', run: () => ({ status: 1, stdout: 'Users:(F)', stderr: '' }) }), false);
 });
+
+test('icacls запускается по полному пути из папки Windows, а не по имени из текущей папки', () => {
+  const calls = [];
+  const run = (cmd) => (calls.push(cmd), { status: 0, stdout: '', stderr: '' });
+  const env = { SystemRoot: 'C:\\Windows', USERNAME: 'User' };
+  protectWindowsPath('C:\\app\\.env', { platform: 'win32', env, run });
+  envAclRisk('C:\\app\\.env', { platform: 'win32', env, run });
+  assert.deepEqual(calls, ['C:\\Windows\\System32\\icacls.exe', 'C:\\Windows\\System32\\icacls.exe']);
+  protectWindowsPath('C:\\app\\.env', { platform: 'win32', env: { USERNAME: 'User' }, run });
+  assert.equal(calls[2], 'icacls', 'без SystemRoot остаётся имя');
+});

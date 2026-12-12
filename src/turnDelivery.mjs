@@ -36,9 +36,10 @@ async function sendLooseFiles(st, files, lang) {
 export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, stopReason, error, usage, agent, startedAt, steps, sent, asked, gitted, titled, topical = { topics: [] }, answerText, limited, truncated, requestId }) {
   db.finishRequest(requestId, { stopReason, answer: answerText, error, usage: usage ?? {} });
   if (st.suppress) {
+    // ответ прерванного запроса не показываем. Очередь на момент остановки уже очистил stopUser:
+    // всё, что в ней сейчас, пришло после остановки и отправляется как обычно
     st.suppress = false;
-    st.queued = null;
-    return false;
+    return Boolean(st.queued);
   }
   let final = answerText ? sent.text.trim() : sent.paths.length && !limited ? `${t('turn.files', lang)}\n\n${sent.text.trim()}` : t('turn.empty', lang);
   if (stopReason === 'cancelled') final += `\n\n${t('turn.stopped', lang)}`;
@@ -51,8 +52,9 @@ export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, 
         failText: (name, reason) => t('file.sendFail', lang, { name, why: t(`file.why.${reason}`, lang) }),
         onSkip: (p, reason) => log(`файл агента не отправлен (${reason}):`, p, '| пользователь', st.userId),
       });
-  const authStatus = engine?.authStatus?.({ userId: st.userId }) ?? null;
-  const auth = authStatus && engine.authNoteKey ? authStatus : null;
+  // подпись входа в подвале ответа — только у движков со своим текстом (authNoteKey); строка «🔑 Вход» в /engine есть у всех,
+  // кто объявил authStatus
+  const auth = engine?.authNoteKey ? (engine.authStatus?.({ userId: st.userId }) ?? null) : null;
   const extras = limited ? '' : finalExtras({ steps, elapsedMs: Date.now() - startedAt, project: userPath(st.userId, st.project, lang), engine: engine.short, auth, authKey: engine.authNoteKey, usage, lang });
   const loose = [];
   const hasAsks = !limited && asked.asks.length > 0;

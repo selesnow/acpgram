@@ -254,6 +254,110 @@ test('AcpAgent: Grok с lazyAuth без ключа не повторяет sessi
   }
 });
 
+test('AcpAgent: Gemini при отказе входа выбирает ключ API, не запуская вход Google', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'lazy_gemini' });
+  agent.engine = { auth: ENGINES.gemini.auth, lazyAuth: true, skipSessionMode: true };
+  delete agent.env.GOOGLE_GENAI_USE_VERTEXAI;
+  agent.env.GEMINI_API_KEY = 'test-key';
+  try {
+    await agent.init('default');
+    assert.equal(messages().find((m) => m.method === 'authenticate')?.params.methodId, 'gemini-api-key');
+    assert.equal(agent.sessionId, 's1');
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: Gemini с Vertex AI выбирает vertex-ai, а без ключа вход Google не начинает', async () => {
+  const vertex = makeAgent({ scenario: 'lazy_gemini' });
+  vertex.agent.engine = { auth: ENGINES.gemini.auth, lazyAuth: true, skipSessionMode: true };
+  delete vertex.agent.env.GEMINI_API_KEY;
+  vertex.agent.env.GOOGLE_GENAI_USE_VERTEXAI = 'true';
+  try {
+    await vertex.agent.init('default');
+    assert.equal(vertex.messages().find((m) => m.method === 'authenticate')?.params.methodId, 'vertex-ai');
+  } finally {
+    await closeAgent(vertex.agent);
+  }
+  const oauth = makeAgent({ scenario: 'lazy_gemini' });
+  oauth.agent.engine = { auth: ENGINES.gemini.auth, lazyAuth: true, skipSessionMode: true };
+  delete oauth.agent.env.GEMINI_API_KEY;
+  delete oauth.agent.env.GOOGLE_GENAI_USE_VERTEXAI;
+  try {
+    await assert.rejects(oauth.agent.init('default'), /Authentication required/);
+    assert.equal(oauth.messages().some((m) => m.method === 'authenticate'), false, 'вход Google не запускается');
+  } finally {
+    await closeAgent(oauth.agent);
+  }
+});
+
+test('AcpAgent: Codex при отказе входа выбирает ключ API, не запуская вход ChatGPT', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'lazy_codex' });
+  agent.engine = { auth: ENGINES.codex.auth, lazyAuth: true, skipSessionMode: true };
+  agent.env.OPENAI_API_KEY = 'test-key';
+  try {
+    await agent.init('default');
+    assert.equal(messages().find((m) => m.method === 'authenticate')?.params.methodId, 'api-key');
+  } finally {
+    await closeAgent(agent);
+  }
+  const login = makeAgent({ scenario: 'lazy_codex' });
+  login.agent.engine = { auth: ENGINES.codex.auth, lazyAuth: true, skipSessionMode: true };
+  delete login.agent.env.OPENAI_API_KEY;
+  try {
+    await assert.rejects(login.agent.init('default'), /Authentication required/);
+    assert.equal(login.messages().some((m) => m.method === 'authenticate'), false, 'вход ChatGPT не запускается');
+  } finally {
+    await closeAgent(login.agent);
+  }
+});
+
+test('AcpAgent: вход из бота получает ссылку и код через elicitation/create', async () => {
+  const { agent, messages } = makeAgent({ scenario: 'auth_elicitation' });
+  const seen = [];
+  agent.engine = {
+    clientCapabilities: ENGINES.codex.clientCapabilities,
+    reverseRequests: ENGINES.codex.reverseRequests,
+    loginFromBot: ENGINES.codex.loginFromBot,
+  };
+  agent.onElicitation = async (p) => {
+    seen.push(p);
+    return { action: 'accept' };
+  };
+  try {
+    await agent.login('chat-gpt-device-code', { timeoutMs: 10_000 });
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].url, 'https://example.test/device');
+    assert.match(seen[0].message, /ABCD-EFGH/);
+    const init = messages().find((m) => m.method === 'initialize');
+    assert.ok(init.params.clientCapabilities.elicitation.url, 'клиент объявляет elicitation.url');
+    assert.equal(messages().filter((m) => m.method === 'authenticate').length, 1);
+    assert.deepEqual(messages().find((m) => m.method === 'authenticate')?.params, { methodId: 'chat-gpt-device-code' });
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: отказ пользователя в elicitation не завершает вход', async () => {
+  const { agent } = makeAgent({ scenario: 'auth_elicitation' });
+  agent.engine = { reverseRequests: ENGINES.codex.reverseRequests, clientCapabilities: ENGINES.codex.clientCapabilities };
+  agent.onElicitation = async () => ({ action: 'decline' });
+  try {
+    await assert.rejects(agent.login('chat-gpt-device-code', { timeoutMs: 10_000 }), /Authentication required/);
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
+test('AcpAgent: login отклоняет способ, которого нет в authMethods', async () => {
+  const { agent } = makeAgent({ scenario: 'commands' });
+  try {
+    await assert.rejects(agent.login('нет-такого', { timeoutMs: 5_000 }), /не поддерживается/);
+  } finally {
+    await closeAgent(agent);
+  }
+});
+
 test('AcpAgent: Grok с lazyAuth после ошибки session/load создаёт новую сессию', async () => {
   const { agent, messages } = makeAgent({ scenario: 'lazy_resume_required' });
   agent.engine = { auth: ENGINES.grok.auth, lazyAuth: true, skipSessionMode: true };

@@ -103,13 +103,15 @@ test('exposedSecret и agentSandbox: папку, внутри которой с�
 });
 
 test('sandboxEnv: своя домашняя папка, без переменных учётной записи бота, Node — в PATH', () => {
-  const env = S.sandboxEnv({ PATH: ['/a', '/b'].join(delimiter), HOME: '/home/bot', XDG_CONFIG_HOME: '/home/bot/.config', XDG_RUNTIME_DIR: '/run/user/1', SSH_AUTH_SOCK: '/s', ACPGRAM_HOME: '/x', OPENROUTER_API_KEY: 'k', GITHUB_TOKEN: 'gh', PROJECT_SECRET: 's', GROK_HOME: '/grok/login', LANG: 'ru_RU.UTF-8' }, { home: '/h/1', nodeDir: '/node/bin' });
+  const env = S.sandboxEnv({ PATH: ['/a', '/b'].join(delimiter), HOME: '/home/bot', XDG_CONFIG_HOME: '/home/bot/.config', XDG_RUNTIME_DIR: '/run/user/1', SSH_AUTH_SOCK: '/s', ACPGRAM_HOME: '/x', OPENROUTER_API_KEY: 'k', GITHUB_TOKEN: 'gh', CLAUDE_CODE_OAUTH_TOKEN: 'oauth', GOOGLE_GENAI_USE_VERTEXAI: 'true', PROJECT_SECRET: 's', DB_PASSWORD: 'p', GROK_HOME: '/grok/login', LANG: 'ru_RU.UTF-8' }, { home: '/h/1', nodeDir: '/node/bin' });
   assert.equal(env.HOME, '/h/1');
   assert.equal(env.TMPDIR, '/tmp');
   assert.equal(env.PATH, ['/a', '/b', '/node/bin'].join(delimiter));
   assert.equal(env.OPENROUTER_API_KEY, 'k', 'ключи движка остаются');
   assert.equal(env.GROK_HOME, '/grok/login');
-  for (const k of ['XDG_CONFIG_HOME', 'XDG_RUNTIME_DIR', 'SSH_AUTH_SOCK', 'ACPGRAM_HOME', 'GITHUB_TOKEN', 'PROJECT_SECRET']) assert.equal(k in env, false, k);
+  for (const k of ['XDG_CONFIG_HOME', 'XDG_RUNTIME_DIR', 'SSH_AUTH_SOCK', 'ACPGRAM_HOME', 'PROJECT_SECRET', 'DB_PASSWORD']) assert.equal(k in env, false, k);
+  // переменные входа движков (authEnv) проходят: на входе окружение уже отфильтровано agentEnv для своего движка
+  for (const k of ['GITHUB_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'GOOGLE_GENAI_USE_VERTEXAI']) assert.equal(k in env, true, k);
   assert.equal(env.LANG, 'ru_RU.UTF-8');
   assert.equal(S.sandboxEnv({ PATH: '/node/bin' }, { home: '/h', nodeDir: '/node/bin' }).PATH, '/node/bin', 'без повтора');
 });

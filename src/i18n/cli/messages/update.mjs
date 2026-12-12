@@ -12,9 +12,9 @@ export const cliMessages_update = {
     uk: 'npm i -g @agentclientprotocol/codex-acp (потрібен встановлений Codex CLI та вхід: codex login)',
   },
   'install.qwen': {
-    en: 'npm i -g @qwen-code/qwen-code@0.29.0 (OpenAI-compatible API: OPENROUTER_API_KEY or OPENAI_API_KEY; model list in QWEN_MODELS)',
-    ru: 'npm i -g @qwen-code/qwen-code@0.29.0 (OpenAI-совместимый API: OPENROUTER_API_KEY или OPENAI_API_KEY; список моделей — QWEN_MODELS)',
-    uk: 'npm i -g @qwen-code/qwen-code@0.29.0 (OpenAI-сумісний API: OPENROUTER_API_KEY або OPENAI_API_KEY; список моделей — QWEN_MODELS)',
+    en: 'npm i -g @qwen-code/qwen-code@0.29.0 (sign-in type in QWEN_AUTH_TYPE: OpenRouter/OpenAI/DashScope, Anthropic, Gemini or Vertex AI; model list in QWEN_MODELS)',
+    ru: 'npm i -g @qwen-code/qwen-code@0.29.0 (тип входа в QWEN_AUTH_TYPE: OpenRouter/OpenAI/DashScope, Anthropic, Gemini или Vertex AI; список моделей — QWEN_MODELS)',
+    uk: 'npm i -g @qwen-code/qwen-code@0.29.0 (тип входу в QWEN_AUTH_TYPE: OpenRouter/OpenAI/DashScope, Anthropic, Gemini або Vertex AI; список моделей — QWEN_MODELS)',
   },
   'install.grok': {
     en: 'npm i -g @xai-official/grok@1.0.92 (set XAI_API_KEY; sessions are stored separately for each employee, models are reported by the agent itself)',

@@ -2,6 +2,7 @@
 // Домен словаря: выбор движка
 export const messages_engine = {
   'menu.engine': { en: 'Choose the engine: Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode', ru: 'Выбрать движок: Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode', uk: 'Обрати рушій: Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode' },
+  'menu.login': { en: 'Sign in to an engine from the bot (link and code)', ru: 'Войти в движок из бота (ссылка и код)', uk: 'Увійти в рушій із бота (посилання й код)' },
   'start.btn.engine': { en: '🤖 Engine', ru: '🤖 Движок', uk: '🤖 Рушій' },
   'help.engine': { en: '/engine — choose the engine: Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode', ru: '/engine — выбрать движок: Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode', uk: '/engine — обрати рушій: Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode' },
   'grok.note': {
@@ -34,6 +35,14 @@ export const messages_engine = {
   'eng.versionBlocked': { en: '⚠️ {engine} {version} is unavailable: version {min}+ is required. Update: {update}', ru: '⚠️ {engine} {version} недоступен: нужна версия {min}+. Обновите: {update}', uk: '⚠️ {engine} {version} недоступний: потрібна версія {min}+. Оновіть: {update}' },
   'eng.versionBlockedNoUpdate': { en: '⚠️ {engine} {version} is unavailable: version {min}+ is required.', ru: '⚠️ {engine} {version} недоступен: нужна версия {min}+.', uk: '⚠️ {engine} {version} недоступний: потрібна версія {min}+.' },
   'eng.notGranted': { en: '🔒 The {engine} engine is not granted to you. The administrator grants engines.', ru: '🔒 Движок {engine} вам не выдан. Доступ к движкам выдаёт администратор.', uk: '🔒 Рушій {engine} вам не видано. Доступ до рушіїв видає адміністратор.' },
+  'eng.auth': { en: '🔑 Sign-in: {kind}', ru: '🔑 Вход: {kind}', uk: '🔑 Вхід: {kind}' },
+  'eng.auth.apiKey': { en: 'API key', ru: 'ключ API', uk: 'ключ API' },
+  'eng.auth.token': { en: 'access token', ru: 'токен доступа', uk: 'токен доступу' },
+  'eng.auth.login': { en: 'saved account sign-in on the server', ru: 'сохранённый вход учётной записи на сервере', uk: 'збережений вхід облікового запису на сервері' },
+  'eng.auth.cloud': { en: 'cloud provider (Vertex AI, Bedrock or Foundry)', ru: 'облачный провайдер (Vertex AI, Bedrock или Foundry)', uk: 'хмарний провайдер (Vertex AI, Bedrock або Foundry)' },
+  'eng.auth.local': { en: 'local grok.com sign-in', ru: 'локальный вход grok.com', uk: 'локальний вхід grok.com' },
+  'eng.auth.free': { en: 'free models without a key', ru: 'бесплатные модели без ключа', uk: 'безкоштовні моделі без ключа' },
+  'eng.auth.unknown': { en: 'not detected (it may be stored inside the engine itself)', ru: 'не определён (может храниться в самом движке)', uk: 'не визначено (може зберігатися в самому рушії)' },
   'eng.needLogin': { en: '⚠️ {engine} is not signed in on the server (sign-in or API key needed) — requests may fail. Please tell the administrator.', ru: '⚠️ {engine} не авторизован на сервере (нужен вход или ключ API) — запросы могут завершаться ошибкой. Сообщите администратору.', uk: '⚠️ {engine} не авторизовано на сервері (потрібен вхід або ключ API) — запити можуть завершуватися помилкою. Повідомте адміністратора.' },
   'eng.already': { en: '🤖 Engine already selected: {engine}{warn}', ru: '🤖 Движок уже выбран: {engine}{warn}', uk: '🤖 Рушій уже обрано: {engine}{warn}' },
   'eng.switched': { en: '🤖 Engine: {engine}\nA new session starts with the next request. Earlier sessions of this project: /sessions.{warn}', ru: '🤖 Движок: {engine}\nНовая сессия начнётся со следующего запроса. Прошлые сессии этого проекта — /sessions.{warn}', uk: '🤖 Рушій: {engine}\nНова сесія почнеться з наступного запиту. Попередні сесії цього проєкту — /sessions.{warn}' },

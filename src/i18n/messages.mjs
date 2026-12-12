@@ -14,6 +14,7 @@ import { messages_git } from './messages/git.mjs';
 import { messages_errors } from './messages/errors.mjs';
 import { messages_topics } from './messages/topics.mjs';
 import { messages_settings } from './messages/settings.mjs';
+import { messages_login } from './messages/login.mjs';
 
 const parts = [
   messages_common,
@@ -30,6 +31,7 @@ const parts = [
   messages_errors,
   messages_topics,
   messages_settings,
+  messages_login,
 ];
 
 /** @type {I18nMessages} */

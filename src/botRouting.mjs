@@ -118,6 +118,7 @@ export const COMMANDS = [
   { name: 'invite', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/invite') },
   { name: 'usage', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/usage') },
   { name: 'settings', admin: true, menu: (_d, admin) => admin, button: true, run: (d, st) => d.handleSettings(st) },
+  { name: 'login', menu: true, button: true, run: (d, st) => d.handleLogin(st) },
   { name: 'project', menu: true, button: true, run: (d, st, arg) => d.handleProject(st, arg) },
   { name: 'files', menu: true, button: true, run: (d, st) => d.handleFiles(st) },
   { name: 'git', menu: true, button: true, run: (d, st) => d.handleGit(st) },
@@ -167,6 +168,7 @@ async function handleTextWith(d, st, text, { quote = null, messageId = null } = 
   if (await d.onProjectNameInput(st, text)) return;
   if (await d.onFileInput(st, text, { messageId })) return;
   if (await d.onGitInput(st, text, { messageId })) return;
+  if (d.onLoginInput && (await d.onLoginInput(st, text, { messageId }))) return;
   if (d.looksLikeSecret(text)) {
     if (messageId) d.tg('deleteMessage', { chat_id: st.chatId, message_id: messageId }).catch(() => {});
     return d.say(st.to, d.t('secret.detected', lang));
@@ -448,6 +450,7 @@ export const createBotRouting = (d) => {
     }
     if (data.startsWith('ses:')) return d.onSessionCallback(st, cb);
     if (data.startsWith('eng:')) return d.onEngineCallback(st, cb);
+    if (data.startsWith('lg:')) return d.onLoginCallback(st, cb);
     if (data.startsWith('mdl:')) return d.onModelCallback(st, cb);
     if (data.startsWith('ui:')) return onUiCallback(st, cb);
     if (data.startsWith('lang:')) return onLangCallback(d, st, cb);

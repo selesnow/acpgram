@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ENGINE_CONTRACT_VERSION, defineEngine, envMode, validateEngine } from '../src/engines/contract.mjs';
+import { messages_engine } from '../src/i18n/messages/engine.mjs';
 import {
   ADAPTERS,
   ENGINES,
@@ -243,6 +245,26 @@ test('контракт: reverseRequests без прототипа и тольк�
   assert.throws(() => defineEngine({ ...minimal(), reverseRequests: { 'x.ai/ask': 'onDelete' } }), /reverseRequests/);
 });
 
+test('контракт: loginFromBot — способ ACP или команда CLI и кому он доступен', () => {
+  const acp = defineEngine({ ...minimal(), loginFromBot: { acp: 'chat-gpt-device-code', admin: true } });
+  assert.equal(acp.loginFromBot.acp, 'chat-gpt-device-code');
+  const command = defineEngine({ ...minimal(), loginFromBot: { command: ['login'], env: () => ({ HOME: '/x' }) } });
+  assert.deepEqual(command.loginFromBot.command, ['login']);
+  assert.throws(() => defineEngine({ ...minimal(), loginFromBot: {} }), /loginFromBot/);
+  assert.throws(() => defineEngine({ ...minimal(), loginFromBot: { acp: '' } }), /loginFromBot\.acp/);
+  assert.throws(() => defineEngine({ ...minimal(), loginFromBot: { command: [] } }), /loginFromBot\.command/);
+  assert.throws(() => defineEngine({ ...minimal(), loginFromBot: { command: ['x'], env: {} } }), /loginFromBot\.env/);
+  assert.throws(() => defineEngine({ ...minimal(), loginFromBot: { command: ['x'], admin: 'yes' } }), /loginFromBot\.admin/);
+  // ввод кода — только у команды; токен требует разбора и переменной
+  assert.throws(() => defineEngine({ ...minimal(), loginFromBot: { acp: 'x', prompt: true } }), /loginFromBot\.prompt/);
+  assert.throws(() => defineEngine({ ...minimal(), loginFromBot: { command: ['x'], prompt: 'yes' } }), /loginFromBot\.prompt/);
+  assert.throws(() => defineEngine({ ...minimal(), loginFromBot: { command: ['x'], marker: 'path' } }), /loginFromBot\.marker/);
+  assert.throws(() => defineEngine({ ...minimal(), loginFromBot: { command: ['x'], capture: 'token' } }), /loginFromBot\.capture/);
+  assert.throws(() => defineEngine({ ...minimal(), loginFromBot: { command: ['x'], capture: 'token', tokenPattern: /(\S+)/ } }), /loginFromBot\.capture/);
+  const token = defineEngine({ ...minimal(), loginFromBot: { command: ['x'], capture: 'token', tokenPattern: /X=(\S+)/, tokenEnv: 'X_TOKEN', prompt: true, marker: () => '/tmp/x' } });
+  assert.equal(token.loginFromBot.tokenEnv, 'X_TOKEN');
+});
+
 test('контракт: RegExp не замораживается, флаги g/y запрещены', () => {
   const quiet = /trace/;
   const engine = defineEngine({ ...minimal(), quietStderr: quiet });
@@ -257,6 +279,32 @@ test('контракт: setup.keys единый формат и обязател
   assert.equal(engine.setup.keys[0].name, 'FOO_API_KEY');
   assert.throws(() => defineEngine({ ...minimal(), setup: { keys: [['FOO_API_KEY', 'Foo']] } }), /setup.keys/);
   assert.throws(() => defineEngine({ ...minimal(), setup: { keysAskKey: 'ask' } }), /setup.keysLaterKey/);
+});
+
+test('контракт: authEnv — имя переменной, «ПРЕФИКС*» или «*СУФФИКС», остальное отклоняется', () => {
+  const engine = defineEngine({ ...minimal(), authEnv: ['FOO_API_KEY', 'AWS_*', '*_TOKEN'] });
+  assert.deepEqual(engine.authEnv, ['FOO_API_KEY', 'AWS_*', '*_TOKEN']);
+  for (const bad of ['*', 'A*B', '*A*', 'a b', '']) {
+    assert.throws(() => defineEngine({ ...minimal(), authEnv: [bad] }), /authEnv/, bad);
+  }
+  assert.throws(() => defineEngine({ ...minimal(), authEnv: 'FOO_API_KEY' }), /authEnv/);
+  assert.throws(() => defineEngine({ ...minimal(), authEnv: [5] }), /authEnv/);
+});
+
+test('реестр: каждый движок сообщает способ входа статусом с переводом на en/ru/uk', () => {
+  const statuses = ['apiKey', 'token', 'login', 'cloud', 'local', 'free', 'unknown'];
+  for (const status of statuses) {
+    const message = messages_engine[`eng.auth.${status}`];
+    assert.ok(message, `eng.auth.${status}`);
+    for (const lang of ['en', 'ru', 'uk']) assert.ok(message[lang], `eng.auth.${status}.${lang}`);
+  }
+  // без ключей и без файлов входа: домашняя папка заведомо пустая, чтобы не зависеть от машины
+  const clean = { USERPROFILE: join(tmpdir(), 'acpgram-contract-no-home'), HOME: join(tmpdir(), 'acpgram-contract-no-home') };
+  for (const engine of Object.values(ENGINES)) {
+    assert.equal(typeof engine.authStatus, 'function', engine.id);
+    const status = engine.authStatus({ userId: 1 }, clean);
+    assert.ok(statuses.includes(status), `${engine.id}: ${status}`);
+  }
 });
 
 test('контракт: denyPermissionsInModes и probe проверяются', () => {

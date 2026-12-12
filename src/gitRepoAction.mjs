@@ -1,19 +1,19 @@
 import { log, say } from './ctx.mjs';
 import { canManageFiles } from './filesUi.mjs';
-import { commitAll, pullRepo, pushRepo, repoState, unpushedSecrets } from './git.mjs';
+import { commitAll, pullRepo, pushRepo, pushTarget, repoState, unpushedSecrets } from './git.mjs';
 import { GIT_BUSY, failText, gitNetOpts, gitOpts, projectOf, repoOf, withGitLock } from './gitCtx.mjs';
 import { t } from './i18n.mjs';
 import { clearPendingInput, setPendingInput } from './pendingInput.mjs';
 import { errorRootOf } from './state.mjs';
 import { dest, tg } from './telegram.mjs';
-import { th } from './ui.mjs';
+import { hCode, th } from './ui.mjs';
 import { cbCtx, fmtDate } from './uiActions.mjs';
 
 const HTML = { parse_mode: 'HTML', link_preview_options: { is_disabled: true } };
 
 /**
- * Операция с репозиторием проекта: 'pull', 'push', 'pushf' (отправить, несмотря на секреты в коммитах) или 'save'
- * (закоммитить всё с описанием message и отправить). Итог пишется в сообщение edit вместе с обновлённым экраном.
+ * Операция с репозиторием проекта: 'pull', 'push', 'pushf' (отправить, несмотря на секреты в коммитах), 'pusho'
+ * (отправить на другой адрес, о котором пользователь уже предупреждён) или 'save' (закоммитить всё с описанием message и отправить). Итог пишется в сообщение edit вместе с обновлённым экраном.
  */
 async function repoAction(st, action, lang, edit, { message = null, view } = {}) {
   const project = projectOf(st);
@@ -44,7 +44,7 @@ async function repoAction(st, action, lang, edit, { message = null, view } = {})
         if (!r.committed && !after?.ahead && after?.upstream) return await done(th('git.savedNothing', lang) + note);
       } else await edit({ text: th('git.pushing', lang) });
       // секреты в коммитах, которые сделал агент: перед отправкой — предупреждение и явное согласие
-      if (action !== 'pushf') {
+      if (action !== 'pushf' && action !== 'pusho') {
         const secrets = await unpushedSecrets(project, opts);
         if (secrets.length) {
           const markup = { inline_keyboard: [[{ text: t('git.pushAnyway', lang), callback_data: 'gt:pushf' }, { text: t('btn.cancel', lang), callback_data: 'gt:v' }]] };
@@ -53,6 +53,15 @@ async function repoAction(st, action, lang, edit, { message = null, view } = {})
       }
       const state = await repoState(project, opts);
       if (state?.upstream && !state.ahead) return await done(th('git.nothingToPush', lang) + note);
+      // адрес отправки задан отдельно (pushurl, pushInsteadOf): вход подойдёт к любому репозиторию сервиса — спрашиваем
+      if (action !== 'pusho') {
+        const target = await pushTarget(project, opts);
+        if (target.other.length) {
+          const markup = { inline_keyboard: [[{ text: t('git.pushToOther', lang), callback_data: 'gt:pusho' }, { text: t('btn.cancel', lang), callback_data: 'gt:v' }]] };
+          log('git: отправка на другой адрес — нужно согласие:', st.userId, project);
+          return await edit({ text: th('git.pushUrlWarn', lang, { from: hCode(target.fetchUrl), to: hCode(target.other.join(' ')) }) + note, markup });
+        }
+      }
       try {
         await pushRepo(project, net);
       } catch (e) {

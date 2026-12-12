@@ -158,25 +158,45 @@ export function runGit(args, { cwd, env = gitEnv(), wrap = null, timeoutMs = 120
   });
 }
 
-const DENIED_CONFIG = (key) =>
-  ['core.sshcommand', 'core.askpass', 'gpg.program', 'core.alternaterefscommand', 'diff.external'].includes(key) ||
+// Ключи, которые заставляют git (или git-lfs) запустить программу из настроек репозитория либо подменить сервер/сертификат,
+// пока в окружении программы лежит токен входа. Значения в сообщение об ошибке не попадают.
+const DENIED_KEYS = new Set(['core.sshcommand', 'core.askpass', 'gpg.program', 'gpg.ssh.program', 'gpg.x509.program', 'gpg.openpgp.program', 'gpg.ssh.defaultkeycommand', 'core.alternaterefscommand', 'diff.external', 'lfs.standalonetransferagent']);
+// программа git-lfs, которую пишет сам «git lfs install»: любое другое значение — чужая команда
+const LFS_PROGRAM = /^git-lfs(?:\.exe)?\s/i;
+
+const DENIED_CONFIG = (key, value = '') =>
+  DENIED_KEYS.has(key) ||
   key === 'include.path' ||
   /^includeif\..*\.path$/.test(key) ||
   /^remote\..+\.(uploadpack|receivepack)$/.test(key) ||
   /^diff\..+\.(textconv|command)$/.test(key) ||
-  (/^filter\./.test(key) && !key.startsWith('filter.lfs.'));
+  /^merge\..+\.driver$/.test(key) ||
+  (/^submodule\..+\.update$/.test(key) && String(value).trim().startsWith('!')) ||
+  /^lfs\.customtransfer\./.test(key) ||
+  /^http(\..+)?\.(sslcainfo|sslcapath|curloptresolve)$/.test(key) ||
+  (/^filter\./.test(key) && (!key.startsWith('filter.lfs.') || (/^filter\.lfs\.(clean|smudge|process)$/.test(key) && !LFS_PROGRAM.test(String(value).trim()))));
 
 const isFalse = (value) => /^(false|no|off|0)$/i.test(String(value).trim());
 
+/**
+ * Проверяет настройки репозитория перед сетевой командой или записью. Читаются обе области, которые git применяет к
+ * репозиторию: общий .git/config (--local) и config.worktree (--worktree: при extensions.worktreeConfig=true лежит
+ * отдельно, а «--local --list» его не показывает). Общий и системный конфиги не смотрим: ими владеет администратор сервера.
+ */
 export async function assertPlainConfig(cwd, opts = {}) {
-  const raw = await runGit(['config', '--local', '--list', '-z'], { cwd, ...opts });
+  // git старше 2.20 не знает --worktree, но и расширения worktreeConfig у него нет: отдельного файла настроек там не бывает
+  const noWorktree = (e) => (e instanceof GitError && e.code === 129 ? '' : Promise.reject(e));
+  const lists = await Promise.all([
+    runGit(['config', '--local', '--list', '-z'], { cwd, ...opts }),
+    runGit(['config', '--worktree', '--list', '-z'], { cwd, ...opts }).catch(noWorktree),
+  ]);
   const bad = [];
-  for (const rec of raw.split('\0')) {
+  for (const rec of lists.join('\0').split('\0')) {
     if (!rec) continue;
     const cut = rec.indexOf('\n');
     const key = (cut < 0 ? rec : rec.slice(0, cut)).toLowerCase();
     const value = cut < 0 ? '' : rec.slice(cut + 1);
-    if (DENIED_CONFIG(key) || (/^http(\..+)?\.sslverify$/.test(key) && isFalse(value))) bad.push(key);
+    if (DENIED_CONFIG(key, value) || (/^http(\..+)?\.sslverify$/.test(key) && isFalse(value))) bad.push(key);
   }
   if (bad.length) throw new GitConfigError([...new Set(bad)]);
 }
@@ -260,6 +280,25 @@ export async function unpushedSecrets(cwd, opts = {}) {
     names = [];
   }
   return names.filter((n) => isSecretName(`/${n}`));
+}
+
+/** Адрес без входа (https://user:токен@хост/…) и без хвоста «.git» и «/»: для сравнения и для показа в чате. */
+export const maskUrl = (url) => String(url ?? '').trim().replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, '$1');
+const sameUrl = (a, b) => maskUrl(a).replace(/\/+$/, '').replace(/\.git$/i, '').toLowerCase() === maskUrl(b).replace(/\/+$/, '').replace(/\.git$/i, '').toLowerCase();
+
+/**
+ * Куда на самом деле уйдёт «git push origin»: туда, откуда репозиторий получают, или на другой адрес — его задают
+ * remote.origin.pushurl и url.<база>.pushInsteadOf (в настройках репозитория, где пишет и агент). Вход к серверу
+ * подходит к любому репозиторию того же сервиса, поэтому отправка на другой адрес требует согласия пользователя.
+ * Адрес в результате — без входа (maskUrl).
+ * @returns {Promise<{fetchUrl: string, pushUrls: string[], other: string[]}>} other — адреса отправки, не совпадающие с адресом получения
+ */
+export async function pushTarget(cwd, opts = {}) {
+  await assertPlainConfig(cwd, opts);
+  const lines = (s) => s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const [fetchUrl = ''] = lines(await runGit(['remote', 'get-url', 'origin'], { cwd, ...opts }));
+  const pushUrls = lines(await runGit(['remote', 'get-url', '--push', '--all', 'origin'], { cwd, ...opts }));
+  return { fetchUrl: maskUrl(fetchUrl), pushUrls: pushUrls.map(maskUrl), other: pushUrls.filter((u) => !sameUrl(u, fetchUrl)).map(maskUrl) };
 }
 
 /** Отправляет текущую ветку на сервер (и связывает её с веткой сервера). */

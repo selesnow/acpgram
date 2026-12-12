@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -205,4 +205,23 @@ test('gt:k: неудачный клон показывает ошибку и у�
     if (command === undefined) delete process.env.GIT_COMMAND;
     else process.env.GIT_COMMAND = command;
   }
+});
+
+test('gt:k: ссылка на месте папки клона не уводит репозиторий за пределы пространства', async (t) => {
+  const st = makeState();
+  const outside = join(home, 'outside-empty');
+  mkdirSync(outside, { recursive: true });
+  try {
+    symlinkSync(outside, join(root, 'alpha'), process.platform === 'win32' ? 'junction' : 'dir');
+  } catch (e) {
+    if (['EPERM', 'ENOTSUP'].includes(e.code)) return t.skip('ссылки недоступны');
+    throw e;
+  }
+  const repo = { name: 'acme/alpha', url: 'https://github.com/acme/alpha.git', private: false };
+  const key = GK.remember(st, { host: 'github', repo });
+  const h = collector();
+  await UI.onCloneCallback(st, { action: 'k', arg: key, lang: 'ru', ack: h.ack, edit: h.edit });
+  assert.equal(h.edits.length, 1, 'только сообщение о занятом месте, клонирования не было');
+  assert.match(h.edits[0].text, /уже есть/);
+  assert.deepEqual(readdirSync(outside), [], 'вне пространства ничего не появилось');
 });

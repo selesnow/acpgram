@@ -28,6 +28,42 @@ export const DEFAULT_QWEN_OPENAI_MODELS = Object.freeze([
   { id: 'o4-mini', name: 'o4-mini' },
 ]);
 
+/** Модели Qwen Code по умолчанию при входе через Anthropic API (примеры из справки Qwen Code). */
+export const DEFAULT_QWEN_ANTHROPIC_MODELS = Object.freeze([
+  { id: 'claude-sonnet-4-20250514', name: 'Claude Sonnet 4' },
+  { id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku' },
+]);
+
+/** Модели Qwen Code по умолчанию при входе через Gemini API и Vertex AI. */
+export const DEFAULT_QWEN_GEMINI_MODELS = Object.freeze([
+  { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' },
+  { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
+]);
+
+/** Адрес OpenAI-совместимого API DashScope (Alibaba Cloud) для Qwen Code. */
+export const DASHSCOPE_BASE_URL = 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1';
+
+// Типы входа Qwen Code, которые поддерживает бот (значения --auth-type и security.auth.selectedType).
+// qwen-oauth и qwen-subscription не входят: вход по подписке Qwen живёт в QWEN_HOME конкретного сотрудника.
+export const QWEN_AUTH_TYPES = Object.freeze(['openai', 'openai-responses', 'anthropic', 'gemini', 'vertex-ai']);
+
+const AUTH_PROVIDERS = {
+  openai: { bucket: 'openai', envKey: 'OPENAI_API_KEY', baseUrlVar: 'OPENAI_BASE_URL', models: DEFAULT_QWEN_MODELS },
+  'openai-responses': { bucket: 'openai-responses', envKey: 'OPENAI_API_KEY', baseUrlVar: 'OPENAI_BASE_URL', models: DEFAULT_QWEN_OPENAI_MODELS },
+  anthropic: { bucket: 'anthropic', envKey: 'ANTHROPIC_API_KEY', baseUrlVar: 'ANTHROPIC_BASE_URL', defaultBaseUrl: 'https://api.anthropic.com/v1', models: DEFAULT_QWEN_ANTHROPIC_MODELS },
+  gemini: { bucket: 'gemini', envKey: 'GEMINI_API_KEY', models: DEFAULT_QWEN_GEMINI_MODELS },
+  'vertex-ai': { bucket: 'vertex-ai', envKey: 'GOOGLE_API_KEY', models: DEFAULT_QWEN_GEMINI_MODELS },
+};
+
+/** Тип входа Qwen Code из QWEN_AUTH_TYPE; неизвестное значение — openai, как было до настройки. */
+export function qwenAuthType(env = process.env) {
+  const value = String(env?.QWEN_AUTH_TYPE ?? '').trim().toLowerCase();
+  return QWEN_AUTH_TYPES.includes(value) ? value : 'openai';
+}
+
+/** Провайдер Qwen для типа входа: секция modelProviders, переменная ключа и адрес API. */
+export const qwenAuthProvider = (authType) => AUTH_PROVIDERS[authType] ?? AUTH_PROVIDERS.openai;
+
 const sameModelIds = (list, preset) => list.length === preset.length && list.every((m, i) => m.id === preset[i].id);
 
 /**
@@ -90,14 +126,15 @@ function safeGenerationConfig(value) {
 }
 
 /**
- * Извлекает модели из modelProviders.openai настроек Qwen Code. Секреты и маршруты image/live не возвращаются.
+ * Извлекает модели из указанной секции modelProviders настроек Qwen Code (по умолчанию openai).
+ * Секреты и маршруты image/live не возвращаются.
  * @returns {{id: string, name: string, description?: string, generationConfig?: object}[]}
  */
-export function extractQwenModels(settings) {
-  const openai = settings?.modelProviders?.openai;
-  if (!Array.isArray(openai)) return [];
+export function extractQwenModels(settings, bucket = 'openai') {
+  const list = settings?.modelProviders?.[bucket];
+  if (!Array.isArray(list)) return [];
   const models = [];
-  for (const item of openai) {
+  for (const item of list) {
     const id = String(item?.id ?? '').trim();
     if (!id || item?.imageOnly === true || item?.realtimeOnly === true) continue;
     if (models.some((m) => m.id === id)) continue;
@@ -113,26 +150,27 @@ export function extractQwenModels(settings) {
 }
 
 /**
- * Настройки Qwen Code: модели одного провайдера openai, вход по ключу API (без интерактивного входа).
- * Ключа в файле нет — только имя переменной окружения (OPENAI_API_KEY); адрес задаёт бот, а не импорт.
- * @param {{models?: {id:string,name:string,description?:string,generationConfig?:object}[], baseUrl?: string, selectedModel?: string|null}} opts
+ * Настройки Qwen Code: модели одного провайдера по типу входа, ключ API без интерактивного входа.
+ * Ключа в файле нет — только имя переменной окружения (envKey); адрес задаёт бот, а не импорт.
+ * @param {{models?: {id:string,name:string,description?:string,generationConfig?:object}[], baseUrl?: string, selectedModel?: string|null, authType?: string}} opts
  */
-export function qwenSettings({ models = DEFAULT_QWEN_MODELS, baseUrl = '', selectedModel = null } = {}) {
-  const fallback = baseUrl ? DEFAULT_QWEN_MODELS : DEFAULT_QWEN_OPENAI_MODELS;
+export function qwenSettings({ models = [], baseUrl = '', selectedModel = null, authType = 'openai' } = {}) {
+  const provider = qwenAuthProvider(authType);
+  const fallback = authType === 'openai' && !baseUrl ? DEFAULT_QWEN_OPENAI_MODELS : provider.models;
   const list = (models?.length ? models : fallback).map((m) => {
     const model = { id: m.id, name: m.name || m.id };
     if (m.description) model.description = m.description;
     const generationConfig = safeGenerationConfig(m.generationConfig);
     if (generationConfig) model.generationConfig = generationConfig;
-    model.envKey = 'OPENAI_API_KEY';
+    model.envKey = provider.envKey;
     if (baseUrl) model.baseUrl = baseUrl;
     return model;
   });
   const selected = selectedModel && list.some((m) => m.id === selectedModel) ? selectedModel : list[0]?.id;
   const settings = {
     general: { enableAutoUpdate: false },
-    modelProviders: { openai: list },
-    security: { auth: { selectedType: 'openai' } },
+    modelProviders: { [provider.bucket]: list },
+    security: { auth: { selectedType: authType } },
   };
   if (selected) settings.model = { name: selected };
   return settings;
@@ -156,8 +194,8 @@ function settingsEqual(a, b) {
 }
 
 /**
- * Окружение процесса Qwen Code: каталог настроек сотрудника (с готовым settings.json), ключ API в OPENAI_API_KEY
- * и адрес API в OPENAI_BASE_URL.
+ * Окружение процесса Qwen Code: каталог настроек сотрудника (с готовым settings.json), ключ API в переменной
+ * своего типа входа и адрес API. При прокси ключей — всегда тип openai: бот подставляет адрес и токен прокси.
  *
  * Приоритет моделей: QWEN_MODELS > существующий per-user settings.json > глобальный ~/.qwen/settings.json > дефолт.
  * Это позволяет использовать уже настроенный на машине Qwen Code без ручной копии моделей.
@@ -166,30 +204,40 @@ function settingsEqual(a, b) {
 export function qwenProcessEnv(who = {}, env = process.env, base = DATA_DIR, proxy = null) {
   const home = qwenHome(who.userId, base);
   const file = join(home, 'settings.json');
-  const baseUrl = proxy?.baseUrl ?? qwenBaseUrl(env);
-  const key = proxy?.token
-    ?? (baseUrl === OPENROUTER_BASE_URL && env.OPENROUTER_API_KEY ? env.OPENROUTER_API_KEY : env.OPENAI_API_KEY || env.OPENROUTER_API_KEY);
+  const authType = proxy ? 'openai' : qwenAuthType(env);
+  const provider = qwenAuthProvider(authType);
+  const baseUrl = authType === 'openai' || authType === 'openai-responses'
+    ? authType === 'openai'
+      ? proxy?.baseUrl ?? qwenBaseUrl(env)
+      : String(env.QWEN_BASE_URL ?? '').trim()
+    : provider.baseUrlVar ? String(env[provider.baseUrlVar] ?? '').trim() || provider.defaultBaseUrl || '' : '';
+  const key = authType === 'openai'
+    ? proxy?.token ?? (baseUrl === OPENROUTER_BASE_URL && env.OPENROUTER_API_KEY ? env.OPENROUTER_API_KEY : env.OPENAI_API_KEY || env.OPENROUTER_API_KEY || env.DASHSCOPE_API_KEY)
+    : String(env[provider.envKey] ?? '').trim();
 
   const explicitModels = env.QWEN_MODELS?.trim() ? parseQwenModels(env.QWEN_MODELS) : null;
   const existing = readQwenSettingsFile(file);
   const global = explicitModels || existing ? null : readQwenSettingsFile(globalQwenSettingsPath(env));
 
-  const isOpenRouter = baseUrl === OPENROUTER_BASE_URL || proxy?.provider === 'openrouter';
-  const existingModels = existing ? extractQwenModels(existing) : [];
-  const stalePreset = (!isOpenRouter && !baseUrl && sameModelIds(existingModels, DEFAULT_QWEN_MODELS))
-    || (isOpenRouter && sameModelIds(existingModels, DEFAULT_QWEN_OPENAI_MODELS));
+  const isOpenRouter = authType === 'openai' && (baseUrl === OPENROUTER_BASE_URL || proxy?.provider === 'openrouter');
+  const existingModels = existing ? extractQwenModels(existing, provider.bucket) : [];
+  const stalePreset = authType === 'openai' && ((!isOpenRouter && !baseUrl && sameModelIds(existingModels, DEFAULT_QWEN_MODELS))
+    || (isOpenRouter && sameModelIds(existingModels, DEFAULT_QWEN_OPENAI_MODELS)));
   const models = explicitModels || (stalePreset ? [] : existingModels);
-  const seeded = models.length ? models : extractQwenModels(global);
-  const defaultPreset = isOpenRouter ? DEFAULT_QWEN_MODELS : (!baseUrl ? DEFAULT_QWEN_OPENAI_MODELS : DEFAULT_QWEN_MODELS);
+  const seeded = models.length ? models : extractQwenModels(global, provider.bucket);
+  const defaultPreset = authType === 'openai'
+    ? (isOpenRouter || baseUrl ? DEFAULT_QWEN_MODELS : DEFAULT_QWEN_OPENAI_MODELS)
+    : provider.models;
   const finalModels = seeded.length ? seeded : defaultPreset.map((m) => ({ ...m }));
   const selectedModel = String(existing?.model?.name ?? '').trim() || null;
 
-  const settings = qwenSettings({ models: finalModels, baseUrl, selectedModel });
+  const settings = qwenSettings({ models: finalModels, baseUrl, selectedModel, authType });
   if (!existing || !settingsEqual(existing, settings)) ensureQwenSettings(home, settings);
 
+  const baseUrlVar = authType === 'openai' ? 'OPENAI_BASE_URL' : provider.baseUrlVar;
   return {
     QWEN_HOME: home,
-    ...(key ? { OPENAI_API_KEY: key } : {}),
-    ...(baseUrl ? { OPENAI_BASE_URL: baseUrl } : {}),
+    ...(key ? { [provider.envKey]: key } : {}),
+    ...(baseUrl && baseUrlVar ? { [baseUrlVar]: baseUrl } : {}),
   };
 }
