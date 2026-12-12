@@ -347,7 +347,9 @@ test('личные ключи: Gemini, Copilot и Qwen получают толь
   const user = 5301;
   ctx.db.upsertUser({ user_id: user, username: 'keyed', first_name: 'Keyed', level: 'normal', added_by: ADMIN });
   ctx.db.setUserEngines(user, ['qwen', 'copilot']);
-  const secrets = (env) => Object.values(env).filter((v) => /admin/.test(String(v)));
+  // сравниваем с известными ключами и токенами администратора, а не с подстрокой: на CI имя учётной записи (runneradmin) попадает в пути
+  const adminValues = new Set(Object.entries(ADMIN_SECRETS).filter(([name]) => /KEY|TOKEN/.test(name)).map(([, value]) => value));
+  const secrets = (env) => Object.values(env).filter((v) => adminValues.has(String(v)));
 
   ctx.db.saveEngineKey(user, 'gemini', 'GEMINI_API_KEY', 'AIza-personal-gemini-0001');
   ctx.db.saveEngineKey(user, 'gemini', 'EVIL_VAR', 'x');
