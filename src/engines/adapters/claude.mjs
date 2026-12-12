@@ -1,6 +1,6 @@
 import { defineEngine, envMode } from '../contract.mjs';
 import { claudeCloud, hasClaudeLogin, hasEnv } from '../helpers/auth.mjs';
-import { ensurePersonalDir, personalDir, removePersonalFiles } from '../helpers/personal.mjs';
+import { ensurePersonalDir, personalDir, removePersonalDir, removePersonalFiles } from '../helpers/personal.mjs';
 
 /** Каталог настроек и входа Claude Code сотрудника (CLAUDE_CONFIG_DIR). */
 const claudeConfigEnv = (who) => ({ CLAUDE_CONFIG_DIR: ensurePersonalDir(who?.userId, '.claude') });
@@ -57,14 +57,16 @@ export default defineEngine({
   },
   // Личный вход: у сотрудника свой CLAUDE_CONFIG_DIR, вход `claude auth login` сохраняет сам Claude Code
   // (подписка Pro/Max/Team сотрудника, его лимиты и тариф). Бот токен не видит и не хранит.
+  // личный CLAUDE_CONFIG_DIR в песочнице: иначе .claude.json лёг бы в HOME, а не в личный каталог (его удаляет отзыв)
+  sandboxHomeEnv: ['CLAUDE_CONFIG_DIR'],
   personal: {
     env: claudeConfigEnv,
     status: (who) => (hasClaudeLogin({ CLAUDE_CONFIG_DIR: personalDir(who?.userId, '.claude') }) ? 'login' : 'unknown'),
     login: { command: ['--cli', 'auth', 'login', '--claudeai'], env: claudeConfigEnv, prompt: true },
     // «Выйти» убирает только данные входа: история и настройки Claude Code (.claude.json) остаются у сотрудника
     logout: (who) => removePersonalFiles(personalDir(who?.userId, '.claude'), ['.credentials.json']),
-    // доступ отозван: личный вход и состояние Claude Code удаляются вместе
-    wipe: (who) => removePersonalFiles(personalDir(who?.userId, '.claude'), ['.credentials.json', '.claude.json']),
+    // доступ отозван: личный каталог Claude Code удаляется целиком (вход, настройки, история и проекты)
+    wipe: (who) => removePersonalDir(who?.userId, '.claude'),
   },
   // В песочнице HOME сотрудника — data/homes/<id>, и `~/.claude` совпадает с его личным CLAUDE_CONFIG_DIR.
   configDirs: ['.claude'],

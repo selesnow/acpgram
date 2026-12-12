@@ -47,3 +47,37 @@ test('agyHasLogin: отметка входа бота или state.json CLI', ()
   assert.equal(agyHasLogin(8, base), true);
   assert.equal(agyHasLogin(9, base), false, 'вход одного сотрудника не виден другому');
 });
+
+test('ensureAgyDirs: на личном входе убирается перенесённый modelProvider, но свой выбор сотрудника сохраняется', () => {
+  const globalSettings = join(globalHome, '.gemini', 'antigravity-cli');
+  mkdirSync(globalSettings, { recursive: true });
+  writeFileSync(join(globalSettings, 'settings.json'), JSON.stringify({ modelProvider: 'gemini' }));
+
+  // 1) Был общий режим → перенесли modelProvider → перешли на личный вход: файл удаляется целиком
+  ensureAgyDirs({ userId: 10 }, base, globalHome);
+  const s10 = join(agyAppDir(10, base), 'settings.json');
+  assert.equal(existsSync(s10), true);
+  ensureAgyDirs({ userId: 10, auth: { mode: 'personal' } }, base, globalHome);
+  assert.equal(existsSync(s10), false, 'пустой settings.json после удаления перенесённого modelProvider убран');
+
+  // 2) Если в settings.json есть другие настройки сотрудника — убирается только перенесённый modelProvider
+  ensureAgyDirs({ userId: 11 }, base, globalHome);
+  const s11 = join(agyAppDir(11, base), 'settings.json');
+  writeFileSync(s11, JSON.stringify({ modelProvider: 'gemini', theme: 'dark' }));
+  ensureAgyDirs({ userId: 11, auth: { mode: 'personal' } }, base, globalHome);
+  assert.deepEqual(JSON.parse(readFileSync(s11, 'utf8')), { theme: 'dark' });
+
+  // 3) Если сотрудник сам поменял modelProvider — на личном входе его выбор не трогается
+  ensureAgyDirs({ userId: 12 }, base, globalHome);
+  const s12 = join(agyAppDir(12, base), 'settings.json');
+  writeFileSync(s12, JSON.stringify({ modelProvider: 'custom' }));
+  ensureAgyDirs({ userId: 12, auth: { mode: 'personal' } }, base, globalHome);
+  assert.deepEqual(JSON.parse(readFileSync(s12, 'utf8')), { modelProvider: 'custom' });
+
+  // 4) Если settings.json создан самим сотрудником (без переноса) — не трогается
+  mkdirSync(agyAppDir(13, base), { recursive: true });
+  const s13 = join(agyAppDir(13, base), 'settings.json');
+  writeFileSync(s13, JSON.stringify({ modelProvider: 'gemini' }));
+  ensureAgyDirs({ userId: 13, auth: { mode: 'personal' } }, base, globalHome);
+  assert.deepEqual(JSON.parse(readFileSync(s13, 'utf8')), { modelProvider: 'gemini' });
+});

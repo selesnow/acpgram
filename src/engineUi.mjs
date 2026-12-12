@@ -2,7 +2,7 @@
 import { langOf, log, say } from './ctx.mjs';
 import { canUseEngine, grantedEngines, userEngines } from './access.mjs';
 import { proxyEnabled, proxyUnsupportedEngineIds } from './apiKeyProxy.mjs';
-import { authMode, isPersonal, personalNeedsLogin, personalStatus, supportsPersonal } from './engineAuth.mjs';
+import { authMode, isPersonal, needLoginKey, personalNeedsLogin, personalStatus, supportsPersonal } from './engineAuth.mjs';
 import { DEFAULT_ENGINE, ENGINES, engineVersionState, isAvailable, needsLogin } from './engines.mjs';
 import { t } from './i18n.mjs';
 import { endAgent, engineOf, isAdmin, saveEngine } from './state.mjs';
@@ -73,7 +73,7 @@ function switchEngine(st, id) {
   // не блокируем выбор: только предупреждаем, что движок не авторизован или работает на непроверенной версии
   const versionWarn = engineVersionState(id);
   const warns = [
-    loginNeeded(st.userId, e) ? `\n\n${th(isPersonal(st.userId, e) ? 'auth.needLoginShort' : 'eng.needLogin', lang, { engine: e.label })}` : '',
+    loginNeeded(st.userId, e) ? `\n\n${th(isPersonal(st.userId, e) ? needLoginKey(e, true) : 'eng.needLogin', lang, { engine: e.label })}` : '',
     versionWarn?.level === 'warn' ? `\n\n${th('engine.versionWarn', lang, { list: versionItemText(lang, e, versionWarn) })}` : '',
   ];
   const warn = hRaw(warns.filter(Boolean).join(''));

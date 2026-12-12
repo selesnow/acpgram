@@ -4,9 +4,10 @@
 // а в plan запрещены только правки (bash остаётся) — поэтому конфиг передаётся всегда, на любом уровне.
 // deny — инструмент вообще не доступен модели; ask — запрос разрешения кнопками в Telegram.
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { DATA_DIR } from '../../app.mjs';
 import { nonEmptyFile } from './auth.mjs';
 
@@ -166,9 +167,66 @@ export function opencodePersonalEnv(who = {}, base = DATA_DIR) {
 /** Отметка «вход из бота выполнен» у сотрудника: рядом с данными его OpenCode (выход удаляет её вместе с ними). */
 export const opencodePersonalMarker = (userId, base = DATA_DIR) => join(opencodePersonalDirs(userId, base).XDG_DATA_HOME, 'opencode', 'acpgram-login.ok');
 
-/** Есть ли у сотрудника сохранённый вход OpenCode (auth.json или отметка бота). */
-export const opencodePersonalHasLogin = (userId, base = DATA_DIR) =>
-  nonEmptyFile(opencodeAuthPath(opencodePersonalDirs(userId, base))) || existsSync(opencodePersonalMarker(userId, base));
+/**
+ * Таблицы входа в базе OpenCode 2.x (`opencode.db`): ключи и токены интеграций (`credential`) и учётные записи
+ * OpenCode. `account_state` ссылается на `account`, поэтому идёт первой. Остальные таблицы (сессии) не трогаем.
+ */
+const OPENCODE_AUTH_TABLES = ['account_state', 'credential', 'account', 'control_account'];
+
+/** База OpenCode в каталоге данных (XDG_DATA_HOME). */
+export const opencodeDbPath = (dataHome) => join(dataHome, 'opencode', 'opencode.db');
+
+/** Существующие таблицы входа в открытой базе OpenCode: схема может отличаться между версиями CLI. */
+const authTables = (db) => {
+  const have = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => String(row.name)));
+  return OPENCODE_AUTH_TABLES.filter((name) => have.has(name));
+};
+
+/**
+ * Удаляет вход из базы OpenCode сотрудника, сохраняя сессии. `opencode auth logout` без терминала требует ID записи и
+ * работает через службу OpenCode, поэтому строки входа удаляются напрямую. Процессы движка закрыты до вызова.
+ * @returns {number} сколько записей удалено
+ */
+export function opencodeClearDbAuth(dataHome) {
+  const file = opencodeDbPath(dataHome);
+  if (!existsSync(file)) return 0;
+  const db = new DatabaseSync(file);
+  try {
+    let removed = 0;
+    for (const name of authTables(db)) removed += Number(db.prepare(`DELETE FROM "${name}"`).run().changes);
+    return removed;
+  } finally {
+    db.close();
+  }
+}
+
+/** Есть ли вход в базе OpenCode (ключ интеграции или учётная запись). Ошибка чтения — входа не видно. */
+export function opencodeDbHasAuth(dataHome) {
+  const file = opencodeDbPath(dataHome);
+  if (!existsSync(file)) return false;
+  let db;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    return authTables(db).some((name) => name !== 'account_state' && Number(db.prepare(`SELECT COUNT(*) AS n FROM "${name}"`).get()?.n) > 0);
+  } catch {
+    return false;
+  } finally {
+    db?.close();
+  }
+}
+
+/** Есть ли у сотрудника сохранённый вход OpenCode (auth.json, вход в opencode.db или отметка бота). */
+export const opencodePersonalHasLogin = (userId, base = DATA_DIR) => {
+  const dirs = opencodePersonalDirs(userId, base);
+  return nonEmptyFile(opencodeAuthPath(dirs)) || existsSync(opencodePersonalMarker(userId, base)) || opencodeDbHasAuth(dirs.XDG_DATA_HOME);
+};
+
+/** «Выйти» в OpenCode сотрудника: вход из opencode.db, auth.json (OpenCode 1.x) и отметка бота; сессии остаются. */
+export function opencodePersonalLogout(userId, base = DATA_DIR) {
+  const dataHome = opencodePersonalDirs(userId, base).XDG_DATA_HOME;
+  opencodeClearDbAuth(dataHome);
+  for (const name of ['opencode/auth.json', 'opencode/acpgram-login.ok']) rmSync(join(dataHome, name), { force: true, maxRetries: 5, retryDelay: 100 });
+}
 
 /** Отпечаток входа для обновления каталога моделей после `/login` (время отметки; 'none' — входа не было). */
 export function opencodeLoginSig(base = DATA_DIR) {

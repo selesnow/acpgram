@@ -138,6 +138,8 @@ const SANDBOX_ENV_EXACT = new Set([
   // переменные движков (QWEN_HOME, GROK_HOME, QWEN_BASE_URL…) — из метаданных адаптеров
   ...Object.values(ENGINES).flatMap((engine) => engine.sandboxEnv ?? []),
 ]);
+// каталоги движков (личный вход): только внутри домашней папки песочницы — путь вне её агенту всё равно недоступен
+const SANDBOX_HOME_ENV = new Set(Object.values(ENGINES).flatMap((engine) => engine.sandboxHomeEnv ?? []).map((name) => name.toUpperCase()));
 const SANDBOX_ENV_MATCH = /^(LANG(UAGE)?|LC_|TERM|TZ|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE)/i;
 // переменные входа движков (authEnv): на вход сюда приходит окружение, уже отфильтрованное для своего движка (agentEnv)
 const SANDBOX_AUTH_ENV = envMatcher(Object.values(ENGINES).flatMap((engine) => engine.authEnv ?? []));
@@ -151,6 +153,10 @@ export function sandboxEnv(env, { home, nodeDir = dirname(process.execPath) } = 
   for (const [k, v] of Object.entries(env)) {
     const key = k.toUpperCase();
     if (HOST_ONLY_ENV.test(k)) continue;
+    if (SANDBOX_HOME_ENV.has(key)) {
+      if (home && v && isWithin(String(v), home)) out[k] = v;
+      continue;
+    }
     if (!(SANDBOX_ENV_EXACT.has(key) || SANDBOX_ENV_MATCH.test(k) || SANDBOX_GIT_ENV.test(k) || pass.has(key) || PROVIDER_KEYS.has(key) || SANDBOX_AUTH_ENV(key))) continue;
     out[k] = v;
   }

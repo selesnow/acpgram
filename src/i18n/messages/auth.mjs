@@ -52,6 +52,26 @@ export const messages_auth = {
     ru: '🔑 {engine}: пришлите свой ключ ({name}) одним сообщением. Бот сразу удалит ваше сообщение и будет использовать ключ только для ваших запросов — ключи администратора вам не передаются. Ключ должен быть вашим: расход идёт на вашу учётную запись.',
     uk: '🔑 {engine}: надішліть свій ключ ({name}) одним повідомленням. Бот одразу видалить ваше повідомлення й використовуватиме ключ лише для ваших запитів — ключі адміністратора вам не передаються. Ключ має бути вашим: витрати йдуть на ваш обліковий запис.',
   },
+  'auth.needKey': {
+    en: '🔑 {engine}: your own API key is not set yet. Send it with /login, then send the request again.',
+    ru: '🔑 {engine}: ваш личный ключ API ещё не задан. Пришлите его через /login и отправьте запрос ещё раз.',
+    uk: '🔑 {engine}: ваш особистий ключ API ще не задано. Надішліть його через /login і надішліть запит ще раз.',
+  },
+  'auth.needKeyShort': {
+    en: '⚠️ {engine}: send your own API key first: /login',
+    ru: '⚠️ {engine}: сначала пришлите свой ключ API: /login',
+    uk: '⚠️ {engine}: спершу надішліть свій ключ API: /login',
+  },
+  'login.keyWaitOff': {
+    en: 'This does not look like a key, so the bot stopped waiting for the {engine} key and handled the message as usual. To set the key, open /login again.',
+    ru: 'Это не похоже на ключ, поэтому бот перестал ждать ключ {engine} и обработал сообщение как обычное. Чтобы задать ключ, снова откройте /login.',
+    uk: 'Це не схоже на ключ, тому бот перестав чекати ключ {engine} й обробив повідомлення як звичайне. Щоб задати ключ, знову відкрийте /login.',
+  },
+  'login.keyPrefix': {
+    en: 'The bot deleted the message, but this does not look like {name}: such a key starts with {prefix}. Check it and send it again.',
+    ru: 'Бот удалил сообщение, но это не похоже на {name}: такой ключ начинается с {prefix}. Проверьте его и пришлите ещё раз.',
+    uk: 'Бот видалив повідомлення, але це не схоже на {name}: такий ключ починається з {prefix}. Перевірте його й надішліть ще раз.',
+  },
   'login.keyBad': {
     en: 'That does not look like a key: send it as one message without spaces (10–400 characters).',
     ru: 'Не похоже на ключ: пришлите его одним сообщением без пробелов (10–400 символов).',

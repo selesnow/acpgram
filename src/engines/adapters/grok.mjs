@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { i18nError } from '../../i18n.mjs';
 import { defineEngine } from '../contract.mjs';
 import { grokAuthSource, grokHome, grokLaunch, grokProcessEnv } from '../helpers/grok.mjs';
-import { removePersonalFiles } from '../helpers/personal.mjs';
+import { removePersonalDir, removePersonalFiles } from '../helpers/personal.mjs';
 
 /** Вход Grok через grok.com: у каждого сотрудника свой GROK_HOME, вход пишет в него сам CLI. */
 const grokLogin = {
@@ -131,6 +131,8 @@ export default defineEngine({
     status: (who) => (existsSync(join(grokHome(who?.userId), 'auth.json')) ? 'login' : 'unknown'),
     login: grokLogin,
     logout: (who) => removePersonalFiles(grokHome(who?.userId), ['auth.json']),
+    // доступ отозван: каталог Grok сотрудника (GROK_HOME) удаляется целиком — вход, сессии и история
+    wipe: (who) => removePersonalDir(who?.userId, '.grok'),
   },
   authNoteKey: 'final.grokAuth',
   chatNoteKey: 'grok.note',

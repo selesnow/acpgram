@@ -13,7 +13,7 @@ process.env.ALLOWED_USER_ID = '42';
 process.env.ACPGRAM_TEST_PROBE_CMD = process.execPath;
 
 const { db } = await import('../src/ctx.mjs');
-const { getCatalog, killProbes, probeCatalog, refreshCatalogs } = await import('../src/access.mjs');
+const { authEpoch, bumpAuthEpoch, getCatalog, killProbes, probeCatalog, refreshCatalogs } = await import('../src/access.mjs');
 const { ENGINES, needsLogin, setAvailability, setNeedsLogin } = await import('../src/engines.mjs');
 
 function fakeEngine(id) {
@@ -121,6 +121,30 @@ test('killProbes: завершает зависший зонд и разблок
     const err = await pending;
     assert.ok(err instanceof Error);
     assert.equal(needsLogin('codex'), false);
+  } finally {
+    killProbes();
+    if (pending) await pending.catch(() => {});
+  }
+});
+
+test('probeCatalog: смена входа сотрудника отменяет запрос под его личным входом без паузы повтора и без сохранения', async () => {
+  const user = 77;
+  db.upsertUser({ user_id: user, username: 'probe', first_name: 'Probe', level: 'normal', added_by: 42 });
+  const engine = fakeEngine('codex');
+  const logPath = setScenario('hang', 'personal-hang');
+  let pending;
+  try {
+    pending = probeCatalog(engine, 5000, { userId: user }).then(() => null, (e) => e);
+    await waitFor(() => messages(logPath).some((m) => m.method === 'session/new'));
+    const before = authEpoch(user, 'codex');
+    bumpAuthEpoch(user, 'codex'); // сотрудник вышел или администратор сменил режим
+    assert.equal(authEpoch(user, 'codex'), before + 1);
+    const err = await pending;
+    assert.equal(err?.name, 'ProbeStale', 'агент закрыт сразу, запрос отменён');
+    assert.equal(db.getSetting(`catalog:codex:u${user}`), null, 'устаревший список не сохраняется');
+    // отмена — не сбой движка: следующий запрос идёт сразу, без паузы повтора
+    setScenario('ok', 'personal-ok');
+    await probeCatalog(engine, 5000, { userId: user });
   } finally {
     killProbes();
     if (pending) await pending.catch(() => {});

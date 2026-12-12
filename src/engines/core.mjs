@@ -383,14 +383,26 @@ export function stripProviderKeys(env) {
   return out;
 }
 
-/** Убирает из окружения всё, что даёт вход «от имени администратора»: ключи провайдеров, apiKeys и authEnv движка. */
+/**
+ * Настройки входа администратора, которые не похожи на секрет по имени, но ведут к его учётной записи или шлюзу:
+ * адреса API (личный ключ сотрудника не должен уходить на шлюз администратора), файлы и профили облачных учётных
+ * записей (сервисный аккаунт Google, профиль AWS), конфигурация провайдеров Copilot (BYOK-ключи администратора).
+ */
+const PERSONAL_DROP_ENV = /(?:^|_)BASE_URL$|_API_BASE$|^GOOGLE_APPLICATION_CREDENTIALS$|^GOOGLE_CLOUD_|^GOOGLE_GENAI_|^CLOUDSDK_|^AWS_|^AZURE_|^COPILOT_PROVIDER|^ANTHROPIC_|^OPENAI_|^OPENROUTER_|^DASHSCOPE_|^XAI_|^QWEN_(?:MODELS|SETTINGS_FILE|AUTH_TYPE)$/;
+
+/**
+ * Убирает из окружения всё, что даёт вход «от имени администратора»: ключи провайдеров, apiKeys и authEnv всех
+ * движков (а не только своего — переменные входа соседнего движка тоже принадлежат администратору) и настройки входа
+ * по PERSONAL_DROP_ENV. Нужное сотруднику движок возвращает следом через personal.env и его личные ключи.
+ */
 export function stripSharedAuth(engine, env) {
-  const authOwn = envMatcher(engine.authEnv);
-  const own = new Set((engine.apiKeys ?? []).map((k) => k.toUpperCase()));
+  const adapters = [engine, ...Object.values(ENGINES)];
+  const authAny = envMatcher(adapters.flatMap((e) => e.authEnv ?? []));
+  const own = new Set(adapters.flatMap((e) => e.apiKeys ?? []).map((k) => k.toUpperCase()));
   const out = {};
   for (const [name, value] of Object.entries(env ?? {})) {
     const key = name.toUpperCase();
-    if (PROVIDER_KEYS.has(key) || own.has(key) || authOwn(key)) continue;
+    if (PROVIDER_KEYS.has(key) || own.has(key) || authAny(key) || PERSONAL_DROP_ENV.test(key)) continue;
     out[name] = value;
   }
   return out;

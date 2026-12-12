@@ -156,6 +156,8 @@ function validatePersonal(id, value) {
     if (!Array.isArray(value.keys) || !value.keys.length) fail(id, 'personal.keys', 'ожидается непустой массив { name }');
     for (const key of value.keys) {
       if (!isObject(key) || typeof key.name !== 'string' || !ENV_NAME.test(key.name)) fail(id, 'personal.keys', 'элемент — объект с именем переменной окружения в name');
+      // prefix — известные начала ключа: сообщение не того вида бот не сохранит как ключ
+      if (key.prefix !== undefined && (!Array.isArray(key.prefix) || !key.prefix.length || !key.prefix.every(isFilledString))) fail(id, 'personal.keys', 'prefix — непустой массив строк');
     }
   }
   if (value.login === undefined && value.keys === undefined) fail(id, 'personal.login', 'нужен способ входа { acp | command } или личные ключи keys');
@@ -166,7 +168,9 @@ function validatePersonal(id, value) {
 }
 
 function validateLists(id, spec) {
-  for (const field of ['configDirs', 'configFiles', 'sandboxEnv', 'hiddenEnv', 'agentCommands']) {
+  // sandboxHomeEnv — переменные-каталоги движка, которые проходят в песочницу, только если указывают внутрь домашней
+  // папки сотрудника в песочнице (личный каталог входа); каталог администратора туда не попадает
+  for (const field of ['configDirs', 'configFiles', 'sandboxEnv', 'sandboxHomeEnv', 'hiddenEnv', 'agentCommands']) {
     if (spec[field] !== undefined) stringArray(id, field, spec[field]);
   }
   if (spec.hiddenEnv !== undefined) {

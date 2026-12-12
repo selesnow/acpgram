@@ -3,7 +3,7 @@
 // /model <запрос> — поиск модели по названию (при большом каталоге, как у OpenCode, — самый быстрый путь).
 import { allowedModels, catalogSig, catalogStaleReason, effectiveSelection, getCatalog, modelRestriction, probeCatalog, pushRecentModel, recentModels, saveChoice } from './access.mjs';
 import { langOf, log, say } from './ctx.mjs';
-import { isPersonal, personalNeedsLogin } from './engineAuth.mjs';
+import { isPersonal, needLoginKey, personalNeedsLogin } from './engineAuth.mjs';
 import { engineVersion, isAuthError } from './engines.mjs';
 import { t } from './i18n.mjs';
 import { engineOf } from './state.mjs';
@@ -88,7 +88,7 @@ export async function handleModel(st, query = '', { classic = false } = {}) {
   // иначе сотрудник увидел бы пустой список или «Авто», которое недоступно при ограничении
   if (modelRestriction(st.userId, engine.id) && !allowedModels(st.userId, engine.id).length) return say(st.to, t('access.noModels', lang, { engine: engine.label }));
   // личный вход ещё не выполнен: списка моделей нет, пока сотрудник не войдёт (/login)
-  if (personalNeedsLogin(st.userId, engine) && !getCatalog(engine.id, st.userId)) return say(st.to, t('auth.needLogin', lang, { engine: engine.label }));
+  if (personalNeedsLogin(st.userId, engine) && !getCatalog(engine.id, st.userId)) return say(st.to, t(needLoginKey(engine), lang, { engine: engine.label }));
   const catalog = await catalogOf(engine, lang, st.to, isPersonal(st.userId, engine) ? st.userId : null);
   if (!catalog) return say(st.to, t('model.loading', lang, { engine: engine.label }));
   const q = String(query ?? '').trim();

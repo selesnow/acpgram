@@ -116,6 +116,17 @@ test('sandboxEnv: своя домашняя папка, без переменн�
   assert.equal(S.sandboxEnv({ PATH: '/node/bin' }, { home: '/h', nodeDir: '/node/bin' }).PATH, '/node/bin', 'без повтора');
 });
 
+test('sandboxEnv: личные каталоги движков (sandboxHomeEnv) проходят, только если лежат в домашней папке песочницы', () => {
+  const home = join(tmpdir(), 'acpgram-sbx-home', '5');
+  const env = S.sandboxEnv({
+    PATH: '/node/bin',
+    GEMINI_CLI_HOME: join(home, 'gemini-home'),
+    CLAUDE_CONFIG_DIR: join(tmpdir(), 'admin', '.claude'),
+  }, { home, nodeDir: '/node/bin' });
+  assert.equal(env.GEMINI_CLI_HOME, join(home, 'gemini-home'), 'личный каталог Gemini сотрудника');
+  assert.equal(env.CLAUDE_CONFIG_DIR, undefined, 'каталог администратора вне песочницы не передаётся');
+});
+
 test('sandboxEnv: адреса локального прокси ключей доходят в песочницу', () => {
   const env = S.sandboxEnv({
     PATH: '/node/bin',

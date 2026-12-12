@@ -1,1 +1,3 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
+- [low] **Покращення особистого входу (`/login`):** посилено ізоляцію оточення всіх рушіїв, особистий вхід і повний вихід в OpenCode, безпечне введення ключа (команди та звичайні повідомлення більше не перехоплюються як ключ) і один активний вхід на користувача.
+- [skip] Передача особистих каталогів Claude і Gemini у пісочниці, очищення перенесеного `modelProvider` в Antigravity при переході на особистий вхід та повне очищення при відкликанні доступу.

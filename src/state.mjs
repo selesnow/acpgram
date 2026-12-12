@@ -5,8 +5,8 @@ import { positiveEnv } from './app.mjs';
 import { availableCommandNames, setSyncKill, syncKillEnabled } from './acp.mjs';
 import { proxySession, revokeProxyToken } from './apiKeyProxy.mjs';
 import { grokError, t } from './i18n.mjs';
-import { canUseEngine, modelAllowed, parseJson } from './access.mjs';
-import { authWho, personalNeedsLogin } from './engineAuth.mjs';
+import { bumpAuthEpoch, canUseEngine, modelAllowed, parseJson } from './access.mjs';
+import { authWho, needLoginKey, personalNeedsLogin } from './engineAuth.mjs';
 import { actualModelFromUpdate, DEFAULT_ENGINE, ENGINES, createAgent, engineCommand, engineMode, getEngine, modeAllowed, resolveEngine } from './engines.mjs';
 import { CASE_INSENSITIVE_FS, HOME, ROOT, USER_WORKSPACES, insideRoot, isPersonalRoot, isWithin, myRootLabel, prefOfUser, pushRecent, rootModeOf, rootRel, samePath, showPath, userRoot } from './projects.mjs';
 import { SANDBOX, agentSandbox } from './sandbox.mjs';
@@ -335,6 +335,7 @@ export function applyRootChange(userId) {
  * начатый вход в этот движок отменяется: он завершился бы уже после смены режима или отзыва.
  */
 export function applyAuthChange(userId, engineId, { sync = false, reason = 'auth' } = {}) {
+  bumpAuthEpoch(userId, engineId); // идущий запрос списка моделей под прежним входом устарел
   const wasSync = syncKillEnabled();
   if (sync) setSyncKill(true);
   try {
@@ -365,12 +366,18 @@ function dropLogin(st, userId) {
 
 /**
  * Закрывает все диалоги сотрудника (отзыв доступа). sync — успеть завершить процессы до удаления личных данных.
+ * Начатый вход (процесс CLI, ожидание кода или ключа) отменяется во всех темах: иначе CLI записал бы вход обратно
+ * в удалённый каталог, а сотрудник без доступа получил бы «вход выполнен».
  */
 export function stopAllUserSessions(userId, reason, { sync = false } = {}) {
+  bumpAuthEpoch(userId);
   const wasSync = syncKillEnabled();
   if (sync) setSyncKill(true);
   try {
-    for (const st of statesOf(userId)) stopUser(st, reason);
+    for (const st of statesOf(userId)) {
+      dropLogin(st, userId);
+      stopUser(st, reason);
+    }
   } finally {
     if (sync) setSyncKill(wasSync);
   }
@@ -519,7 +526,7 @@ async function startAgent(st, options = /** @type {{resume?: string}} */ ({})) {
   const auth = authWho(st.userId, engine);
   if (personalNeedsLogin(st.userId, engine)) {
     log('вход в движок не выполнен (личный режим) — агент не запущен | пользователь', st.userId, '| движок', engine.id);
-    throw new ProjectError(t('auth.needLogin', langOf(st.userId), { engine: engine.label }));
+    throw new ProjectError(t(needLoginKey(engine), langOf(st.userId), { engine: engine.label }));
   }
   let proxy;
   try {

@@ -1,9 +1,12 @@
 import { defineEngine, envMode } from '../contract.mjs';
 import { nonEmptyFile } from '../helpers/auth.mjs';
-import { opencodeAuthPath, opencodeAuthSig, opencodeConfig, opencodeGoogleKey, opencodeHasLogin, opencodeKeysToAsk, opencodeLoginMarker, opencodeLoginSig, opencodeModelsPath, opencodePersonalDirs, opencodePersonalEnv, opencodePersonalHasLogin, opencodePersonalMarker, parseOpencodeModels, parseOpencodeModelsJson } from '../helpers/opencode.mjs';
+import { opencodeAuthPath, opencodeAuthSig, opencodeConfig, opencodeGoogleKey, opencodeHasLogin, opencodeKeysToAsk, opencodeLoginMarker, opencodeLoginSig, opencodeModelsPath, opencodePersonalDirs, opencodePersonalEnv, opencodePersonalHasLogin, opencodePersonalLogout, opencodePersonalMarker, parseOpencodeModels, parseOpencodeModelsJson } from '../helpers/opencode.mjs';
 import { removePersonalFiles } from '../helpers/personal.mjs';
 
 const OPENCODE_LOGIN = ['auth', 'login', 'github-copilot', '--method', 'device', '--answer', 'deploymentType=github.com'];
+// Личный вход — своим сервером OpenCode (`--standalone`): без него команда идёт в общую фоновую службу OpenCode,
+// которая работает с каталогами её владельца (или занимает порт для всех) — вход сотрудника туда не попадёт.
+const OPENCODE_PERSONAL_LOGIN = [...OPENCODE_LOGIN, '--standalone'];
 
 export default defineEngine({
   id: 'opencode',
@@ -42,9 +45,9 @@ export default defineEngine({
     env: (who) => opencodePersonalEnv(who),
     status: (who) => (opencodePersonalHasLogin(who?.userId) ? 'login' : 'unknown'),
     loginRequired: false,
-    login: { command: OPENCODE_LOGIN, env: (who) => opencodePersonalEnv(who), marker: (who) => opencodePersonalMarker(who?.userId) },
-    // «Выйти» убирает только вход (auth.json и отметку бота): сессии, логи и кэш OpenCode остаются у сотрудника
-    logout: (who) => removePersonalFiles(opencodePersonalDirs(who?.userId).XDG_DATA_HOME, ['opencode/auth.json', 'opencode/acpgram-login.ok']),
+    login: { command: OPENCODE_PERSONAL_LOGIN, env: (who) => opencodePersonalEnv(who), marker: (who) => opencodePersonalMarker(who?.userId) },
+    // «Выйти» убирает только вход (записи входа в opencode.db, auth.json и отметку бота): сессии, логи и кэш остаются
+    logout: (who) => opencodePersonalLogout(who?.userId),
     // доступ отозван: каталог данных OpenCode сотрудника удаляется целиком
     wipe: (who) => removePersonalFiles(opencodePersonalDirs(who?.userId).XDG_DATA_HOME, ['opencode']),
   },

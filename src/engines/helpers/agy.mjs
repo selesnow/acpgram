@@ -3,7 +3,7 @@
 // каждому сотруднику свой `.gemini` и свой каталог приложения, поэтому Google-вход у всех раздельный, а бот не хранит
 // токенов: их пишет сам CLI. Из настроек бота переносится только `modelProvider`, чтобы вход по ключу Gemini работал
 // как раньше (SECRET_KEYS и прочие настройки не копируются).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DATA_DIR } from '../../app.mjs';
@@ -22,6 +22,7 @@ export const agyHasLogin = (userId, base = DATA_DIR) =>
   existsSync(agyLoginMarker(userId, base)) || existsSync(join(agyGeminiDir(userId, base), 'antigravity', 'state.json'));
 
 const SETTINGS_KEYS = ['modelProvider'];
+const seededMarker = (target) => `${target}.acpgram-seeded`;
 
 /** Переносит безопасные настройки CLI в каталог сотрудника, если своих ещё нет. */
 function seedSettings(target, source) {
@@ -33,15 +34,48 @@ function seedSettings(target, source) {
     for (const key of SETTINGS_KEYS) if (parsed[key] !== undefined) copy[key] = parsed[key];
     if (!Object.keys(copy).length) return;
     writeFileSync(target, `${JSON.stringify(copy, null, 2)}\n`, { mode: 0o600 });
+    writeFileSync(seededMarker(target), `${JSON.stringify(copy)}\n`, { mode: 0o600 });
   } catch {
     /* чужие настройки не обязательны: без них Antigravity просто спросит вход */
   }
 }
 
 /**
+ * Убирает из `settings.json` значения, перенесённые от администратора, при переходе на личный вход.
+ * Собственные настройки сотрудника (и изменённый им самим `modelProvider`) не трогаются.
+ */
+function stripSeededSettings(target) {
+  const marker = seededMarker(target);
+  if (!existsSync(marker)) return;
+  try {
+    const seeded = JSON.parse(readFileSync(marker, 'utf8'));
+    if (existsSync(target) && seeded && typeof seeded === 'object' && !Array.isArray(seeded)) {
+      const parsed = JSON.parse(readFileSync(target, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        let changed = false;
+        for (const key of SETTINGS_KEYS) {
+          if (seeded[key] !== undefined && parsed[key] === seeded[key]) {
+            delete parsed[key];
+            changed = true;
+          }
+        }
+        if (changed) {
+          if (Object.keys(parsed).length) writeFileSync(target, `${JSON.stringify(parsed, null, 2)}\n`, { mode: 0o600 });
+          else rmSync(target, { force: true });
+        }
+      }
+    }
+  } catch {
+    /* повреждённый JSON не мешает запуску */
+  }
+  rmSync(marker, { force: true });
+}
+
+/**
  * Создаёт каталоги сотрудника (вход, настройки, сессии) и при первом запуске переносит `modelProvider`.
- * На личном входе (who.auth.mode === 'personal') настройки администратора не переносятся: `modelProvider: gemini`
- * заставил бы Antigravity искать ключ Gemini API, которого у сотрудника нет, а не входить под его учётной записью.
+ * На личном входе (who.auth.mode === 'personal') настройки администратора не переносятся, а перенесённый ранее
+ * `modelProvider` удаляется: `modelProvider: gemini` заставил бы Antigravity искать ключ Gemini API, которого у
+ * сотрудника нет, а не входить под его учётной записью.
  * @returns {{geminiDir: string, appDir: string}}
  */
 export function ensureAgyDirs(who = {}, base = DATA_DIR, globalHome = homedir()) {
@@ -49,7 +83,11 @@ export function ensureAgyDirs(who = {}, base = DATA_DIR, globalHome = homedir())
   const appDir = agyAppDir(who?.userId, base);
   const legacyDir = join(geminiDir, 'antigravity');
   for (const dir of [geminiDir, appDir, legacyDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (who?.auth?.mode === 'personal') return { geminiDir, appDir };
+  if (who?.auth?.mode === 'personal') {
+    stripSeededSettings(join(appDir, 'settings.json'));
+    stripSeededSettings(join(legacyDir, 'settings.json'));
+    return { geminiDir, appDir };
+  }
   seedSettings(join(appDir, 'settings.json'), join(globalHome, '.gemini', 'antigravity-cli', 'settings.json'));
   seedSettings(join(legacyDir, 'settings.json'), join(globalHome, '.gemini', 'antigravity', 'settings.json'));
   return { geminiDir, appDir };

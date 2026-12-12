@@ -139,6 +139,34 @@ export function killProbes() {
   for (const a of probeAgents) a.close();
   probeAgents.clear();
 }
+
+// Поколение входа сотрудника в движке: растёт при смене режима, входе, выходе и отзыве. Запрос списка моделей под
+// личным входом сверяет его после каждого ожидания: устаревший запрос не сохраняет список и не создаёт каталог заново.
+const authEpochs = new Map();
+const probeOwners = new Map(); // агент запроса моделей под личным входом → {userId, engineId}
+const epochKey = (userId, engineId) => `${userId}:${engineId}`;
+
+/** Текущее поколение входа сотрудника в движке. */
+export const authEpoch = (userId, engineId) => authEpochs.get(epochKey(userId, engineId)) ?? 0;
+
+/**
+ * Вход сотрудника изменился (engineId) или доступ отозван целиком (без engineId): поколение растёт, а идущие запросы
+ * списка моделей под его личным входом завершаются сразу, до удаления данных входа.
+ */
+export function bumpAuthEpoch(userId, engineId = null) {
+  for (const id of engineId ? [engineId] : Object.keys(ENGINES)) authEpochs.set(epochKey(userId, id), authEpoch(userId, id) + 1);
+  for (const [a, owner] of probeOwners) {
+    if (String(owner.userId) === String(userId) && (!engineId || owner.engineId === engineId)) a.close();
+  }
+}
+
+/** Запрос списка моделей отменён: вход сотрудника изменился, пока агент запускался. */
+class ProbeStale extends Error {
+  constructor() {
+    super('вход сотрудника изменился во время запроса списка моделей');
+    this.name = 'ProbeStale';
+  }
+}
 /**
  * Сведения о моделях движка (цена, умеет ли вызывать инструменты): отдельной командой (args) или из файла (file).
  * У OpenCode с 2.x — из кэша models.json, потому что команду `opencode models --verbose` убрали.
@@ -180,6 +208,8 @@ export function probeCatalog(engine, timeoutMs = 120_000, { userId = null } = {}
   const slot = personal ? `${engine.id}:u${userId}` : engine.id;
   if (probes.has(slot)) return probes.get(slot);
   if (Date.now() - (probeFailedAt.get(slot) ?? 0) < PROBE_RETRY_MS) return Promise.reject(new Error('недавняя попытка не удалась, повтор позже'));
+  const epoch = personal ? authEpoch(userId, engine.id) : 0;
+  const stale = () => personal && authEpoch(userId, engine.id) !== epoch;
   const run = (async () => {
     const probeWho = { ...(engine.probe?.who ?? {}), ...(personal ? { userId, ...authWho(userId, engine) } : {}) };
     // временный домашний каталог нужен общему запуску; у личного входа каталог настоящий — иначе входа в нём нет
@@ -197,18 +227,26 @@ export function probeCatalog(engine, timeoutMs = 120_000, { userId = null } = {}
         onPermission: async () => ({ outcome: 'cancelled' }),
       });
       probeAgents.add(a);
+      if (personal) probeOwners.set(a, { userId, engineId: engine.id });
       const res = await a.init(null, { timeoutMs });
+      // вход сменился или отозван: personal.env заново создал бы удалённый каталог, а список был бы чужим
+      if (stale()) throw new ProbeStale();
       probeFailedAt.delete(slot);
       if (!personal) setNeedsLogin(engine.id, false);
       const metaEnv = personal ? { ...process.env, ...engine.personal.env(probeWho) } : process.env;
-      return saveCatalog(engine, res, await modelMeta(engine, metaEnv), personal ? userId : null, personal);
+      const meta = await modelMeta(engine, metaEnv);
+      if (stale()) throw new ProbeStale();
+      return saveCatalog(engine, res, meta, personal ? userId : null, personal);
     } catch (e) {
+      // отменённый запрос — не неудача движка: паузы перед повтором нет, следующий вход запросит список сразу
+      if (stale()) throw e instanceof ProbeStale ? e : new ProbeStale();
       probeFailedAt.set(slot, Date.now());
       if (!personal) setNeedsLogin(engine.id, isAuthError(e));
       throw e;
     } finally {
       revokeProxyToken(proxy?.token);
       a?.close();
+      if (a) probeOwners.delete(a);
       if (probeHome) rmSync(probeHome, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
       if (a) probeAgents.delete(a);
       probes.delete(slot);
@@ -289,6 +327,9 @@ export function forgetPersonalAuth(userId, engineId) {
  * каталог движка (история и настройки): сотрудник в бота больше не вернётся, а в обычном «Выйти» история сохраняется.
  */
 export function forgetAllPersonalAuth(userId) {
+  bumpAuthEpoch(userId); // запросы моделей под личным входом закрываются до удаления данных
+  // режимы входа сотрудника забываются: при повторном приглашении он начинает с настроек движков, как новый
+  db.setUserAuthModes(userId, null);
   for (const [id, engine] of Object.entries(ENGINES)) {
     if (!engine?.personal) continue;
     try {

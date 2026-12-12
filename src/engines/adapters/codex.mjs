@@ -1,6 +1,6 @@
 import { defineEngine, envMode } from '../contract.mjs';
 import { anyKey, hasCodexLogin } from '../helpers/auth.mjs';
-import { ensurePersonalDir, personalDir, removePersonalFiles } from '../helpers/personal.mjs';
+import { ensurePersonalDir, personalDir, removePersonalDir, removePersonalFiles } from '../helpers/personal.mjs';
 
 /** Каталог настроек и входа Codex сотрудника (CODEX_HOME). */
 const codexHomeEnv = (who) => ({ CODEX_HOME: ensurePersonalDir(who?.userId, '.codex') });
@@ -42,6 +42,8 @@ export default defineEngine({
     status: (who) => (hasCodexLogin({ CODEX_HOME: personalDir(who?.userId, '.codex') }) ? 'login' : 'unknown'),
     login: { acp: 'chat-gpt-device-code' },
     logout: (who) => removePersonalFiles(personalDir(who?.userId, '.codex'), ['auth.json']),
+    // доступ отозван: личный каталог Codex удаляется целиком (вход, сессии и история)
+    wipe: (who) => removePersonalDir(who?.userId, '.codex'),
   },
   configDirs: ['.codex'],
   setup: { keys: [{ name: 'OPENAI_API_KEY', hintKey: 'setup.keyCodex' }] },

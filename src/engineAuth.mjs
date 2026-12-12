@@ -117,6 +117,13 @@ export const personalStatus = (userId, engine) => (supportsPersonal(engine) ? en
 export const personalNeedsLogin = (userId, engine) =>
   isPersonal(userId, engine) && engine.personal.loginRequired !== false && personalStatus(userId, engine) === 'unknown';
 
+/**
+ * Ключ текста «сначала войдите»: движку со входом в учётную запись — войти, движку только с личным ключом API
+ * (Gemini, Qwen, Copilot) — прислать ключ. short — короткое предупреждение для экрана /engine.
+ */
+export const needLoginKey = (engine, short = false) =>
+  `auth.${engine?.personal?.login ? 'needLogin' : 'needKey'}${short ? 'Short' : ''}`;
+
 /** Сохраняет личный ключ сотрудника (только имя из personal.keys); true — записано. */
 export function savePersonalKey(userId, engine, name, value) {
   if (!engine?.personal?.keys?.some((key) => key.name === name)) return false;

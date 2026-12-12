@@ -40,10 +40,10 @@ const ctx = await import('../src/ctx.mjs');
 const access = await import('../src/access.mjs');
 const auth = await import('../src/engineAuth.mjs');
 const admin = await import('../src/admin.mjs');
-const { getState } = await import('../src/state.mjs');
+const { getState, stopAllUserSessions } = await import('../src/state.mjs');
 const { startLogin, startLogout } = await import('../src/loginUi.mjs');
 const { ENGINES, agentEnv, createAgent, sharedKind } = await import('../src/engines.mjs');
-const { OPENROUTER_BASE_URL } = await import('../src/qwen.mjs');
+const { DASHSCOPE_BASE_URL, OPENROUTER_BASE_URL } = await import('../src/qwen.mjs');
 const { ensurePersonalDir, personalDir } = await import('../src/engines/helpers/personal.mjs');
 const { validateEngine } = await import('../src/engines/contract.mjs');
 
@@ -121,6 +121,49 @@ test('agentEnv: личный вход не получает ключей, ток
   assert.equal(agentEnv(ENGINES.claude).ANTHROPIC_API_KEY, 'sk-ant-admin');
   assert.equal(agentEnv(ENGINES.claude).CLAUDE_CODE_OAUTH_TOKEN, 'oauth-admin');
   assert.equal(agentEnv(ENGINES.claude).ANTHROPIC_BASE_URL, 'https://gateway.example');
+});
+
+test('createAgent: личный вход не получает настроек входа администратора — шлюзов, облачных учётных записей и чужих движков', () => {
+  // не похожи на секрет по имени, но ведут к учётной записи или шлюзу администратора
+  const ADMIN_SETTINGS = {
+    OPENAI_BASE_URL: 'https://admin-gateway.example/openai',
+    QWEN_BASE_URL: 'https://admin-gateway.example/qwen',
+    GOOGLE_GEMINI_BASE_URL: 'https://admin-gateway.example/gemini',
+    QWEN_MODELS: 'admin-model',
+    GOOGLE_APPLICATION_CREDENTIALS: 'C:/admin/service-account.json',
+    GOOGLE_CLOUD_PROJECT: 'admin-project',
+    AWS_PROFILE: 'admin-profile',
+    AWS_ACCESS_KEY_ID: 'admin-access-key-id',
+    COPILOT_PROVIDERS_CONFIG: 'C:/admin/providers.json',
+    GH_TOKEN: 'gh-admin',
+    GITHUB_TOKEN: 'github-admin',
+    CODEX_API_KEY: 'codex-admin',
+    DASHSCOPE_API_KEY: 'dashscope-admin',
+    OPENROUTER_API_KEY: 'or-admin',
+  };
+  const saved = Object.fromEntries(Object.keys(ADMIN_SETTINGS).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, ADMIN_SETTINGS);
+  try {
+    const adminValues = new Set([...Object.values(ADMIN_SETTINGS), ...Object.values(ADMIN_SECRETS)]);
+    const keys = { gemini: { GEMINI_API_KEY: 'AIza-own' }, qwen: { DASHSCOPE_API_KEY: 'sk-own-dashscope' }, copilot: { COPILOT_GITHUB_TOKEN: 'github_pat_own' } };
+    for (const id of [...PERSONAL, ...KEYED]) {
+      const who = { userId: 5401, level: 'normal', auth: { mode: 'personal', keys: keys[id] ?? {} } };
+      const { env } = createAgent(ENGINES[id], { cwd: process.cwd(), who, launch: false });
+      const leaked = Object.entries(env).filter(([, value]) => adminValues.has(String(value))).map(([name]) => name);
+      assert.deepEqual(leaked, [], `${id}: настройки администратора не передаются`);
+    }
+    // Qwen: личный ключ DashScope идёт на API DashScope, а не на OpenAI и не на шлюз администратора
+    const qwen = createAgent(ENGINES.qwen, { cwd: process.cwd(), who: { userId: 5401, level: 'normal', auth: { mode: 'personal', keys: keys.qwen } }, launch: false });
+    assert.equal(qwen.env.OPENAI_API_KEY, 'sk-own-dashscope');
+    assert.equal(qwen.env.OPENAI_BASE_URL, DASHSCOPE_BASE_URL);
+    // общий вход — как раньше: настройки администратора доходят до своего движка
+    assert.equal(agentEnv(ENGINES.claude).ANTHROPIC_BASE_URL, 'https://gateway.example');
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 });
 
 test('createAgent: личный вход — каталог сотрудника, без ключей, без прокси ключей; общий — как раньше', () => {
@@ -405,14 +448,29 @@ test('/login: личный ключ приходит сообщением, со�
   const key = 'AIza-personal-secret-KEY-123456';
 
   take();
+  // открыт ввод git-токена: начало ввода ключа снимает его, иначе ключ ушёл бы в тот обработчик
+  st.pendingInput = { kind: 'gitToken', at: Date.now() };
   await startLogin(st, 'gemini');
+  assert.equal(st.pendingInput, null, 'ожидание другого ввода снято');
   assert.equal(st.login?.keyEntry, true);
   assert.match(take().map((c) => c.body.text ?? '').join('\n'), /GEMINI_API_KEY/);
 
-  assert.equal(await onLoginInput(st, 'короткий', { messageId: 70 }), true);
-  assert.equal(ctx.db.getEngineKeys(user, 'gemini').GEMINI_API_KEY, undefined, 'не ключ — не сохраняется');
+  // похоже на ключ, но не того вида: сообщение удаляется, ожидание продолжается, бот подсказывает начало ключа
+  assert.equal(await onLoginInput(st, 'sk-not-a-gemini-key-000', { messageId: 70 }), true);
+  assert.equal(ctx.db.getEngineKeys(user, 'gemini').GEMINI_API_KEY, undefined, 'не тот ключ — не сохраняется');
   assert.ok(st.login, 'ожидание продолжается');
-  assert.ok(take().some((c) => c.method === 'deleteMessage' && c.body.message_id === 70), 'сообщение удалено');
+  const prefixCalls = take();
+  assert.ok(prefixCalls.some((c) => c.method === 'deleteMessage' && c.body.message_id === 70), 'сообщение удалено');
+  assert.match(prefixCalls.map((c) => c.body.text ?? '').join('\n'), /AIza/);
+
+  // ссылка или обычный текст — не ключ: ожидание снимается, сообщение не удаляется и идёт дальше как обычное
+  assert.equal(await onLoginInput(st, 'https://github.com/org/repo', { messageId: 72 }), false);
+  assert.equal(st.login, null, 'ожидание ключа снято');
+  assert.equal(ctx.db.getEngineKeys(user, 'gemini').GEMINI_API_KEY, undefined, 'ссылка не сохраняется как ключ');
+  assert.ok(!take().some((c) => c.method === 'deleteMessage' && c.body.message_id === 72), 'обычное сообщение не удаляется');
+
+  await startLogin(st, 'gemini');
+  take();
 
   await onLoginInput(st, key, { messageId: 71 });
   const calls = take();
@@ -481,4 +539,27 @@ test('перенос: уже работающие сотрудники оста�
   assert.equal(access.migrateEngineAuth(), 0, 'перенос выполняется один раз');
   assert.equal(auth.authMode(fresh, ENGINES.claude), 'personal', 'новый сотрудник — личный вход');
   assert.equal(auth.authMode(veteran, ENGINES.claude), 'shared');
+});
+
+test('отзыв доступа: начатый вход отменяется, режимы входа забываются, личные каталоги удаляются целиком', () => {
+  const user = 5501;
+  ctx.db.upsertUser({ user_id: user, username: 'leaver', first_name: 'Leaver', level: 'normal', added_by: ADMIN });
+  ctx.db.setUserEngines(user, ['claude', 'codex', 'grok']);
+  auth.setUserAuthMode(user, 'claude', 'shared');
+  for (const name of ['.claude', '.codex', '.grok']) {
+    ensurePersonalDir(user, name);
+    writeFileSync(join(personalDir(user, name), 'history.jsonl'), '{}\n');
+  }
+  // идёт вход в Codex: процесс CLI ждёт подтверждения кода в браузере
+  const cancelled = [];
+  const st = getState(user, user, null);
+  st.login = { engineId: 'codex', timer: setTimeout(() => {}, 60_000), cancel: () => cancelled.push('codex'), agent: null, decide: null };
+
+  stopAllUserSessions(user, 'revoked', { sync: true });
+  access.forgetAllPersonalAuth(user);
+
+  assert.equal(st.login, null, 'начатый вход отменён');
+  assert.deepEqual(cancelled, ['codex'], 'процесс входа завершён: CLI не запишет вход обратно в удалённый каталог');
+  assert.equal(auth.userAuthOverride(user, 'claude'), null, 'режимы входа забыты: при повторном приглашении — как новый');
+  for (const name of ['.claude', '.codex', '.grok']) assert.equal(existsSync(personalDir(user, name)), false, `${name}: каталог удалён целиком`);
 });

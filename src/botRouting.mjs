@@ -159,6 +159,7 @@ async function handleTextWith(d, st, text, { quote = null, messageId = null } = 
   if (command) {
     d.clearPendingInput(st);
     d.cancelSettingsInput(st.userId);
+    d.cancelLoginWait?.(st); // команда снимает ожидание личного ключа: следующие сообщения — обычные
     if (command.admin && !d.isAdmin(st.userId)) return d.say(st.to, d.t('admin.only', lang));
     const arg = m?.[2];
     return arg === undefined ? command.run(st) : command.run(st, arg);

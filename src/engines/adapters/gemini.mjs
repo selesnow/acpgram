@@ -36,9 +36,11 @@ export default defineEngine({
   // выполнить. Каталог GEMINI_CLI_HOME у сотрудника свой, поэтому вход Google и настройки администратора (~/.gemini)
   // процессу сотрудника недоступны, а способ входа по ключу выбирает бот (auth ниже). По умолчанию движок общий:
   // сотрудник сам задаёт свой ключ командой /login.
+  // личный каталог Gemini CLI (GEMINI_CLI_HOME) в песочнице: иначе Gemini работал бы в HOME/.gemini — каталоге Antigravity
+  sandboxHomeEnv: ['GEMINI_CLI_HOME'],
   personal: {
     defaultMode: 'shared',
-    keys: [{ name: 'GEMINI_API_KEY' }],
+    keys: [{ name: 'GEMINI_API_KEY', prefix: ['AIza'] }],
     env: (who) => ({ GEMINI_CLI_HOME: ensurePersonalDir(who?.userId, 'gemini-home') }),
     status: personalKeyStatus(['GEMINI_API_KEY']),
     logout: () => {},

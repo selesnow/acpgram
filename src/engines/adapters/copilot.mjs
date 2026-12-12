@@ -57,7 +57,8 @@ export default defineEngine({
   // Общий токен администратора из окружения личному режиму не передаётся. По умолчанию движок общий.
   personal: {
     defaultMode: 'shared',
-    keys: [{ name: 'COPILOT_GITHUB_TOKEN' }],
+    // токены GitHub: fine-grained PAT, OAuth-токены приложений и классический PAT
+    keys: [{ name: 'COPILOT_GITHUB_TOKEN', prefix: ['github_pat_', 'gho_', 'ghu_', 'ghp_'] }],
     env: (who) => copilotProcessEnv(who, DATA_DIR, {}),
     status: personalKeyStatus(['COPILOT_GITHUB_TOKEN']),
     logout: () => {},

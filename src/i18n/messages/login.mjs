@@ -2,9 +2,14 @@
 // Домен словаря: вход в движок из бота (/login)
 export const messages_login = {
   'login.menu': {
-    en: '🔑 Sign-in from the bot\n\nEngines that can sign in by themselves: {list}. The bot will send a link and a code — nothing secret gets into the chat.',
-    ru: '🔑 Вход из бота\n\nДвижки, которые умеют входить сами: {list}. Бот пришлёт ссылку и код — ничего секретного в чат не попадёт.',
-    uk: '🔑 Вхід із бота\n\nРушії, які вміють входити самі: {list}. Бот надішле посилання й код — нічого секретного в чат не потрапить.',
+    en: '🔑 Sign-in from the bot\n\nEngines: {list}. To sign in to an account, the bot sends a link and a code — no password or token goes through the chat. Engines that take your own API key ask you to send it as one message: the bot deletes it right away.',
+    ru: '🔑 Вход из бота\n\nДвижки: {list}. Для входа в учётную запись бот пришлёт ссылку и код — пароль и токен через чат не идут. Движки с личным ключом API попросят прислать ключ одним сообщением: бот сразу удалит его из чата.',
+    uk: '🔑 Вхід із бота\n\nРушії: {list}. Для входу в обліковий запис бот надішле посилання й код — пароль і токен через чат не йдуть. Рушії з особистим ключем API попросять надіслати ключ одним повідомленням: бот одразу видалить його з чату.',
+  },
+  'login.outOnly': {
+    en: '🔑 You can only sign out here: the engines below keep your sign-in or key.',
+    ru: '🔑 Здесь можно только выйти: в движках ниже сохранён ваш вход или ключ.',
+    uk: '🔑 Тут можна лише вийти: у рушіях нижче збережено ваш вхід або ключ.',
   },
   'login.none': {
     en: 'No engine can sign in from the bot.',

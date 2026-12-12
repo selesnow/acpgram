@@ -25,7 +25,7 @@ const { setEngineGrant } = await import('../src/access.mjs');
 const { ENGINES, setAvailability } = await import('../src/engines.mjs');
 const { loginCode } = await import('../src/engineLogin.mjs');
 const { getState } = await import('../src/state.mjs');
-const { handleLogin, onLoginCallback, onLoginInput, startLogin } = await import('../src/loginUi.mjs');
+const { cancelLoginWait, handleLogin, onLoginCallback, onLoginInput, startLogin } = await import('../src/loginUi.mjs');
 
 const ADMIN = Number(process.env.ALLOWED_USER_ID);
 const STRANGER = 4242;
@@ -120,12 +120,13 @@ test('startLogin: ссылка и код, кнопка «я вошёл» зав�
   const ask = sent('sendMessage').at(-1);
   assert.match(ask.body.text, /example\.test\/device/);
   const buttons = ask.body.reply_markup.inline_keyboard.flat();
-  assert.ok(buttons.some((b) => b.callback_data === 'lg:y'));
-  assert.ok(buttons.some((b) => b.callback_data === 'lg:c'));
+  const id = st.login.id;
+  assert.ok(buttons.some((b) => b.callback_data === `lg:y:${id}`), 'кнопка привязана к своему входу');
+  assert.ok(buttons.some((b) => b.callback_data === `lg:c:${id}`));
   assert.ok(buttons.some((b) => b.url === 'https://example.test/device'));
 
   calls.length = 0;
-  await onLoginCallback(st, { id: 'cb', data: 'lg:y' });
+  await onLoginCallback(st, { id: 'cb', data: `lg:y:${id}` });
   await waitFor(() => state.decision?.action === 'accept');
   assert.match(sent('sendMessage')[0].body.text, /Checking/);
 
@@ -154,8 +155,8 @@ test('startLogin: вход командой CLI — ссылка и код бе�
   const ask = sent('sendMessage').at(-1);
   assert.match(ask.body.text, /WXYZ-1234/);
   const targets = ask.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data ?? b.url);
-  assert.ok(!targets.includes('lg:y'), 'в режиме команды подтверждать нечего');
-  assert.ok(targets.includes('lg:c'));
+  assert.ok(!targets.some((data) => String(data).startsWith('lg:y')), 'в режиме команды подтверждать нечего');
+  assert.ok(targets.includes(`lg:c:${st.login.id}`));
 
   calls.length = 0;
   finish.resolve(true);
@@ -174,6 +175,55 @@ test('startLogin: отмена закрывает процесс и снимае
   await waitFor(() => sent('sendMessage').some((c) => /cancelled/i.test(c.body.text)));
   assert.equal(state.closed, true);
   assert.equal(st.login, null);
+});
+
+test('startLogin: завершение отменённого входа и кнопки старого сообщения не трогают следующий вход', async () => {
+  const st = freshState();
+  const first = fakeRun();
+  calls.length = 0;
+  await startLogin(st, 'codex', { run: first.run });
+  await waitFor(() => st.login?.decide);
+  const oldId = st.login.id;
+  await onLoginCallback(st, { id: 'cb', data: `lg:c:${oldId}` });
+  assert.equal(st.login, null);
+
+  const second = fakeRun();
+  await startLogin(st, 'codex', { run: second.run });
+  await waitFor(() => st.login?.decide);
+  const current = st.login;
+  assert.notEqual(current.id, oldId);
+
+  // процесс первого входа завершился с опозданием: второй вход продолжается
+  first.state.finish.reject(Object.assign(new Error('cancelled'), { code: 'cancelled' }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(st.login, current, 'поздний close старого процесса не отменяет новый вход');
+
+  // «Я вошёл» и «Отменить» из старого сообщения относятся к старому входу
+  calls.length = 0;
+  await onLoginCallback(st, { id: 'cb', data: `lg:y:${oldId}` });
+  await onLoginCallback(st, { id: 'cb', data: `lg:c:${oldId}` });
+  assert.equal(st.login, current, 'старые кнопки не подтверждают и не отменяют новый вход');
+  assert.equal(second.state.decision, null);
+
+  // «вход уже идёт» — с кнопкой отмены текущего входа
+  calls.length = 0;
+  await handleLogin(st);
+  const busy = sent('sendMessage').at(-1);
+  assert.deepEqual(busy.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data), [`lg:c:${current.id}`]);
+  await onLoginCallback(st, { id: 'cb', data: `lg:c:${current.id}` });
+  assert.equal(st.login, null);
+});
+
+test('cancelLoginWait: команда снимает только ожидание ключа, а не идущий вход в учётную запись', async () => {
+  const st = freshState();
+  st.login = { id: 'k1', engineId: 'gemini', keyEntry: true, timer: null };
+  cancelLoginWait(st);
+  assert.equal(st.login, null, 'ожидание ключа снято');
+  const running = { id: 'p1', engineId: 'codex', timer: null };
+  st.login = running;
+  cancelLoginWait(st);
+  assert.equal(st.login, running, 'процесс входа команда не прерывает');
+  st.login = null;
 });
 
 test('startLogin: Antigravity просит код сообщением и передаёт его CLI', async () => {

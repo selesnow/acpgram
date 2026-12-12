@@ -9,6 +9,8 @@ import { personalKeyStatus, removePersonalDir } from '../helpers/personal.mjs';
 
 /** Ключи, которые Qwen принимает при типе входа openai (OpenRouter, OpenAI, DashScope): их может задать сотрудник. */
 const QWEN_PERSONAL_KEYS = ['OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'DASHSCOPE_API_KEY'];
+/** Как начинаются ключи провайдеров Qwen: сообщение не того вида бот не сохранит как ключ. */
+const QWEN_KEY_PREFIX = { OPENROUTER_API_KEY: ['sk-or-'], OPENAI_API_KEY: ['sk-'], DASHSCOPE_API_KEY: ['sk-'] };
 // Настройки администратора, которые не должны попасть личному входу: ключи, облако и адреса API (иначе ключ сотрудника
 // ушёл бы на шлюз администратора, а модели его per-user settings.json подставились бы сотруднику).
 const QWEN_ADMIN_ENV = new Set([
@@ -25,6 +27,9 @@ function personalQwenEnv(who) {
   for (const [name, value] of Object.entries(process.env)) if (!QWEN_ADMIN_ENV.has(name.toUpperCase())) out[name] = value;
   for (const name of QWEN_PERSONAL_KEYS) if (String(who?.auth?.keys?.[name] ?? '').trim()) out[name] = who.auth.keys[name];
   out.QWEN_AUTH_TYPE = 'openai'; // личные ключи — только типа openai; тип входа администратора здесь ни при чём
+  // адрес API — по ключу сотрудника: только ключ DashScope → совместимый API DashScope (иначе ключ ушёл бы в OpenAI);
+  // OpenRouter qwenBaseUrl выбирает сам, у ключа OpenAI адрес по умолчанию (OPENAI_BASE_URL администратора вычищен)
+  if (out.DASHSCOPE_API_KEY && !out.OPENAI_API_KEY && !out.OPENROUTER_API_KEY) out.QWEN_BASE_URL = DASHSCOPE_BASE_URL;
   return out;
 }
 
@@ -152,7 +157,7 @@ export default defineEngine({
   // По умолчанию движок общий: сотрудник сам задаёт свой ключ командой /login.
   personal: {
     defaultMode: 'shared',
-    keys: QWEN_PERSONAL_KEYS.map((name) => ({ name })),
+    keys: QWEN_PERSONAL_KEYS.map((name) => ({ name, prefix: QWEN_KEY_PREFIX[name] })),
     // personal: true — не читать per-user settings.json администратора (иначе его модели и адрес API достались бы сотруднику)
     env: (who) => qwenProcessEnv(who, personalQwenEnv(who), DATA_DIR, null, { personal: true }),
     status: personalKeyStatus(QWEN_PERSONAL_KEYS),
