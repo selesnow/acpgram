@@ -1,8 +1,19 @@
 import { rmSync } from 'node:fs';
 import { replyKeyboardKey, replyKeyboardOffKey } from './uiReply.mjs';
+import { levelUsable } from './app/access.mjs';
 
 /** Есть ли у пользователя доступ: администратор или активный сотрудник. */
-const hasAccessWith = (d, id) => d.isAdmin(id) || d.db.getUser(id)?.status === 'active';
+/**
+ * Доступ пользователя: 'ok' — допущен; 'appDown' — активный пользователь приложения, а приложение не готово
+ * (fail-closed, см. app/access.mjs); 'none' — доступа нет.
+ */
+const accessWith = (d, id) => {
+  if (d.isAdmin(id)) return 'ok';
+  const user = d.db.getUser(id);
+  if (user?.status !== 'active') return 'none';
+  return levelUsable(user.level) ? 'ok' : 'appDown';
+};
+const hasAccessWith = (d, id) => accessWith(d, id) === 'ok';
 
 /** Модель пользователя для экрана /start: выбранная или «Авто» на его языке. */
 const modelLabel = (d, st) => {
@@ -15,7 +26,19 @@ const modelLabel = (d, st) => {
 const sendLangPicker = (d, chatId) =>
   d.say(chatId, d.LANG_PICK, { reply_markup: { inline_keyboard: [d.LANG_CODES.map((code) => ({ text: d.LANGS[code], callback_data: `lang:${code}` }))] } });
 
-const replyOpts = (d, st) => ({ admin: d.isAdmin(st.userId), topics: d.topicsSupport.enabled ? (d.topicsOn(st.userId) ? 'on' : 'off') : null });
+/**
+ * Разрешена ли команда пользователю. Маска команд работает только у пользователей приложения (app/policy.mjs):
+ * разработчику и администратору разрешено всё, как раньше. Без d.commandAllowed (тесты, старые вызовы) — всё разрешено.
+ */
+const allowedCmd = (d, userId, name) => d.commandAllowed?.(userId, name) ?? true;
+/** Пользователь приложения: поток /files, /git, /project для него закрыт, ввод в этих потоках не перехватывается. */
+const isApp = (d, userId) => Boolean(d.isAppUser?.(userId));
+
+const replyOpts = (d, st) => ({
+  admin: d.isAdmin(st.userId),
+  topics: d.topicsSupport.enabled ? (d.topicsOn(st.userId) ? 'on' : 'off') : null,
+  allow: (name) => allowedCmd(d, st.userId, name),
+});
 const replyKbOff = (d, userId) => d.db.getSetting(replyKeyboardOffKey(userId)) === '1';
 const setReplyKbOff = (d, userId, off) => d.db.setSetting(replyKeyboardOffKey(userId), off ? '1' : '');
 const needReplyKb = (d, userId, topic = 0) => !replyKbOff(d, userId) && d.db.getSetting(replyKeyboardKey(userId, topic)) !== '1';
@@ -38,7 +61,7 @@ const sendReplyKeyboard = async (d, st, arg) => {
 const sendStart = async (d, st) => {
   const lang = d.langOf(st.userId);
   const opts = replyOpts(d, st);
-  const view = d.startView({ level: d.levelLabel(st.userId), project: d.userPath(st.userId, st.project, lang), engine: d.engineOf(st).label, model: modelLabel(d, st), isAdmin: opts.admin, note: opts.admin ? null : d.welcomeNote(lang), topics: opts.topics, lang });
+  const view = d.startView({ level: d.levelLabel(st.userId), project: d.userPath(st.userId, st.project, lang), engine: d.engineOf(st).label, model: modelLabel(d, st), isAdmin: opts.admin, note: opts.admin ? null : d.welcomeNote(lang), topics: opts.topics, lang, allow: opts.allow, app: d.appStartOf?.(st.userId) ?? null });
   const topic = st.topic ?? 0;
   const attach = needReplyKb(d, st.userId, topic);
   try {
@@ -161,14 +184,17 @@ async function handleTextWith(d, st, text, { quote = null, messageId = null } = 
     d.cancelSettingsInput(st.userId);
     d.cancelLoginWait?.(st); // команда снимает ожидание личного ключа: следующие сообщения — обычные
     if (command.admin && !d.isAdmin(st.userId)) return d.say(st.to, d.t('admin.only', lang));
+    if (!allowedCmd(d, st.userId, command.name)) return d.say(st.to, d.t('cmd.unavailable', lang));
     const arg = m?.[2];
     return arg === undefined ? command.run(st) : command.run(st, arg);
   }
 
   if (await d.onSettingsInput(st, text)) return;
-  if (await d.onProjectNameInput(st, text)) return;
-  if (await d.onFileInput(st, text, { messageId })) return;
-  if (await d.onGitInput(st, text, { messageId })) return;
+  if (!isApp(d, st.userId)) {
+    if (await d.onProjectNameInput(st, text)) return;
+    if (await d.onFileInput(st, text, { messageId })) return;
+    if (await d.onGitInput(st, text, { messageId })) return;
+  }
   if (d.onLoginInput && (await d.onLoginInput(st, text, { messageId }))) return;
   if (d.looksLikeSecret(text)) {
     if (messageId) d.tg('deleteMessage', { chat_id: st.chatId, message_id: messageId }).catch(() => {});
@@ -176,7 +202,7 @@ async function handleTextWith(d, st, text, { quote = null, messageId = null } = 
   }
   const agentCommands = d.engineOf(st).agentCommands ?? [];
   if (name && !agentCommands.includes(name) && !st.agent?.commands?.has(name)) {
-    const guess = d.nearCommand(name, COMMANDS.filter((c) => !c.admin || d.isAdmin(st.userId)).map((c) => c.name));
+    const guess = d.nearCommand(name, COMMANDS.filter((c) => (!c.admin || d.isAdmin(st.userId)) && allowedCmd(d, st.userId, c.name)).map((c) => c.name));
     if (guess) {
       st.rawCommand = text;
       return d.say(st.to, d.t('cmd.typo', lang, { cmd: name, guess }), {
@@ -204,6 +230,37 @@ async function onRawCommandCallback(d, st, cb) {
 const menuForWith = (d, lang, admin) =>
   COMMANDS.filter((c) => (typeof c.menu === 'function' ? c.menu(d, admin) : c.menu) && (admin || !c.admin)).map((c) => ({ command: c.name, description: d.t(`menu.${c.name}`, lang) }));
 
+/** Префикс колбэка → команда, которой он принадлежит: по нему закрываются старые кнопки закрытых команд. */
+const GATED_PREFIXES = { nav: 'project', fl: 'files', gt: 'git', eng: 'engine', mdl: 'model', lg: 'login' };
+
+/** Меню команд пользователя приложения: только разрешённые ему команды. */
+const menuForUser = (d, lang, allow) =>
+  COMMANDS.filter((c) => !c.admin && (typeof c.menu === 'function' ? c.menu(d, false) : c.menu) && allow(c.name)).map((c) => ({ command: c.name, description: d.t(`menu.${c.name}`, lang) }));
+
+const menuKey = (userId) => `menu:${userId}`;
+
+/**
+ * Своё меню команд в чате пользователя приложения (scope chat); у остальных личное меню снимается, если оно было,
+ * и действует общее. Вызывается при выдаче доступа, смене уровня и прав, перечитывании конфига и на старте.
+ */
+async function refreshUserMenuWith(d, userId) {
+  if (!d.commandAllowed || d.isAdmin(userId)) return;
+  const scope = { type: 'chat', chat_id: userId };
+  const langs = [undefined, ...d.LANG_CODES.filter((c) => c !== 'en')];
+  try {
+    if (d.isAppUser?.(userId) && hasAccessWith(d, userId)) {
+      const allow = d.commandAllowOf ? d.commandAllowOf(userId) : (name) => allowedCmd(d, userId, name);
+      for (const code of langs) await d.tg('setMyCommands', { scope, ...(code ? { language_code: code } : {}), commands: menuForUser(d, code ?? 'en', allow) });
+      d.db.setSetting(menuKey(userId), '1');
+    } else if (d.db.getSetting(menuKey(userId))) {
+      for (const code of langs) await d.tg('deleteMyCommands', { scope, ...(code ? { language_code: code } : {}) });
+      d.db.deleteSetting?.(menuKey(userId));
+    }
+  } catch (e) {
+    d.log('меню команд пользователя:', userId, e.message);
+  }
+}
+
 async function setupCommandsWith(d) {
   await d.tg('setMyCommands', { scope: { type: 'default' }, commands: menuForWith(d, 'en', false) });
   await d.tg('setMyCommands', { scope: { type: 'chat', chat_id: d.ADMIN_ID }, commands: menuForWith(d, 'en', true) });
@@ -212,6 +269,8 @@ async function setupCommandsWith(d) {
     await d.tg('setMyCommands', { scope: { type: 'chat', chat_id: d.ADMIN_ID }, language_code: code, commands: menuForWith(d, code, true) });
   }
   await d.tg('setChatMenuButton', { menu_button: d.docsMenuButton() });
+  // свои меню пользователей приложения (после перезапуска, смены конфига или прав)
+  for (const u of d.db.listUsers?.() ?? []) if (u.status === 'active' && u.level === 'app') await refreshUserMenuWith(d, u.user_id);
 }
 
 /**
@@ -418,7 +477,12 @@ export const createBotRouting = (d) => {
     return d.onWidgetQuery(q);
   }
 
-  function deniedUpdate(from, cb, chatId, msg) {
+  function deniedUpdate(from, cb, chatId, msg, access = 'none') {
+    if (access === 'appDown') {
+      const text = d.t('app.unavailable', d.langOf(from.id));
+      if (cb) return d.tg('answerCallbackQuery', { callback_query_id: cb.id, text }).catch(() => {});
+      return msg?.text ? d.say(chatId, text) : undefined;
+    }
     if (cb) return d.tg('answerCallbackQuery', { callback_query_id: cb.id, text: d.t('access.denied', d.langOf(from.id)) }).catch(() => {});
     if (msg?.write_access_allowed?.inviter) {
       d.log('приглашение через botinvite, id =', from.id, from.username);
@@ -434,6 +498,9 @@ export const createBotRouting = (d) => {
     const data = cb.data || '';
     if (data.startsWith('adm:')) return d.isAdmin(from.id) ? d.onAdminCallback(cb) : d.tg('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
     const st = d.getState(from.id, chatId, threadId);
+    // старые кнопки закрытых команд (пользователь приложения, права изменились): проверка по префиксу колбэка
+    const gated = GATED_PREFIXES[data.split(':')[0]] ?? (data === 'wid:model' ? 'model' : null);
+    if (gated && !allowedCmd(d, from.id, gated)) return d.tg('answerCallbackQuery', { callback_query_id: cb.id, text: d.t('cmd.unavailable', d.langOf(from.id)) }).catch(() => {});
     if (data.startsWith('cfg:')) return d.isAdmin(from.id) ? d.onSettingsCallback(st, cb) : d.tg('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
     if (data.startsWith('tpc:')) return d.onTopicsCallback(st, cb);
     if (data.startsWith('tpl:')) return d.onTopicListCallback(st, cb);
@@ -461,7 +528,7 @@ export const createBotRouting = (d) => {
     if (msg?.text) return handleText(d.getState(from.id, chatId, threadId), msg.text, { quote: d.quoteOf(msg), messageId: msg.message_id });
     if (msg?.photo || msg?.document) {
       const st = d.getState(from.id, chatId, threadId);
-      if (await d.onFileUpload(st, msg)) return;
+      if (!isApp(d, from.id) && (await d.onFileUpload(st, msg))) return;
       return handleAttachment(st, msg);
     }
     if (d.unsupportedKind(msg)) return d.say(d.getState(from.id, chatId, threadId).to, d.t('msg.unsupported', d.langOf(from.id)));
@@ -484,7 +551,8 @@ export const createBotRouting = (d) => {
     const chatId = msg?.chat.id ?? cb.message?.chat?.id ?? from.id;
 
     d.noteTgLang(from.id, from.language_code);
-    if (!hasAccessWith(d, from.id)) return deniedUpdate(from, cb, chatId, msg);
+    const access = accessWith(d, from.id);
+    if (access !== 'ok') return deniedUpdate(from, cb, chatId, msg, access);
     d.noteTgLang(from.id, from.language_code, true);
     if (!d.isAdmin(from.id)) d.db.touchUser(from.id, from.username, from.first_name);
 
@@ -510,6 +578,7 @@ export const createBotRouting = (d) => {
     handleUpdate,
     menuFor: (lang, admin) => menuForWith(d, lang, admin),
     setupCommands: () => setupCommandsWith(d),
+    refreshUserMenu: (userId) => refreshUserMenuWith(d, userId),
   };
 };
 
@@ -532,5 +601,7 @@ export const tooManyUpdates = (id) => current().tooManyUpdates(id);
 export const sweepUpdateLimits = () => current().sweepUpdateLimits();
 export const menuFor = (lang, admin) => current().menuFor(lang, admin);
 export const setupCommands = () => current().setupCommands();
+/** Обновляет меню команд пользователя (пользователь приложения — своё меню, остальные — общее). Без настроенного бота — ничего. */
+export const refreshUserMenu = (userId) => (active ? active.refreshUserMenu(userId) : Promise.resolve());
 
-export { dropAutoTopic, handleTextWith, hasAccessWith, menuForWith, noteTopic, sendToAgent, setupCommandsWith };
+export { dropAutoTopic, handleTextWith, hasAccessWith, menuForWith, noteTopic, refreshUserMenuWith, sendToAgent, setupCommandsWith };

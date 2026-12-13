@@ -9,7 +9,7 @@ import { cleanupAsks } from './asks.mjs';
 import { handleEngine, onEngineCallback } from './engineUi.mjs';
 import { cancelLoginWait, handleLogin, onLoginCallback, onLoginInput } from './loginUi.mjs';
 import { handleModel, onModelCallback } from './modelUi.mjs';
-import { ADMIN_ID, DATA_DIR, HISTORY_KEEP_DAYS, IDLE_MINUTES, LEVEL_KEYS, LOGS_KEEP_DAYS, MAX_AGENTS, botInfo, db, langOf, log, noteTgLang, say, setLang, sweepLangCache } from './ctx.mjs';
+import { ADMIN_ID, DATA_DIR, HISTORY_KEEP_DAYS, IDLE_MINUTES, LOGS_KEEP_DAYS, MAX_AGENTS, botInfo, db, isAppUser, langOf, levelKeys, log, noteTgLang, say, setLang, sweepLangCache } from './ctx.mjs';
 import { adminCommand, handleBotInvite, handleUnknownUser, onAdminCallback, sweepUnknownUsers, welcomeNote } from './admin.mjs';
 import { tc } from './cli-i18n.mjs';
 import { LANGS, LANG_CODES, LANG_PICK, errText, normLang, t } from './i18n.mjs';
@@ -42,8 +42,12 @@ import { forceStopAfter } from './forceStop.mjs';
 import { looksLikeSecret } from './pending.mjs';
 import { clearPendingInput } from './pendingInput.mjs';
 import { cleanupLogs, logError } from './log.mjs';
-import { maybeNotifySafety } from './warnings.mjs';
+import { maybeNotifyApp, maybeNotifySafety } from './warnings.mjs';
+import { guardStatus } from './appGuard.mjs';
 import { configureBotRouting, handleUpdate, setupCommands, sweepUpdateLimits } from './botRouting.mjs';
+import { initApp } from './app/config.mjs';
+import { errorPlain } from './app/errorText.mjs';
+import { appStartOf, commandAllowed, commandAllowOf } from './appMask.mjs';
 
 /** Текст предупреждения о версии движка для журнала службы. */
 const versionWarnLog = (engine, s) => {
@@ -56,6 +60,7 @@ const UPLOADS_QUOTA_MB = positiveEnv('UPLOADS_QUOTA_MB', 0);
 const MIN_FREE_MB = positiveEnv('MIN_FREE_MB', 100);
 
 configureBotRouting({
+  isAppUser,
   ADMIN_ID,
   ADMIN_SANDBOX,
   DOCS_URL,
@@ -70,6 +75,9 @@ configureBotRouting({
   archiveKind,
   choiceName,
   clearPendingInput,
+  commandAllowed,
+  commandAllowOf,
+  appStartOf,
   closeSession,
   createAlbumBuffer,
   createQueue,
@@ -273,6 +281,9 @@ async function main() {
       ? `корень проектов: ${ROOT} (проект — только папка внутри корня)`
       : `⚠️ PROJECTS_ROOT не задан: проектом может быть любая папка на машине, по умолчанию домашняя (${HOME})`,
   );
+  // режим приложения: включается только заданным APP_PROJECT; без него бот работает как раньше
+  const app = initApp(process.env.APP_PROJECT, { engineIds: Object.keys(ENGINES) });
+  if (app.enabled) log(app.ready ? `режим приложения: ${app.project}` : `⚠️ режим приложения включён (${app.project}), но .acpgram/app.json не прошёл проверку — пользователи приложения не допускаются: ${app.errors.map(errorPlain).join('; ')}`);
   if (USER_WORKSPACES) log('личные пространства включены по умолчанию: сотрудник без своей настройки работает в папке <корень>/<Telegram ID>, администратор видит весь корень');
   if (ROOT) {
     const own = db.listUsers().filter((u) => u.status === 'active' && u.root_mode);
@@ -302,6 +313,11 @@ async function main() {
   await setupCommands().catch((e) => log('настройка меню:', e.message));
   notifyInterrupted();
   maybeNotifySafety();
+  maybeNotifyApp();
+  guardStatus().then(
+    (g) => g && log(g.ok ? 'git-страж проекта приложения: активен' : `⚠️ git-страж проекта приложения выключен: ${g.reason}`),
+    (e) => log('git-страж:', e.message),
+  );
   // пропускаем накопившиеся до запуска обновления
   const old = await tg('getUpdates', { offset: -1, timeout: 0 });
   let offset = old.length ? old[old.length - 1].update_id + 1 : 0;
@@ -350,7 +366,7 @@ async function main() {
     `сотрудников: ${db.listUsers().filter((x) => x.status === 'active').length}`,
     `лимит агентов сотрудников: ${MAX_AGENTS}`,
     `простой: ${IDLE_MINUTES} мин`,
-    `уровни: ${LEVEL_KEYS.join('/')}`,
+    `уровни: ${levelKeys().join('/')}`,
   ].join(' | '));
 
   const restartText = restartNotice(finishRestartWatch({ dataDir: DATA_DIR }), langOf(ADMIN_ID));

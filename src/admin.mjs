@@ -1,12 +1,14 @@
 // Управление доступом: только главный администратор. Приглашения, запросы доступа, /users (уровни, движки, модели), /active.
 // Экраны администратора — на языке администратора; сообщения сотрудникам — на языке каждого сотрудника.
 import { randomBytes } from 'node:crypto';
-import { allowAllModels, allowedCount, allowedModels, catalogOrShared, forgetAllPersonalAuth, grantedEngines, modelRestriction, setEngineGrant, toggleModel } from './access.mjs';
-import { ADMIN_ID, LEVEL_KEYS, MAX_AGENTS, botInfo, db, isLevel, langOf, levelDescription, levelHint, levelLabel, levelName, log, say, who } from './ctx.mjs';
+import { allowAllModels, allowedCount, allowedModels, catalogOrShared, defaultEngineOf, forgetAllPersonalAuth, grantedEngines, modelRestriction, setEngineGrant, toggleModel } from './access.mjs';
+import { ADMIN_ID, APP_LEVEL, MAX_AGENTS, botInfo, db, isAppUser, isLevel, isOfferedLevel, langOf, levelDescription, levelHint, levelKeys, levelLabel, levelName, log, say, who } from './ctx.mjs';
 import { authButtons, authDefaultsButton, authLines, defaultAuthAction, userAuthAction } from './engineAuthUi.mjs';
-import { DEFAULT_ENGINE, ENGINES } from './engines.mjs';
+import { ENGINES } from './engines.mjs';
+import { appConfig } from './app/config.mjs';
+import { refreshUserMenu } from './botRouting.mjs';
 import { t } from './i18n.mjs';
-import { activeSessions, applyAuthChange, closeSession, markReplyKeyboard, needReplyKeyboard, replyKeyboardOpts, saveEngine, statesOf, stopAllUserSessions, stopUser } from './state.mjs';
+import { activeSessions, applyAuthChange, applyRootChange, closeSession, markReplyKeyboard, needReplyKeyboard, replyKeyboardOpts, saveEngine, statesOf, stopAllUserSessions, stopUser } from './state.mjs';
 import { showPath } from './projects.mjs';
 import { clearAdminInput, rootAskAction, rootButtons, rootLines, rootMenuAction, rootNavAction, rootPickAction, rootSetAction } from './userRootsUi.mjs';
 import { activeSessionsView, engineGrants, modelGrantsOverview, modelGrantsView, replyKeyboard, sessionStatus, usageView } from './ui.mjs';
@@ -38,9 +40,12 @@ export function sweepUnknownUsers(maxAgeMs = 24 * 3600_000) {
 /** Язык администратора: все его экраны и уведомления ему. */
 const adminLang = () => langOf(ADMIN_ID);
 const userName = (u) => (u.username ? `@${u.username}` : u.first_name || `id ${u.user_id}`);
-const levelButtons = (prefix, current, lang, engine = null) => [
-  LEVEL_KEYS.map((key) => ({ text: `${key === current ? '✓ ' : ''}${levelLabel(key, lang, engine)}`, callback_data: `${prefix}:${key}` })),
-];
+const levelButtons = (prefix, current, lang, engine = null) => {
+  const button = (key) => ({ text: `${key === current ? '✓ ' : ''}${levelLabel(key, lang, engine)}`, callback_data: `${prefix}:${key}` });
+  const keys = levelKeys();
+  // «Пользователь приложения» — отдельной строкой: это другая роль, а не ступень доступа разработчика
+  return [keys.filter((k) => k !== APP_LEVEL).map(button), ...(keys.includes(APP_LEVEL) ? [[button(APP_LEVEL)]] : [])];
+};
 
 /** Приветствие-примечание для сотрудника: запросы журналируются. */
 export const welcomeNote = (lang) => t('welcome.note', lang);
@@ -49,6 +54,7 @@ export const welcomeNote = (lang) => t('welcome.note', lang);
 const grantedText = (level, lang, byAdmin) => t(byAdmin ? 'access.grantedByAdmin' : 'access.granted', lang, { level: levelName(level, lang), hint: levelHint(level, lang), note: welcomeNote(lang) });
 
 async function sendGranted(chatId, userId, level, lang, byAdmin) {
+  await refreshUserMenu(userId); // у пользователя приложения — своё меню команд
   const attach = needReplyKeyboard(userId, 0);
   const extra = attach ? { reply_markup: replyKeyboard(lang, replyKeyboardOpts(userId)) } : {};
   const sent = await say(chatId, grantedText(level, lang, byAdmin), extra);
@@ -62,7 +68,7 @@ function activeBotInvite(now = Date.now()) {
     const raw = db.getSetting(BOT_INVITE_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw);
-    return isLevel(data?.level) && Number(data?.until) > now ? data.level : null;
+    return isOfferedLevel(data?.level) && Number(data?.until) > now ? data.level : null;
   } catch {
     return null;
   }
@@ -100,7 +106,7 @@ export async function handleBotInvite(from, chatId, inviter, { now = Date.now() 
   return say(ADMIN_ID, t('adm.botInvitePick', al, { who: who(from), id: from.id, note: prev?.status === 'revoked' ? t('adm.reqRevokedBefore', al) : '' }), {
     reply_markup: {
       inline_keyboard: [
-        ...LEVEL_KEYS.map((key) => [{ text: t('adm.reqGrant', al, { level: levelName(key, al), hint: levelHint(key, al) }), callback_data: `adm:g:${from.id}:${key}` }]),
+        ...levelKeys().map((key) => [{ text: t('adm.reqGrant', al, { level: levelName(key, al), hint: levelHint(key, al) }), callback_data: `adm:g:${from.id}:${key}` }]),
         [{ text: t('btn.reject', al), callback_data: `adm:d:${from.id}` }],
       ],
     },
@@ -152,7 +158,7 @@ export async function handleUnknownUser(from, chatId, text) {
   return say(ADMIN_ID, t('adm.reqNew', al, { who: who(from), id: from.id, note: prev?.status === 'revoked' ? t('adm.reqRevokedBefore', al) : '', msg: (text || '').slice(0, 200) }), {
     reply_markup: {
       inline_keyboard: [
-        ...LEVEL_KEYS.map((key) => [{ text: t('adm.reqGrant', al, { level: levelName(key, al), hint: levelHint(key, al) }), callback_data: `adm:g:${from.id}:${key}` }]),
+        ...levelKeys().map((key) => [{ text: t('adm.reqGrant', al, { level: levelName(key, al), hint: levelHint(key, al) }), callback_data: `adm:g:${from.id}:${key}` }]),
         [{ text: t('btn.reject', al), callback_data: `adm:d:${from.id}` }],
       ],
     },
@@ -165,7 +171,7 @@ export async function adminCommand(chatId, command) {
   const al = adminLang();
   if (command === '/invite') {
     return say(chatId, t('adm.inviteAsk', al), {
-      reply_markup: { inline_keyboard: LEVEL_KEYS.map((key) => [{ text: `${levelName(key, al)} — ${levelHint(key, al)}`, callback_data: `adm:i:${key}` }]) },
+      reply_markup: { inline_keyboard: levelKeys().map((key) => [{ text: `${levelName(key, al)} — ${levelHint(key, al)}`, callback_data: `adm:i:${key}` }]) },
     });
   }
   if (command === '/active' || command === '/users' || command === '/usage') {
@@ -206,7 +212,12 @@ const usageScreen = (days, now = Date.now()) =>
 /** Движки сотрудника для карточки: все движки реестра, отметка выданных. */
 const engineList = (userId) => {
   const granted = grantedEngines(userId);
-  return Object.values(ENGINES).map((e) => ({ id: e.id, label: e.label, granted: granted.includes(e.id), isDefault: e.id === DEFAULT_ENGINE }));
+  const def = defaultEngineOf(userId);
+  // пользователю приложения показываются только движки в рамке приложения: расширить её из карточки нельзя
+  const framed = isAppUser(userId) ? Object.keys(appConfig()?.engines.allowed ?? {}) : null;
+  return Object.values(ENGINES)
+    .filter((e) => !framed || framed.includes(e.id))
+    .map((e) => ({ id: e.id, label: e.label, granted: granted.includes(e.id), isDefault: e.id === def }));
 };
 
 function userCard(u) {
@@ -269,7 +280,7 @@ async function requireUser(ctx) {
 }
 
 async function inviteAction({ al, a, ack, edit }) {
-  if (!isLevel(a)) return ack();
+  if (!isOfferedLevel(a)) return ack();
   const code = randomBytes(9).toString('base64url');
   db.createInvite(code, a, ADMIN_ID, new Date(Date.now() + INVITE_TTL_MS).toISOString());
   db.setSetting(BOT_INVITE_KEY, JSON.stringify({ level: a, until: Date.now() + BOT_INVITE_TTL_MS }));
@@ -293,7 +304,7 @@ async function requestAction({ action, al, id, b, ack, edit }) {
     await say(id, t('access.rejectedByAdmin', langOf(id)));
     return edit(t('adm.reqRejected', al, { name }));
   }
-  if (!isLevel(b)) return ack(t('adm.ackNoLevel', al));
+  if (!isOfferedLevel(b)) return ack(t('adm.ackNoLevel', al));
   if (!db.upsertUser({ user_id: id, username: req.username, first_name: req.first_name, level: b, added_by: ADMIN_ID })) {
     log('доступ по запросу не сохранён (ошибка базы)', id);
     return ack(t('access.saveFail', al));
@@ -328,7 +339,8 @@ async function killAction({ al, id, b, ack, edit, user }) {
 }
 
 async function engineAction({ al, id, b, ack, edit }) {
-  if (!Object.hasOwn(ENGINES, b) || b === DEFAULT_ENGINE) return ack();
+  if (!Object.hasOwn(ENGINES, b) || b === defaultEngineOf(id)) return ack();
+  if (isAppUser(id) && !appConfig()?.engines.allowed[b]) return ack(); // вне рамки приложения не выдаётся
   const on = !grantedEngines(id).includes(b);
   // забрали движок, в котором сотрудник работает: сначала закрываем его сессии синхронно (иначе работающий агент мог
   // бы записать обновлённый вход обратно после удаления), затем отзыв удаляет личный вход
@@ -337,11 +349,12 @@ async function engineAction({ al, id, b, ack, edit }) {
     for (const st of statesOf(id)) if (st.engine === b) saveEngine(st, null);
   }
   setEngineGrant(id, b, on);
+  await refreshUserMenu(id); // набор доступных команд (/engine, /model, /login) зависит от выданных движков
   const e = ENGINES[b];
   log(on ? 'движок выдан' : 'движок отозван', id, b);
   const ul = langOf(id);
   if (on) await say(id, t('access.engineGranted', ul, { engine: e.label }));
-  else await say(id, t('access.engineRevoked', ul, { engine: e.label, default: ENGINES[DEFAULT_ENGINE].label }));
+  else await say(id, t('access.engineRevoked', ul, { engine: e.label, default: ENGINES[defaultEngineOf(id)].label }));
   await ack(on ? t('adm.ackEngineOn', al, { engine: e.label }) : t('adm.ackEngineOff', al, { engine: e.label }));
   return edit(userCard(db.getUser(id)));
 }
@@ -408,12 +421,14 @@ async function modelAction({ action, al, id, b, cb, user, ack, edit }) {
 }
 
 async function levelAction({ al, id, b, ack, edit, user }) {
-  if (!isLevel(b) || b === user.level) return ack();
+  if (!isOfferedLevel(b) || b === user.level) return ack();
   if (db.setUserLevel(id, b)?.changes !== 1) {
     log('⚠️ уровень не изменён (ошибка базы)', id, b);
     return ack(t('access.saveFail', al));
   }
   for (const st of statesOf(id)) stopUser(st, 'level'); // режим агента задаётся при создании сессии — перезапускаем
+  applyRootChange(id); // корень зависит от уровня: у пользователя приложения — проект приложения; проект вне корня заменяется им
+  await refreshUserMenu(id); // со сменой уровня меню команд меняется (пользователь приложения ↔ разработчик)
   log('уровень изменён', id, b);
   await ack(t('adm.ackLevelChanged', al));
   const ul = langOf(id);
@@ -440,6 +455,7 @@ async function revokeAction({ al, id, ack, edit, user }) {
   stopAllUserSessions(id, 'revoked', { sync: true });
   forgetAllPersonalAuth(id); // личные входы сотрудника в движках и его личные списки моделей удаляются вместе с доступом
   log('доступ отозван', id);
+  await refreshUserMenu(id); // личное меню пользователя приложения снимается
   await ack(t('adm.ackRevoked', al));
   await say(id, t('access.revoked', langOf(id)));
   const v = usersView();

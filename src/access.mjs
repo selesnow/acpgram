@@ -8,7 +8,9 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ADMIN_ID, db, langOf, log } from './ctx.mjs';
+import { ADMIN_ID, db, isAppUser, langOf, log } from './ctx.mjs';
+import { appConfig } from './app/config.mjs';
+import { appDefaultEngine, appGrantedEngines, appModelRestriction } from './app/policy.mjs';
 import { checkCommand } from './acp.mjs';
 import { invalidateProxyCatalog, proxySession, revokeProxyToken } from './apiKeyProxy.mjs';
 import { DEFAULT_ENGINE, ENGINES, agentEnv, autoValue, brokenInSandbox, createAgent, engineCommand, engineVersion, isAuthError, isAvailable, parseCatalog, selectionRequest, setNeedsLogin } from './engines.mjs';
@@ -282,9 +284,21 @@ export async function refreshCatalogs({ force = false } = {}) {
 /** Движки, выданные сотруднику (всегда с движком по умолчанию); администратору — все. Без учёта доступности на сервере. */
 export function grantedEngines(userId) {
   if (userId === ADMIN_ID) return Object.keys(ENGINES);
-  const extra = parseJson(db.getUser(userId)?.engines, []);
-  return [DEFAULT_ENGINE, ...Object.keys(ENGINES).filter((id) => id !== DEFAULT_ENGINE && Array.isArray(extra) && extra.includes(id))];
+  const parsed = parseJson(db.getUser(userId)?.engines, []);
+  const extra = Array.isArray(parsed) ? parsed : [];
+  // пользователь приложения: рамка приложения ∩ выданное в карточке (app/policy.mjs)
+  if (isAppUser(userId)) return appGrantedEngines(appConfig(), extra).filter(isEngineId);
+  return [DEFAULT_ENGINE, ...Object.keys(ENGINES).filter((id) => id !== DEFAULT_ENGINE && extra.includes(id))];
 }
+
+/** Движок по умолчанию пользователя, который нельзя отключить: у пользователя приложения — движок приложения. */
+export const defaultEngineOf = (userId) => (isAppUser(userId) ? (appDefaultEngine(appConfig()) ?? DEFAULT_ENGINE) : DEFAULT_ENGINE);
+
+/** Движки, выданные в карточке сотрудника (без учёта рамки приложения и движка по умолчанию). */
+const cardEngines = (userId) => {
+  const parsed = parseJson(db.getUser(userId)?.engines, []);
+  return Array.isArray(parsed) ? parsed.filter(isEngineId) : [];
+};
 
 /** Запускается ли движок для этого пользователя: есть на сервере, а сотруднику — ещё и работает в песочнице, если она включена. */
 const runsFor = (userId, id) => isAvailable(id) && (userId === ADMIN_ID || !brokenInSandbox(id));
@@ -297,8 +311,10 @@ export const userEngines = (userId) => grantedEngines(userId).filter((id) => run
 
 /** Выдаёт или забирает у сотрудника движок (кроме движка по умолчанию). Возвращает новый список выданных. */
 export function setEngineGrant(userId, engineId, on) {
-  if (!isEngineId(engineId) || engineId === DEFAULT_ENGINE) return grantedEngines(userId);
-  const extra = new Set(grantedEngines(userId).filter((id) => id !== DEFAULT_ENGINE));
+  const def = defaultEngineOf(userId);
+  if (!isEngineId(engineId) || engineId === def) return grantedEngines(userId);
+  if (isAppUser(userId) && !appConfig()?.engines.allowed[engineId]) return grantedEngines(userId); // вне рамки приложения не выдаётся
+  const extra = new Set(cardEngines(userId).filter((id) => id !== def));
   if (on) extra.add(engineId);
   else {
     extra.delete(engineId);
@@ -352,7 +368,8 @@ export const migrateEngineAuth = () => migrateAuthModes(grantedEngines);
 export function modelRestriction(userId, engineId) {
   if (userId === ADMIN_ID) return null;
   const list = parseJson(db.getUser(userId)?.models, {})?.[engineId];
-  return Array.isArray(list) ? list : null;
+  const card = Array.isArray(list) ? list : null;
+  return isAppUser(userId) ? appModelRestriction(appConfig(), engineId, card) : card;
 }
 
 /** Сколько моделей каталога разрешено сотруднику (модели, исчезнувшие из каталога, не считаются); null — все. */

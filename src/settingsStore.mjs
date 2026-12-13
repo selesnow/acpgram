@@ -48,6 +48,29 @@ export function applySetting(key, value) {
   return true;
 }
 
+/**
+ * Пишет ключ в .env сразу, без резервной копии и без учёта «ожидает перезапуска». Для настроек, которые бот применяет
+ * на лету (APP_PROJECT: режим приложения включается без перезапуска). Пустое значение убирает строку.
+ * @returns {boolean} изменился ли файл
+ */
+export function setEnvKey(key, value) {
+  // то же изменение вносится и в резервную копию несохранённых настроек: иначе «Отменить» (или откат после неудачного
+  // перезапуска) вернул бы старый .env и молча убрал бы уже применённую настройку
+  const backup = envBackupPath(DATA_DIR);
+  if (existsSync(backup)) {
+    const old = readFileSync(backup, 'utf8');
+    const patched = setEnvValue(old, key, value);
+    if (patched !== old) writeFileSync(backup, patched, { encoding: 'utf8', mode: 0o600 });
+  }
+  const text = fileText();
+  const next = setEnvValue(text, key, value);
+  if (next === text) return false;
+  writeFileSync(ENV_PATH, next, { encoding: 'utf8', mode: 0o600 });
+  chmodSync(ENV_PATH, 0o600);
+  protectWindowsPath(ENV_PATH);
+  return true;
+}
+
 /** Отменяет все несохранённые изменения: возвращает .env из бэкапа. @returns {boolean} true, если было что отменять */
 export function revertSettings() {
   const backup = envBackupPath(DATA_DIR);

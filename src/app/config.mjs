@@ -1,0 +1,272 @@
+// @ts-check
+// Режим приложения: описание бота-обёртки над код-агентом в файле <APP_PROJECT>/.acpgram/app.json.
+// Модуль чистый: проверяет и нормализует конфиг, читает его с диска и хранит текущее состояние (включено / ошибка).
+// Он ничего не знает о Telegram и движках: список id движков передаётся снаружи.
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+
+export const APP_CONFIG_PATH = join('.acpgram', 'app.json');
+export const ENGINE_MODES = Object.freeze(['fixed', 'choice']);
+export const MODEL_MODES = Object.freeze(['fixed', 'list', 'any']);
+export const AUTH_MODES = Object.freeze(['shared', 'personal', 'both']);
+const MAX_FILE_BYTES = 256 * 1024;
+
+/**
+ * @typedef {{mode: 'fixed'|'list'|'any', values: string[]}} ModelPolicy
+ * @typedef {{auth: 'shared'|'personal'|'both', models: ModelPolicy}} EnginePolicy
+ * @typedef {{
+ *   name: string,
+ *   welcome: string|null,
+ *   engines: {mode: 'fixed'|'choice', default: string, allowed: Record<string, EnginePolicy>},
+ *   ui: {showSteps: boolean, showTokens: boolean, showModel: boolean},
+ *   writable: string[],
+ *   quickPrompts: string[],
+ *   schedule: {enabled: boolean, maxPerUser: number},
+ *   feedback: {chat: string|null, escalate: string|null},
+ * }} AppConfig
+ * @typedef {{ok: true, config: AppConfig, errors: []} | {ok: false, config: null, errors: AppError[]}} AppResult
+ */
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const str = (v) => (typeof v === 'string' ? v.trim() : '');
+
+/**
+ * Ошибка конфига: путь к полю, код (по нему подбирается перевод: app.err.<код>) и значения для подстановки.
+ * Модуль не знает языков: текст строится там, где известен язык (app/errorText.mjs).
+ * @typedef {{field: string, code: string, vars?: Record<string, string|number>}} AppError
+ */
+const fail = (/** @type {string} */ field, /** @type {string} */ code, /** @type {Record<string, string|number>|undefined} */ vars = undefined) => ({ field, code, ...(vars ? { vars } : {}) });
+
+/** Относительный путь внутри проекта → вид «dir/sub/» или ошибка. Ссылки и junction внутри проекта запрещены. */
+function normalizeWritable(project, rel) {
+  const raw = str(rel);
+  const bad = (/** @type {string} */ code) => ({ error: fail('writable', code, { path: raw }) });
+  if (!raw) return { error: fail('writable', 'pathEmpty') };
+  if (isAbsolute(raw) || /^[a-z]:/i.test(raw) || raw.startsWith('\\\\')) return bad('pathAbsolute');
+  const parts = raw.split(/[\\/]+/).filter((p) => p && p !== '.');
+  if (!parts.length) return bad('pathWhole');
+  if (parts.includes('..')) return bad('pathDotDot');
+  if (parts[0].toLowerCase() === '.git' || parts[0].toLowerCase() === '.acpgram') return bad('pathService');
+  const full = resolve(project, ...parts);
+  const back = relative(project, full);
+  if (!back || back.startsWith('..') || isAbsolute(back)) return bad('pathOutside');
+  let cur = project;
+  for (const p of parts) {
+    cur = join(cur, p);
+    try {
+      if (lstatSync(cur).isSymbolicLink()) return bad('pathLink');
+    } catch {
+      break; // дальше не существует: ссылкой быть не может
+    }
+  }
+  return { value: `${parts.join('/')}/` };
+}
+
+/** @returns {{value?: ModelPolicy, error?: AppError}} */
+function normalizeModels(raw, where) {
+  if (raw === undefined) return { value: { mode: 'any', values: [] } };
+  if (!isObject(raw)) return { error: fail(`${where}.models`, 'notObject') };
+  const mode = str(raw.mode);
+  if (!MODEL_MODES.includes(/** @type {any} */ (mode))) return { error: fail(`${where}.models.mode`, 'badEnum', { allowed: MODEL_MODES.join(' | ') }) };
+  if (mode === 'any') return { value: { mode: 'any', values: [] } };
+  if (mode === 'fixed') {
+    const v = str(raw.value);
+    return v ? { value: { mode: 'fixed', values: [v] } } : { error: fail(`${where}.models.value`, 'valueRequired') };
+  }
+  const list = Array.isArray(raw.values) ? raw.values.map(str).filter(Boolean) : [];
+  return list.length ? { value: { mode: 'list', values: [...new Set(list)] } } : { error: fail(`${where}.models.values`, 'valuesEmpty') };
+}
+
+/**
+ * Проверяет и нормализует конфиг. Все ошибки собираются сразу, чтобы администратор исправил их за один раз.
+ * @param {unknown} raw разобранный JSON
+ * @param {{engineIds: string[], projectDir: string}} ctx
+ * @returns {AppResult}
+ */
+export function validateAppConfig(raw, { engineIds, projectDir }) {
+  /** @type {AppError[]} */
+  const errors = [];
+  if (!isObject(raw)) return { ok: false, config: null, errors: [fail('.', 'rootObject')] };
+  const o = /** @type {Record<string, any>} */ (raw);
+
+  const name = str(o.name);
+  if (!name) errors.push(fail('name', 'nameRequired'));
+
+  const eng = isObject(o.engines) ? o.engines : null;
+  /** @type {Record<string, EnginePolicy>} */
+  const allowed = {};
+  let engineMode = 'fixed';
+  let defaultEngine = '';
+  if (!eng) errors.push(fail('engines', 'notObject'));
+  else {
+    engineMode = str(eng.mode) || 'fixed';
+    if (!ENGINE_MODES.includes(/** @type {any} */ (engineMode))) errors.push(fail('engines.mode', 'badEnum', { allowed: ENGINE_MODES.join(' | ') }));
+    if (!isObject(eng.allowed) || !Object.keys(eng.allowed).length) errors.push(fail('engines.allowed', 'allowedRequired'));
+    else {
+      for (const [id, pol] of Object.entries(eng.allowed)) {
+        const where = `engines.allowed.${id}`;
+        if (!engineIds.includes(id)) {
+          errors.push(fail(where, 'unknownEngine'));
+          continue;
+        }
+        if (!isObject(pol)) {
+          errors.push(fail(where, 'notObject'));
+          continue;
+        }
+        const auth = str(pol.auth) || 'shared';
+        if (!AUTH_MODES.includes(/** @type {any} */ (auth))) errors.push(fail(`${where}.auth`, 'badEnum', { allowed: AUTH_MODES.join(' | ') }));
+        const m = normalizeModels(pol.models, where);
+        if (m.error) errors.push(m.error);
+        else allowed[id] = { auth: /** @type {any} */ (auth), models: /** @type {ModelPolicy} */ (m.value) };
+      }
+    }
+    const ids = Object.keys(allowed);
+    defaultEngine = str(eng.default) || (ids.length === 1 ? ids[0] : '');
+    if (!defaultEngine) errors.push(fail('engines.default', 'defaultRequired'));
+    else if (ids.length && !allowed[defaultEngine]) errors.push(fail('engines.default', 'defaultNotAllowed', { id: defaultEngine }));
+    if (engineMode === 'fixed' && ids.length > 1) errors.push(fail('engines.mode', 'fixedOne'));
+  }
+
+  const uiRaw = isObject(o.ui) ? o.ui : {};
+  const flag = (v, def) => (typeof v === 'boolean' ? v : def);
+  const ui = { showSteps: flag(uiRaw.showSteps, true), showTokens: flag(uiRaw.showTokens, false), showModel: flag(uiRaw.showModel, false) };
+
+  /** @type {string[]} */
+  const writable = [];
+  if (o.writable !== undefined) {
+    if (!Array.isArray(o.writable)) errors.push(fail('writable', 'notArray'));
+    else {
+      for (const p of o.writable) {
+        const r = normalizeWritable(projectDir, p);
+        if (r.error) errors.push(r.error);
+        else if (r.value && !writable.includes(r.value)) writable.push(r.value);
+      }
+    }
+  }
+
+  const quickPrompts = Array.isArray(o.quickPrompts) ? o.quickPrompts.map(str).filter(Boolean).slice(0, 12) : [];
+  const sch = isObject(o.schedule) ? o.schedule : {};
+  const maxPerUser = Number.isInteger(sch.maxPerUser) && sch.maxPerUser > 0 && sch.maxPerUser <= 100 ? sch.maxPerUser : 5;
+  const fb = isObject(o.feedback) ? o.feedback : {};
+
+  if (errors.length) return { ok: false, config: null, errors };
+  return {
+    ok: true,
+    errors: [],
+    config: {
+      name,
+      welcome: str(o.welcome) || null,
+      engines: { mode: /** @type {any} */ (engineMode), default: defaultEngine, allowed },
+      ui,
+      writable,
+      quickPrompts,
+      schedule: { enabled: flag(sch.enabled, false), maxPerUser },
+      feedback: { chat: str(fb.chat) || null, escalate: str(fb.escalate) || null },
+    },
+  };
+}
+
+/**
+ * Читает и проверяет <projectDir>/.acpgram/app.json.
+ * @param {string} projectDir @param {{engineIds: string[]}} opts @returns {AppResult}
+ */
+export function loadAppConfig(projectDir, { engineIds }) {
+  const file = join(projectDir, APP_CONFIG_PATH);
+  const off = (/** @type {AppError} */ e) => ({ ok: /** @type {const} */ (false), config: null, errors: [e] });
+  let text;
+  try {
+    const st = lstatSync(file);
+    if (st.isSymbolicLink() || !st.isFile()) return off(fail(APP_CONFIG_PATH, 'notFile'));
+    if (st.size > MAX_FILE_BYTES) return off(fail(APP_CONFIG_PATH, 'tooBig', { kb: MAX_FILE_BYTES / 1024 }));
+    text = readFileSync(file, 'utf8');
+  } catch (e) {
+    return off(fail(APP_CONFIG_PATH, 'unreadable', { code: /** @type {NodeJS.ErrnoException} */ (e).code ?? '?' }));
+  }
+  let raw;
+  try {
+    raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch (e) {
+    return off(fail(APP_CONFIG_PATH, 'badJson', { message: /** @type {Error} */ (e).message }));
+  }
+  return validateAppConfig(raw, { engineIds, projectDir });
+}
+
+// ---------- текущее состояние ----------
+
+/** @type {{project: string|null, root: string|null, result: AppResult|null, loadedAt: number|null}} */
+const state = { project: null, root: null, result: null, loadedAt: null };
+
+/**
+ * Включает режим приложения для папки (или выключает при пустом значении) и сразу читает конфиг.
+ * @param {string|null|undefined} projectDir @param {{engineIds: string[]}} opts
+ */
+export function initApp(projectDir, { engineIds }) {
+  const dir = str(projectDir);
+  state.project = dir ? resolve(dir) : null;
+  state.result = state.project ? loadAppConfig(state.project, { engineIds }) : null;
+  state.root = null;
+  if (state.project) {
+    try {
+      state.root = realpathSync.native(state.project);
+    } catch {
+      /* папки нет: корня приложения тоже нет, доступ пользователей приложения закрыт */
+    }
+  }
+  state.loadedAt = state.project ? Date.now() : null;
+  return appStatus();
+}
+
+/** Перечитывает конфиг без перезапуска бота (кнопка в /settings). */
+export const reloadApp = (/** @type {{engineIds: string[]}} */ opts) => initApp(state.project, opts);
+
+/** Режим приложения включён (задан APP_PROJECT) — независимо от того, корректен ли конфиг. */
+export const appEnabled = () => state.project !== null;
+/** Папка приложения или null. */
+export const appProject = () => state.project;
+/** Приложение готово к работе: включено и конфиг корректен. Иначе пользователи приложения не допускаются (fail-closed). */
+export const appReady = () => Boolean(state.result?.ok);
+/**
+ * Реальный путь папки приложения (после разрешения ссылок) — по нему сверяются проекты пользователей приложения.
+ * null — приложение выключено или папки не существует.
+ */
+export const appRoot = () => (appReady() ? state.root : null);
+/** Конфиг или null (выключено либо ошибка). */
+export const appConfig = () => (state.result?.ok ? state.result.config : null);
+/** Состояние для /settings: {enabled, ready, project, errors, loadedAt}. */
+export const appStatus = () => ({ enabled: appEnabled(), ready: appReady(), project: state.project, errors: state.result?.ok === false ? state.result.errors : [], loadedAt: state.loadedAt });
+
+const WELCOME_MAX_BYTES = 8 * 1024;
+
+/**
+ * Текст приветствия приложения из файла (app.json → welcome) — путь от папки приложения. Любая проблема (выход за
+ * проект, ссылка, большой файл, нет файла) — null: приветствие не обязательно, /start покажет текст по умолчанию.
+ * @param {string|null} rel @param {string|null} [project]
+ */
+export function readWelcome(rel, project = state.project) {
+  if (!rel || !project) return null;
+  const parts = rel.split(/[\\/]+/).filter((p) => p && p !== '.');
+  if (!parts.length || parts.includes('..') || isAbsolute(rel) || /^[a-z]:/i.test(rel)) return null;
+  const file = join(project, ...parts);
+  try {
+    let cur = project;
+    for (const p of parts) {
+      cur = join(cur, p);
+      if (lstatSync(cur).isSymbolicLink()) return null;
+    }
+    const st = lstatSync(file);
+    if (!st.isFile() || st.size > WELCOME_MAX_BYTES) return null;
+    const text = readFileSync(file, 'utf8');
+    return (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Путь p (абсолютный) лежит внутри папок writable приложения. */
+export function inWritable(p, config = appConfig(), project = state.root ?? state.project) {
+  if (!config || !project) return false;
+  const rel = relative(project, resolve(p));
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false;
+  const norm = `${rel.split(sep).join('/')}/`;
+  return config.writable.some((w) => norm.startsWith(w));
+}

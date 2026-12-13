@@ -76,6 +76,8 @@ export default defineEngine({
   // args оставлен пустым: файловый источник основной, командный — запасной для старых версий/тестов.
   modelMeta: { file: (env) => opencodeModelsPath(env), fileParse: parseOpencodeModelsJson, args: [], parse: parseOpencodeModels },
   adminMode: envMode('OPENCODE_ADMIN_MODE', 'build', ['plan', 'build']),
+  // права пользователя приложения — правилами по путям (who.app.writable, helpers/opencode.mjs); требуют живой проверки версии
+  appWritable: true,
   // ключ Google администратора личному входу не передаётся
   processEnv: (who) => ({ OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeConfig(who)), ...(who?.auth?.mode === 'personal' ? {} : opencodeGoogleKey()) }),
   cleanText: (s) => s,

@@ -13,6 +13,8 @@ export const messages_start = {
   'level.normal.label': { en: 'Standard', ru: 'Обычный', uk: 'Звичайний' },
   'level.normal.hint': { en: 'the agent asks permission for changes', ru: 'агент спрашивает разрешение на изменения', uk: 'агент питає дозвіл на зміни' },
   'level.full.label': { en: 'Full', ru: 'Полный', uk: 'Повний' },
+  'level.app.label': { en: 'App user', ru: 'Пользователь приложения', uk: 'Користувач застосунку' },
+  'level.app.hint': { en: 'works only in the bot application: a fixed project, no files, Git or project selection', ru: 'работает только в приложении бота: проект закреплён, без файлов, Git и выбора проекта', uk: 'працює лише в застосунку бота: проєкт закріплено, без файлів, Git і вибору проєкту' },
   'level.full.hint': { en: 'the agent edits files without confirmation', ru: 'агент правит файлы без подтверждений', uk: 'агент редагує файли без підтверджень' },
   'level.grok.read.label': { en: 'Read · 3 tools', ru: 'Чтение · 3 инструмента', uk: 'Читання · 3 інструменти' },
   'level.grok.read.hint': { en: 'Grok: read_file, grep, list_dir only', ru: 'Grok: только read_file, grep, list_dir', uk: 'Grok: лише read_file, grep, list_dir' },

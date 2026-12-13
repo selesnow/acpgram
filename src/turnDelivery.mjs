@@ -1,5 +1,6 @@
 import { placeAsks } from './asks.mjs';
-import { db, dbg, log, say } from './ctx.mjs';
+import { uiOf } from './appMask.mjs';
+import { db, dbg, isAppUser, log, say } from './ctx.mjs';
 import { FILE_PLACEHOLDER, attachFiles, outboxDir } from './files.mjs';
 import { offerGitActions } from './gitUi.mjs';
 import { errText, t } from './i18n.mjs';
@@ -55,7 +56,7 @@ export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, 
   // подпись входа в подвале ответа — только у движков со своим текстом (authNoteKey); строка «🔑 Вход» в /engine есть у всех,
   // кто объявил authStatus
   const auth = engine?.authNoteKey ? (engine.authStatus?.({ userId: st.userId }) ?? null) : null;
-  const extras = limited ? '' : finalExtras({ steps, elapsedMs: Date.now() - startedAt, project: userPath(st.userId, st.project, lang), engine: engine.short, auth, authKey: engine.authNoteKey, usage, lang });
+  const extras = limited ? '' : finalExtras({ steps, elapsedMs: Date.now() - startedAt, project: isAppUser(st.userId) ? null : userPath(st.userId, st.project, lang), engine: engine.short, auth, authKey: engine.authNoteKey, usage, lang, ui: uiOf(st.userId) });
   const loose = [];
   const hasAsks = !limited && asked.asks.length > 0;
   const body = placeAsks(st, placed.text, limited ? [] : asked.asks);

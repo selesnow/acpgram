@@ -8,7 +8,9 @@
 //
 // Условия провайдеров: общий вход по подписке (Claude Pro/Max, ChatGPT, Copilot) передавать другим людям нельзя, а по
 // API-ключу можно. Администратор вправе выдать общий режим и по подписке, но бот предупреждает об этом (sharedKind).
-import { ADMIN_ID, db } from './ctx.mjs';
+import { ADMIN_ID, db, isAppUser } from './ctx.mjs';
+import { appConfig } from './app/config.mjs';
+import { appAuthMode } from './app/policy.mjs';
 import { ENGINES, sharedKind } from './engines.mjs';
 
 /** @typedef {'personal'|'shared'} AuthMode */
@@ -92,6 +94,10 @@ export function clearUserAuthMode(userId, engineId) {
 /** Итоговый режим входа пользователя в движок. */
 export function authMode(userId, engine) {
   if (!engine || userId === ADMIN_ID || !supportsPersonal(engine)) return 'shared';
+  if (isAppUser(userId)) {
+    // политика приложения: shared / personal заданы жёстко; both — выбирает сам пользователь, по умолчанию общий вход
+    return appAuthMode(appConfig(), engine.id) ?? userAuthOverride(userId, engine.id) ?? 'shared';
+  }
   return userAuthOverride(userId, engine.id) ?? authDefault(engine.id);
 }
 

@@ -10,6 +10,7 @@ import { createPendingStore } from './pending.mjs';
 import { protectWindowsPath } from './protect.mjs';
 import { normLang, pickLang, t } from './i18n.mjs';
 import { log } from './log.mjs';
+import { appEnabled } from './app/config.mjs';
 
 export { DATA_DIR };
 import { dest, tg } from './telegram.mjs';
@@ -24,10 +25,19 @@ export const IDLE_MS = IDLE_MINUTES * 60_000;
 
 /** Уровни доступа сотрудников по порядку. Названия и описания — в i18n.mjs. Режим сессии для уровня у каждого движка свой (engines.mjs). */
 export const LEVEL_KEYS = ['read', 'normal', 'full'];
-export const isLevel = (key) => LEVEL_KEYS.includes(key);
+/** Уровень «Пользователь приложения»: существует, только пока задан APP_PROJECT (режим приложения). */
+export const APP_LEVEL = 'app';
+/** Пользователь приложения (уровень «app»). Администратор — никогда. */
+export const isAppUser = (/** @type {number} */ userId) => userId !== ADMIN_ID && db.getUser(userId)?.level === APP_LEVEL;
+/** Уровни, которые администратор может выдать сейчас: с режимом приложения к ним добавляется «app». */
+export const levelKeys = () => (appEnabled() ? [...LEVEL_KEYS, APP_LEVEL] : LEVEL_KEYS);
+/** Известный уровень (в том числе «app» у пользователя, чьё приложение отключено: карточка показывает его). */
+export const isLevel = (key) => LEVEL_KEYS.includes(key) || key === APP_LEVEL;
+/** Уровень можно выдать прямо сейчас (приглашение, запрос доступа, смена уровня). */
+export const isOfferedLevel = (key) => levelKeys().includes(key);
 export const levelName = (key, lang) => t(`level.${key}.label`, lang);
 export const levelHint = (key, lang) => t(`level.${key}.hint`, lang);
-const levelKey = (engine, key, kind, lang) => (engine && typeof engine === 'object' && engine.levelI18nPrefix ? t(`${engine.levelI18nPrefix}.${key}.${kind}`, lang) : null);
+const levelKey = (engine, key, kind, lang) => (key !== APP_LEVEL && engine && typeof engine === 'object' && engine.levelI18nPrefix ? t(`${engine.levelI18nPrefix}.${key}.${kind}`, lang) : null);
 export const levelLabel = (key, lang, engine = null) => levelKey(engine, key, 'label', lang) ?? levelName(key, lang);
 export const levelDescription = (key, lang, engine = null) => levelKey(engine, key, 'hint', lang) ?? levelHint(key, lang);
 

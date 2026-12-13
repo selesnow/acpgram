@@ -1,4 +1,7 @@
-import { db, langOf, log, say } from './ctx.mjs';
+import { resolve } from 'node:path';
+import { db, isAppUser, langOf, log, say } from './ctx.mjs';
+import { inWritable } from './app/config.mjs';
+import { appPermissionDecision, pathsOf } from './app/permit.mjs';
 import { clipText } from './clip.mjs';
 import { permissionOptions } from './engines.mjs';
 import { SESSION_OPTION_ID, allowOnceOption, describeRule, permissionKeys, rulesAllow, withSessionOption } from './permRules.mjs';
@@ -76,6 +79,14 @@ export async function askPermission(st, params) {
   const meta = toolMeta(info.tool, info.kind, lang);
   const head = `${meta.icon} ${meta.label}`;
   const dbId = () => db.permissionAsked(st.requestId, tc.toolCallId, info.title || what, params.options);
+
+  // пользователь приложения не отвечает на запросы: решает бот (всё разрешено, запись — только в writable)
+  if (isAppUser(st.userId)) {
+    const decision = appPermissionDecision({ options: allowed, kind: info.kind, paths: pathsOf(tc), isWritable: (p) => inWritable(resolve(st.project, p)) });
+    db.permissionAnswered(dbId(), decision.optionId, decision.outcome === 'allowed' ? 'auto-allowed' : decision.outcome === 'rejected' ? 'auto-rejected' : 'cancelled');
+    log(`запрос разрешения пользователя приложения: ${decision.outcome} | ${info.tool} | ${decision.reason} | пользователь`, st.userId);
+    return decision.optionId ? { outcome: 'selected', optionId: decision.optionId } : { outcome: 'cancelled' };
+  }
 
   const agent = st.agent;
   const keys = permissionKeys({ kind: info.kind, tool: info.tool, command: info.kind === 'execute' ? tc.rawInput?.command || info.title : null });

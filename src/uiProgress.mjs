@@ -229,20 +229,22 @@ export const fmtCost = (usd) => (Number.isFinite(usd) ? (usd < 0.01 ? usd.toFixe
  * @param {{steps: object[], elapsedMs: number, project?: string, engine?: string,
  *   usage?: {model?: string|null, effort?: string|null, total?: number|null, contextPct?: number|null, cost?: number|null}|null, lang?: string}} o
  */
-export function finalExtras({ steps = [], elapsedMs = 0, project, engine, auth, authKey = null, usage, lang = DEFAULT_LANG }) {
+export function finalExtras({ steps = [], elapsedMs = 0, project, engine, auth, authKey = null, usage, lang = DEFAULT_LANG, ui = {} }) {
+  // ui — что показывать (пользователь приложения: app.json → ui); по умолчанию всё, как у разработчика
+  const { showSteps = true, showTokens = true, showModel = true } = ui;
   const parts = [];
-  if (steps.length) {
+  if (showSteps && steps.length) {
     const lines = steps.slice(0, MAX_STEPS_FINAL).map((s) => `- ${stepLine(s, { lang })}`);
     if (steps.length > MAX_STEPS_FINAL) lines.push(`- ${t('final.more', lang, { n: steps.length - MAX_STEPS_FINAL })}`);
     parts.push(`<details><summary>${t('final.work', lang, { n: plural(steps.length, 'step', lang) })}</summary>\n\n${lines.join('\n')}\n\n</details>`);
   }
-  const who = [engine, usage?.model, usage?.effort].filter(Boolean).map(escHtml).join(' · ');
+  const who = [engine, ...(showModel ? [usage?.model, usage?.effort] : [])].filter(Boolean).map(escHtml).join(' · ');
   const meta = [
     who ? `🤖 ${who}` : null,
-    auth && authKey ? t(authKey, lang, { kind: t(`${authKey}.${auth}`, lang) }) : auth ? t('final.grokAuth', lang, { kind: auth }) : null,
-    Number.isFinite(usage?.total) ? t('final.tokens', lang, { n: fmtTokens(usage.total) }) : null,
-    Number.isFinite(usage?.contextPct) ? t('final.context', lang, { n: usage.contextPct }) : null,
-    Number.isFinite(usage?.cost) ? `💲${fmtCost(usage.cost)}` : null,
+    showModel && auth && authKey ? t(authKey, lang, { kind: t(`${authKey}.${auth}`, lang) }) : showModel && auth ? t('final.grokAuth', lang, { kind: auth }) : null,
+    showTokens && Number.isFinite(usage?.total) ? t('final.tokens', lang, { n: fmtTokens(usage.total) }) : null,
+    showTokens && Number.isFinite(usage?.contextPct) ? t('final.context', lang, { n: usage.contextPct }) : null,
+    showTokens && Number.isFinite(usage?.cost) ? `💲${fmtCost(usage.cost)}` : null,
     project ? `📁 ${escHtml(project)}` : null,
     `⏱ ${fmtDuration(elapsedMs, lang)}`,
   ]

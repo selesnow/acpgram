@@ -274,6 +274,9 @@ export function validateEngine(spec) {
   validateSetup(id, spec);
   if (spec.defaultAllowed !== undefined && typeof spec.defaultAllowed !== 'boolean') fail(id, 'defaultAllowed', 'ожидается boolean');
   if (spec.defaultOrder !== undefined && !Number.isFinite(spec.defaultOrder)) fail(id, 'defaultOrder', 'ожидается число');
+  // appWritable: движок сам ограничивает запись папками writable для пользователя приложения (адаптер читает who.app);
+  // у остальных защиту даёт бот (запросы разрешений, git-страж)
+  if (spec.appWritable !== undefined && typeof spec.appWritable !== 'boolean') fail(id, 'appWritable', 'ожидается boolean');
   validateLoginFromBot(id, spec.loginFromBot);
   validatePersonal(id, spec.personal);
   validateProbe(id, spec);

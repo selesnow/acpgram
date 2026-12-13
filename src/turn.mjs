@@ -1,5 +1,5 @@
 import { askChoice, askRecord, ASK_PLACEHOLDER, extractAsks } from './asks.mjs';
-import { db, langOf, log, say } from './ctx.mjs';
+import { db, isAppUser, langOf, log, say } from './ctx.mjs';
 import { FILE_PLACEHOLDER, extractSendMarks } from './files.mjs';
 import { clearStopTimer } from './forceStop.mjs';
 import { extractGitMarks } from './gitMarks.mjs';
@@ -9,6 +9,7 @@ import { onPermissionCallback } from './permission.mjs';
 import { dest, tg } from './telegram.mjs';
 import { extractTitle, extractTopicMarks } from './topics.mjs';
 import { callAgent } from './turnAgent.mjs';
+import { guardBegin, guardEnd } from './appGuard.mjs';
 import { deliverTurn } from './turnDelivery.mjs';
 import { createTurnStream } from './turnStream.mjs';
 import { neutralizeTgTags } from './ui.mjs';
@@ -40,10 +41,13 @@ export async function runTurn(st, text, { files = [], quote = null } = {}) {
 
   let outcome;
   let shouldDrain;
+  // страж проекта приложения: снимок до хода (у остальных пользователей — null, ничего не делается)
+  const guard = await guardBegin(st).catch((e) => (log('git-страж:', e.message), null));
   try {
     try {
       outcome = await callAgent({ st, text, files, quote, lang, naming, stream, beginRequest, getRequestId });
     } finally {
+      await guardEnd(st, guard, { request: dbText }).catch((e) => log('git-страж:', e.message));
       stream.stop();
       clearStopTimer(st);
       st.turnId = null;
@@ -57,7 +61,9 @@ export async function runTurn(st, text, { files = [], quote = null } = {}) {
 
     const titled = extractTitle(neutralizeTgTags(clean(stream.answer)));
     const topical = extractTopicMarks(titled.text);
-    const gitted = extractGitMarks(topical.text);
+    const gitMarks = extractGitMarks(topical.text);
+    // у пользователя приложения Git закрыт: метки вырезаются из ответа, кнопок отправки и получения нет
+    const gitted = isAppUser(st.userId) ? { ...gitMarks, actions: [] } : gitMarks;
     const asked = extractAsks(gitted.text);
     const sent = extractSendMarks(asked.text, { placeholders: true });
     const answerText = sent.text.replace(FILE_PLACEHOLDER, '').replace(ASK_PLACEHOLDER, '').trim();

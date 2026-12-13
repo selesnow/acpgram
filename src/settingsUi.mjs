@@ -9,6 +9,7 @@ import { t } from './i18n.mjs';
 import { activeSessions } from './state.mjs';
 import { isPendingExpired } from './pendingInput.mjs';
 import { onUserRootInput } from './userRootsUi.mjs';
+import { cancelAppInput, onAppCallback, onAppFolderInput } from './appUi.mjs';
 import { CATEGORIES, SECRET_KEYS, SETTINGS, checkValue, defaultOf, settingByKey } from './settingsSchema.mjs';
 import { applySetting, fileText, pendingSettings, requestRestartMarker, revertSettings, runningValue, savedValue } from './settingsStore.mjs';
 import { btnText, cbCtx } from './uiActions.mjs';
@@ -53,6 +54,8 @@ export function homeView(lang) {
     CATEGORIES.map((cat) => ({ text: `${changedCats.has(cat) ? '• ' : ''}${t(`cfg.cat.${cat}`, lang)}`, callback_data: `cfg:c:${cat}` })),
     2,
   );
+  // режим приложения: отдельный экран (папка, конфиг, перечитывание); применяется сразу, без перезапуска
+  rows.push([{ text: t('app.cfg.title', lang), callback_data: 'cfg:a' }]);
   if (pending.length) rows.push([{ text: t('cfg.btn.restart', lang), callback_data: 'cfg:R' }, { text: t('cfg.btn.revert', lang), callback_data: 'cfg:rv' }]);
   return { text: lines.join('\n'), markup: { inline_keyboard: rows } };
 }
@@ -143,6 +146,7 @@ export async function onSettingsCallback(st, cb) {
   const s = settingByKey(arg);
   // любая кнопка, кроме начала ввода, отменяет ожидание числа
   if (action !== 'i') cancelSettingsInput(st.userId);
+  if (action === 'a' || action === 'ar' || action === 'ap' || action === 'ad' || action === 'ady') return onAppCallback(st, cb, { ack, edit }, action);
 
   if (action === 'h') {
     await ack();
@@ -241,6 +245,7 @@ export function startSettingsInput(userId, key, now = Date.now()) {
 
 export function cancelSettingsInput(userId) {
   waiting.delete(String(userId));
+  cancelAppInput(userId); // команда или кнопка другого экрана снимает и ожидание папки приложения
 }
 
 /**
@@ -249,7 +254,7 @@ export function cancelSettingsInput(userId) {
  */
 export async function onSettingsInput(st, text, now = Date.now()) {
   const wait = waiting.get(String(st.userId));
-  if (!wait) return onUserRootInput(st, text, now);
+  if (!wait) return (await onAppFolderInput(st, text, now)) || onUserRootInput(st, text, now);
   const lang = langOf(st.userId);
   const s = settingByKey(wait.key);
   if (!s || isPendingExpired(wait, now)) {

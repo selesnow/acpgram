@@ -756,3 +756,167 @@ test('альбом: буфер сортирует сообщения по messag
   const sent = first(calls, 'runTurn');
   assert.deepEqual(sent[3].files.map((f) => f.name), ['a.txt', 'b.txt']);
 });
+
+test('пользователь приложения: без готового приложения доступ закрыт (fail-closed), записи сохраняются', async () => {
+  const { initApp } = await import('../src/app/config.mjs');
+  const { deps, calls, users } = depsFor();
+  users.set(500, { status: 'active', level: 'app' });
+  const routing = createBotRouting(deps);
+  try {
+    initApp('', { engineIds: ['gemini'] }); // APP_PROJECT не задан
+    assert.equal(routing.hasAccess(500), false);
+    assert.equal(routing.hasAccess(USER), true, 'уровни разработчика приложения не касаются');
+    assert.equal(routing.hasAccess(ADMIN), true);
+
+    await routing.handleUpdate(message(500, 'привет'));
+    assert.deepEqual(first(calls, 'say'), ['say', 500, 'app.unavailable']);
+    assert.equal(first(calls, 'handleUnknownUser'), undefined, 'запрос доступа не предлагается: доступ у пользователя есть');
+    assert.equal(first(calls, 'runTurn'), undefined);
+    calls.length = 0;
+
+    await routing.handleUpdate(callback(500, 'ui:help'));
+    assert.deepEqual(first(calls, 'tg'), ['tg', 'answerCallbackQuery', { callback_query_id: 'cb', text: 'app.unavailable' }]);
+    assert.equal(users.get(500).status, 'active');
+  } finally {
+    initApp('', { engineIds: [] });
+  }
+});
+
+test('пользователь приложения: при готовом приложении доступ есть', async () => {
+  const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { initApp } = await import('../src/app/config.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'acpapp-'));
+  mkdirSync(join(dir, '.acpgram'));
+  writeFileSync(join(dir, '.acpgram', 'app.json'), JSON.stringify({ name: 'A', engines: { mode: 'fixed', allowed: { gemini: {} } } }));
+  const { deps, users } = depsFor();
+  users.set(500, { status: 'active', level: 'app' });
+  const routing = createBotRouting(deps);
+  try {
+    initApp(dir, { engineIds: ['gemini'] });
+    assert.equal(routing.hasAccess(500), true);
+    initApp(dir, { engineIds: [] }); // конфиг перестал проходить проверку
+    assert.equal(routing.hasAccess(500), false);
+  } finally {
+    initApp('', { engineIds: [] });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------- маска команд пользователя приложения ----------
+
+const APP_USER = 600;
+const NO_CAPS = { engineChoice: false, modelChoice: false, login: false, schedule: false };
+
+/** Стенд с пользователем приложения и готовым приложением; cleanup снимает режим приложения. */
+async function appMaskEnv(caps = NO_CAPS) {
+  const { appCommandAllowed } = await import('../src/app/policy.mjs');
+  const { initApp } = await import('../src/app/config.mjs');
+  const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'acpapp-'));
+  mkdirSync(join(dir, '.acpgram'));
+  writeFileSync(join(dir, '.acpgram', 'app.json'), JSON.stringify({ name: 'A', engines: { mode: 'fixed', allowed: { gemini: {} } } }));
+  initApp(dir, { engineIds: ['gemini'] });
+  const env = depsFor();
+  env.users.set(APP_USER, { status: 'active', level: 'app' });
+  env.deps.isAppUser = (id) => id === APP_USER;
+  env.deps.commandAllowed = (id, name) => id !== APP_USER || appCommandAllowed(name, caps);
+  env.routing = createBotRouting(env.deps);
+  env.cleanup = () => {
+    initApp('', { engineIds: [] });
+    rmSync(dir, { recursive: true, force: true });
+  };
+  return env;
+}
+
+test('маска команд: пользователю приложения закрыты /files, /git, /project, базовые работают', async () => {
+  const { routing, calls, cleanup } = await appMaskEnv();
+  try {
+    for (const command of ['/files', '/git', '/project', '/engine', '/model', '/login', '/users', '/settings']) {
+      calls.length = 0;
+      await routing.handleUpdate(message(APP_USER, command));
+      const handlers = names(calls).filter((n) => /^handle(Files|Git|Project|Engine|Model|Login|Settings)$|^adminCommand$/.test(n));
+      assert.deepEqual(handlers, [], `${command}: обработчик не должен вызываться`);
+      assert.ok(calls.some((c) => c[0] === 'say' && (c[2] === 'cmd.unavailable' || c[2] === 'admin.only')), `${command}: пользователь получает отказ`);
+    }
+    for (const [command, handler] of [['/sessions', 'handleSessions'], ['/new', 'endAgent'], ['/topics', 'handleTopics']]) {
+      calls.length = 0;
+      await routing.handleUpdate(message(APP_USER, command));
+      assert.ok(names(calls).includes(handler), `${command}: должен работать`);
+    }
+  } finally {
+    cleanup();
+  }
+});
+
+test('маска команд: /engine и /model открываются политикой, /files — никогда', async () => {
+  const { routing, calls, cleanup } = await appMaskEnv({ engineChoice: true, modelChoice: true, login: true, schedule: false });
+  try {
+    for (const [command, handler] of [['/engine', 'handleEngine'], ['/model', 'handleModel']]) {
+      calls.length = 0;
+      await routing.handleUpdate(message(APP_USER, command));
+      assert.ok(names(calls).includes(handler), `${command}: открыта политикой`);
+    }
+    calls.length = 0;
+    await routing.handleUpdate(message(APP_USER, '/files'));
+    assert.ok(!names(calls).includes('handleFiles'), '/files закрыт даже при открытой политике');
+  } finally {
+    cleanup();
+  }
+});
+
+test('маска команд: старые кнопки закрытых команд не работают, разработчику всё как раньше', async () => {
+  const { routing, calls, cleanup } = await appMaskEnv();
+  try {
+    for (const [data, handler] of [['gt:v', 'onGitCallback'], ['fl:x', 'onFilesCallback'], ['nav:/', 'onNavCallback'], ['eng:claude', 'onEngineCallback'], ['mdl:x', 'onModelCallback'], ['wid:model', 'handleModel']]) {
+      calls.length = 0;
+      await routing.handleUpdate(callback(APP_USER, data));
+      assert.ok(!names(calls).includes(handler), `${data}: обработчик не вызывается`);
+      assert.deepEqual(first(calls, 'tg'), ['tg', 'answerCallbackQuery', { callback_query_id: 'cb', text: 'cmd.unavailable' }], data);
+    }
+    calls.length = 0;
+    await routing.handleUpdate(callback(APP_USER, 'ui:files'));
+    assert.ok(!names(calls).includes('handleFiles'));
+    calls.length = 0;
+    await routing.handleUpdate(callback(APP_USER, 'ses:abc'));
+    assert.ok(names(calls).includes('onSessionCallback'), '/sessions доступны');
+
+    calls.length = 0;
+    await routing.handleUpdate(message(USER, '/files'));
+    assert.ok(names(calls).includes('handleFiles'), 'разработчик: /files работает');
+    calls.length = 0;
+    await routing.handleUpdate(callback(USER, 'gt:v'));
+    assert.ok(names(calls).includes('onGitCallback'), 'разработчик: колбэки git работают');
+  } finally {
+    cleanup();
+  }
+});
+
+test('меню Telegram: у пользователя приложения своё меню из разрешённых команд, при смене уровня оно снимается', async () => {
+  const { routing, calls, users, deps, cleanup } = await appMaskEnv();
+  try {
+    deps.db.deleteSetting = (key) => calls.push(['deleteSetting', key]);
+    await routing.refreshUserMenu(APP_USER);
+    const sets = all(calls, 'tg').filter((c) => c[1] === 'setMyCommands');
+    assert.equal(sets.length, 3, 'en + ru + uk');
+    for (const set of sets) {
+      assert.deepEqual(set[2].scope, { type: 'chat', chat_id: APP_USER });
+      const cmds = set[2].commands.map((c) => c.command);
+      for (const closed of ['files', 'git', 'project', 'engine', 'model', 'login', 'users', 'settings', 'invite']) assert.ok(!cmds.includes(closed), `${closed} скрыто`);
+      for (const open of ['new', 'sessions', 'stop', 'help', 'start']) assert.ok(cmds.includes(open), `${open} есть`);
+    }
+    assert.equal(deps.db.getSetting(`menu:${APP_USER}`), '1');
+
+    users.set(APP_USER, { status: 'active', level: 'normal' });
+    deps.isAppUser = () => false;
+    calls.length = 0;
+    await routing.refreshUserMenu(APP_USER);
+    assert.equal(all(calls, 'tg').filter((c) => c[1] === 'deleteMyCommands').length, 3);
+    assert.deepEqual(first(calls, 'deleteSetting'), ['deleteSetting', `menu:${APP_USER}`]);
+
+    calls.length = 0;
+    await routing.refreshUserMenu(USER);
+    assert.deepEqual(all(calls, 'tg'), [], 'у обычного пользователя меню не трогается');
+  } finally {
+    cleanup();
+  }
+});

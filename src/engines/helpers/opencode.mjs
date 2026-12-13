@@ -18,8 +18,19 @@ const OPENCODE_PERMISSIONS = {
   full: { edit: 'allow', bash: 'allow', webfetch: 'allow', external_directory: 'allow' },
 };
 
+/**
+ * Права пользователя приложения: без вопросов. Правки — только в папках writable (правила по путям, последнее
+ * совпадение побеждает), выход за папку проекта закрыт. Запросов «ask» нет: заказчик на них не отвечает.
+ * @param {string[]} writable папки вида «work/» относительно проекта
+ */
+export function opencodeAppPermissions(writable = []) {
+  const edit = writable.length ? { '*': 'deny', ...Object.fromEntries(writable.map((w) => [`${w}**`, 'allow'])) } : 'deny';
+  return { edit, bash: 'allow', webfetch: 'allow', external_directory: 'deny' };
+}
+
 /** Конфиг прав OpenCode для уровня доступа (администратор — «Полный»; неизвестный уровень — «Чтение»). */
-export function opencodeConfig({ admin = false, level } = {}) {
+export function opencodeConfig({ admin = false, level, app = null } = {}) {
+  if (app) return { permission: opencodeAppPermissions(app.writable) };
   const key = admin ? 'full' : Object.hasOwn(OPENCODE_PERMISSIONS, level ?? '') ? level : 'read';
   return { permission: OPENCODE_PERMISSIONS[key] };
 }

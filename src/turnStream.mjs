@@ -1,6 +1,7 @@
 import { positiveEnv } from './app.mjs';
 import { stripAskMarks } from './asks.mjs';
 import { db, dbg, log } from './ctx.mjs';
+import { uiOf } from './appMask.mjs';
 import { stripGitMarks } from './gitMarks.mjs';
 import { forceStopAfter } from './forceStop.mjs';
 import { stripSendMarks } from './files.mjs';
@@ -54,7 +55,7 @@ export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRe
     if (!dirty && Date.now() - lastSent < HEARTBEAT_MS) return;
     dirty = false;
     lastSent = Date.now();
-    const d = composeDraft({ thought, steps, plan, answer: stripAskMarks(stripGitMarks(stripTitle(stripTopicMarks(stripSendMarks(neutralizeTgTags(clean(answer))))))), elapsedMs: Date.now() - startedAt, lang });
+    const d = composeDraft({ thought, steps: uiOf(st.userId).showSteps ? steps : [], plan, answer: stripAskMarks(stripGitMarks(stripTitle(stripTopicMarks(stripSendMarks(neutralizeTgTags(clean(answer))))))), elapsedMs: Date.now() - startedAt, lang });
     const draft = d.plain ? '(точки Telegram)' : d.markdown;
     if (draft !== lastText) dbg(`draft u${st.userId}`, draft);
     lastText = draft;

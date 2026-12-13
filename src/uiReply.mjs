@@ -40,13 +40,14 @@ function buttonOf(name, lang, topics) {
   return { name, text: t(LABELS[name], lang) };
 }
 
-export function replyButtons(lang, { admin = false, topics = null } = {}) {
-  const rows = LAYOUT.map((row) => row.map((name) => buttonOf(name, lang, topics)));
-  if (topics) rows[rows.length - 1].push(buttonOf('topics', lang, topics));
+export function replyButtons(lang, { admin = false, topics = null, allow = () => true } = {}) {
+  // allow(имя команды) — маска команд пользователя приложения: закрытые кнопки не показываются, пустые строки убираются
+  const rows = LAYOUT.map((row) => row.filter(allow).map((name) => buttonOf(name, lang, topics)));
+  if (topics && allow('topics')) rows[rows.length - 1].push(buttonOf('topics', lang, topics));
   if (admin) {
     for (const row of ADMIN_ROWS) rows.push(row.map((name) => buttonOf(name, lang, topics)));
   }
-  return rows;
+  return rows.filter((row) => row.length);
 }
 
 export const replyKeyboard = (lang, opts) => ({

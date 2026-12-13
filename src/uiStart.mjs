@@ -1,6 +1,6 @@
 import { DEFAULT_LANG, t } from './i18n.mjs';
 import { escHtml } from './telegram.mjs';
-import { defuseTgTags, hBold, th } from './uiShared.mjs';
+import { defuseTgTags, hBold, neutralizeTgTags, th } from './uiShared.mjs';
 
 /**
  * Экран /engine: текущий движок и кнопки выбора (eng:<id>). Текст — HTML.
@@ -41,9 +41,12 @@ const button = (text, data) => `<tg-button type="callback_data" data="${data}">$
  * Экран /start: rich-сообщение с кнопками. Кнопки присылают callback_data ui:<команда>.
  * @param {{level: string, project: string, engine: string, model?: string, isAdmin: boolean, note?: string, lang?: string}} o
  *   level, engine, model — уже переведённые названия (уровень доступа, движок, модель; по умолчанию «Авто»)
+ * app — экран пользователя приложения: {name, welcome, showModel}; вместо уровня и пути — название приложения, приветствие
+ * разработчика и (если разрешено) движок и модель.
  */
-export function startView({ level, project, engine, model, isAdmin, note, topics = null, lang = DEFAULT_LANG }) {
-  const cmd = (key) => t(`help.${key}`, lang);
+export function startView({ level, project, engine, model, isAdmin, note, topics = null, lang = DEFAULT_LANG, allow = () => true, app = null }) {
+  // allow(имя команды) — маска команд пользователя приложения: закрытые команды не показываются ни кнопкой, ни в списке
+  const cmd = (key) => (allow(key) ? t(`help.${key}`, lang) : null);
   const commands = [
     cmd('help'),
     cmd('project'),
@@ -59,27 +62,39 @@ export function startView({ level, project, engine, model, isAdmin, note, topics
     cmd('language'),
     cmd('keyboard'),
     ...(isAdmin ? [cmd('users'), cmd('active'), cmd('invite'), cmd('usage'), cmd('settings')] : []),
-  ];
-  const row = (items) => `<tg-button-row>${items.join('')}</tg-button-row>`;
+  ].filter(Boolean);
+  const row = (items) => (items.length ? `<tg-button-row>${items.join('')}</tg-button-row>` : '');
+  const btn = (name, text) => (allow(name) ? button(text, `ui:${name}`) : null);
   const rows = [
-    row([button(t('start.btn.project', lang), 'ui:project'), button(t('start.btn.new', lang), 'ui:new'), button(t('start.btn.sessions', lang), 'ui:sessions')]),
-    row([button(t('start.btn.engine', lang), 'ui:engine'), button(t('start.btn.model', lang), 'ui:model'), button(t('start.btn.close', lang), 'ui:close')]),
+    row([btn('project', t('start.btn.project', lang)), btn('new', t('start.btn.new', lang)), btn('sessions', t('start.btn.sessions', lang))].filter(Boolean)),
+    row([btn('engine', t('start.btn.engine', lang)), btn('model', t('start.btn.model', lang)), btn('close', t('start.btn.close', lang))].filter(Boolean)),
     // topics: 'on' | 'off' — режим «диалоги» (если у бота включены темы), null — кнопки нет
-    row([
-      button(t('start.btn.files', lang), 'ui:files'),
-      button(t('start.btn.git', lang), 'ui:git'),
-      button(t('btn.language', lang), 'ui:language'),
-      ...(topics ? [button(t(topics === 'on' ? 'start.btn.topicsOn' : 'start.btn.topicsOff', lang), 'ui:topics')] : []),
-    ]),
-  ];
+    row(
+      [
+        btn('files', t('start.btn.files', lang)),
+        btn('git', t('start.btn.git', lang)),
+        btn('language', t('btn.language', lang)),
+        ...(topics ? [btn('topics', t(topics === 'on' ? 'start.btn.topicsOn' : 'start.btn.topicsOff', lang))] : []),
+      ].filter(Boolean),
+    ),
+  ].filter(Boolean);
   if (isAdmin) {
     rows.push(row([button(t('start.btn.users', lang), 'ui:users'), button(t('start.btn.invite', lang), 'ui:invite'), button(t('start.btn.active', lang), 'ui:active')]));
     rows.push(row([button(t('start.btn.settings', lang), 'ui:settings')]));
   }
+  const head = app
+    ? [
+        t('app.start.title', lang, { name: escHtml(app.name) }),
+        app.welcome ? neutralizeTgTags(app.welcome) : t('app.start.intro', lang),
+        ...(app.showModel ? [t('app.start.info', lang, { engine: escHtml(engine), model: escHtml(model ?? t('auto', lang)) })] : []),
+      ]
+    : [
+        t('start.title', lang),
+        t('start.intro', lang, { engine: escHtml(engine) }),
+        t('start.info', lang, { engine: escHtml(engine), model: escHtml(model ?? t('auto', lang)), level: escHtml(level), project: defuseTgTags(project) }), // путь — внутри кода
+      ];
   return [
-    t('start.title', lang),
-    t('start.intro', lang, { engine: escHtml(engine) }),
-    t('start.info', lang, { engine: escHtml(engine), model: escHtml(model ?? t('auto', lang)), level: escHtml(level), project: defuseTgTags(project) }), // путь — внутри кода
+    ...head,
     ...(topics === 'on' ? [t('start.topics', lang)] : []),
     ...rows,
     `<details><summary>${t('start.commands', lang)}</summary>\n\n${commands.map((c) => `- ${c}`).join('\n')}\n\n</details>`,

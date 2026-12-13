@@ -57,6 +57,7 @@ Check it yourself after installing: `npm audit signatures` verifies the registry
 - **Project files, bypassing the agent** — `/files` lists the project files, creates a file from a message, uploads a file from your device and deletes files. The contents never go into a model request, which is how secrets (`.env`, keys) get into a project.
 - **Git: GitHub and GitLab** — `/git` connects an account with an access token, clones a repository picked from a list, and pulls, pushes or "saves and pushes" changes. The token stays with the bot and is not given to the agent; files with secrets never get into commits.
 - **Personal workspaces** — with `USER_WORKSPACES=1` each teammate gets their own folder inside the projects root and chooses projects only there; a new project is created with the "➕ New project" button.
+- **Application mode** (`APP_PROJECT`) — the bot as a wrapper around a ready-made coding-agent project for teammates who do not develop: the "App user" level, a reduced command set, a pinned project, project protection by a git guard, identity variables for skills (see "Application mode"). Without `APP_PROJECT` nothing changes.
 - **Sessions** — `/sessions` resumes a previous conversation (in the engine it was created in), even after a restart; if the old history cannot be loaded, the bot starts a new session, reports it, and reapplies the chosen model, reasoning level, and access mode. `/new` starts fresh; `/close` unloads the agent process.
 - **Team access** — invite links and access requests; per-user access levels, engines and model restrictions; `/active` shows who is working and lets the admin end any session.
 - **Audit log** — SQLite database with sessions, requests, tool calls, permissions, answers, token usage and cost.
@@ -369,6 +370,91 @@ With `API_KEY_PROXY=1` the bot starts a local proxy on `127.0.0.1` and the agent
 
 > Without the sandbox an agent mode limits what the agent does, but does **not isolate** it: the agent runs with the rights of the account the bot runs under. The project folder is where it starts, not a jail. All users share the API keys and quotas. The agent process does not get the bot token, and of the API keys only those of its own engine (Claude Code — `ANTHROPIC_API_KEY`, Codex — `OPENAI_API_KEY`, Gemini CLI and Antigravity — the Google keys, Grok — `XAI_API_KEY`, GitHub Copilot CLI — `COPILOT_GITHUB_TOKEN`, OpenCode — all of them), but the agent can still read files on disk, including the bot's `.env`. Give the "Full" level (Claude Code `bypassPermissions`) deliberately.
 
+### Application mode
+
+The second way to use AcpGram is a **wrapper around a coding agent for people who do not develop**. A developer builds an agent project: its own `AGENTS.md`, skills with scripts and subagents, MCP servers (for example, access to company data sources and export to spreadsheets). Colleagues who just need results get access to the bot and ask in plain text ("export this customer's sales for the month to a spreadsheet") instead of asking a department. The main scenario — an AI development environment in Telegram — is unchanged: application mode is switched on only by the `APP_PROJECT` setting. One installation serves one application; several departments mean several installations (each with its own data folder, `.env` and service).
+
+**Setting it up**
+
+1. Prepare the application project: `AGENTS.md`, skills, MCP. The folder must be a git repository with at least one commit — the project protection relies on it.
+2. Create `.acpgram/app.json` (described below).
+3. Set the folder: `APP_PROJECT=<path>` in `.env`, or `/settings` → "🧩 Application" → "Set application folder" — it applies immediately, no restart. The bot checks that the folder is not inside the bot data (`.env`, database) and does not contain it.
+4. Grant access: `/invite`, the access request and the `/users` card now offer the **"App user"** level. It exists only while `APP_PROJECT` is set.
+
+**`.acpgram/app.json`**
+
+```json
+{
+  "name": "Analytics on demand",
+  "welcome": "welcome.md",
+  "engines": {
+    "mode": "choice",
+    "default": "opencode",
+    "allowed": {
+      "opencode": { "auth": "shared",   "models": { "mode": "fixed", "value": "provider/model" } },
+      "claude":   { "auth": "personal", "models": { "mode": "any" } }
+    }
+  },
+  "ui": { "showSteps": true, "showTokens": false, "showModel": false },
+  "writable": ["work/", "output/"]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | application name: shown in `/start` and messages instead of paths |
+| `welcome` | greeting file (a path inside the application folder, up to 8 KB): shown in `/start` |
+| `engines.mode` | `fixed` — one engine, no choice for the user; `choice` — the user picks from the list |
+| `engines.default` | default engine (always granted) |
+| `engines.allowed.<engine>.auth` | engine sign-in: `shared` — the server's shared sign-in, `personal` — the user's own account, `both` — shared by default, personal is enabled on the teammate card |
+| `engines.allowed.<engine>.models` | models: `{"mode": "fixed", "value": …}` — one, `{"mode": "list", "values": […]}` — a list, `{"mode": "any"}` — any model of the engine |
+| `ui.showSteps` | the agent's steps in the reply, `true` by default |
+| `ui.showTokens` | tokens, context and cost, `false` by default |
+| `ui.showModel` | model, reasoning effort and sign-in kind, `false` by default |
+| `writable` | project folders (relative paths) the agent may write to; without them the project is read-only |
+
+The `quickPrompts`, `schedule` and `feedback` fields are parsed but do nothing yet: later stages use them (quick-request buttons, schedules, reply ratings).
+
+**What an app user sees**
+
+- Commands: always `/start`, `/help`, `/new`, `/stop`, `/close`, `/sessions`, `/topics`, `/language`, `/keyboard`. Topics and `/sessions` work as usual, so users can return to earlier dialogs.
+- `/engine` and `/model` — only if the application offers a choice (several engines or models); `/login` — only if some engine uses personal sign-in.
+- `/project`, `/files`, `/git` and administrator commands are closed. Closed commands are hidden from the Telegram menu (each user has their own), from the `/start` buttons, and old buttons or typed commands answer "command unavailable".
+- The project is pinned to the application. Server paths are never shown: the application name is shown instead.
+- The progress of the work stays visible; tokens, cost and model are hidden with the `ui` setting.
+
+**Engines, models and sign-in: the application frame and the teammate card**
+
+An app user's rights are the **intersection** of the policy in `app.json` and what is granted on the `/users` card: the application sets the frame, the administrator may narrow it for a person but never widen it. Developers work exactly as before.
+
+**Agent rights and project protection**
+
+An app user cannot judge a command like `Rscript -e …`, so permission requests are never shown to them: the engine treats them as the "Full" level, and any remaining requests are decided by the bot. Everything the application skills do (commands, reading, network) is allowed; writing files is allowed only inside `writable`, and an edit with an unknown path or outside those folders is rejected. In addition:
+
+- **OpenCode** gets path-based rights: edits only in `writable`, commands and network allowed, leaving the project folder denied.
+- **Git guard.** Before and after every turn the bot compares the project state (`git`) and reverts everything changed outside `writable`: modified and deleted files are restored, stray new files are removed. The revert goes back to the state *before the turn*, so uncommitted developer edits made earlier are preserved. Before reverting, what the agent wrote is copied to a quarantine folder `data/app-guard/`; the user gets a short message, the administrator gets the file list, the request and the quarantine path. The guard notices tampering with the repository settings and a moved `HEAD`. Without a git repository the guard is off and the administrator is warned.
+- **What the guard does not do:** it does not see files from `.gitignore`, does not control what the agent does outside the project folder (that is the job of the OS sandbox), and with simultaneous requests it may attribute a change to another user (the notification says so). Engines other than OpenCode have no folder protection of their own — they are limited by the bot's decisions and the guard; `/settings` → "Application" shows this warning.
+- **Secrets.** The application `.env` files are read only by code that the skills run; the agent is told not to open or show them. For data sources prefer an MCP server that keeps the credentials itself.
+- **Failure closes access.** If `APP_PROJECT` is removed or `app.json` fails validation, app users are not admitted and see "the application is temporarily unavailable" (their records stay), and the administrator gets one warning with the reason.
+
+For a wide circle of users run the bot under a dedicated low-privilege OS account and, on Linux, enable the agent sandbox (`AGENT_SANDBOX=bwrap`).
+
+**User identity for skills and MCP**
+
+The bot passes environment variables to the agent (and into the sandbox); a skill or MCP server decides by itself which data this person may see. Only the bot sets the values.
+
+| Variable | Value |
+|---|---|
+| `ACPGRAM_USER_ID` | Telegram ID |
+| `ACPGRAM_USERNAME`, `ACPGRAM_FIRST_NAME` | Telegram username and first name (may be empty) |
+| `ACPGRAM_ROLE` | `admin`, `developer` or `app` |
+| `ACPGRAM_LEVEL` | access level (`read`, `normal`, `full`, `app`; `admin` for the administrator) |
+| `ACPGRAM_LANG` | interface language (`en`, `ru`, `uk`) |
+
+**Hints to the agent.** Instead of the developer hints (Git, "put the secret in with `/files`"), an app user's agent gets a description of its role: the user is not a developer, the application must not be changed, files go only into `writable`, and replies are in plain words without paths. The `[[git:push]]` and `[[git:pull]]` marks are ignored; `[[send:]]`, `[[ask:]]` and `[[topic:]]` work as usual.
+
+Application status, config reload and turning the mode off are under `/settings` → "🧩 Application".
+
 ## Configuration (`.env`)
 
 | Variable | Required | Description |
@@ -387,6 +473,7 @@ With `API_KEY_PROXY=1` the bot starts a local proxy on `127.0.0.1` and the agent
 | `GITHUB_CLIENT_ID`, `GITLAB_CLIENT_ID` | no | identifiers of your own applications for signing in with a link and a code: on GitHub an OAuth App with Device Flow enabled, on GitLab.com an application with Device authorization grant enabled (not confidential); `0` turns that sign-in off for the service. By default the AcpGram applications are used |
 | `GIT_AGENT_AUTH` | `1` | `1` — the Git sign-in is also given to agents: they pull and push by themselves, but teammates' tokens are visible to them and may end up in a model request; `0` — the token stays with the bot, pulls and pushes are done with buttons in `/git` |
 | `GIT_COMMAND` | no | path to `git` if it is not in `PATH` |
+| `APP_PROJECT` | no | application folder (application mode: the bot as a wrapper around an agent project for users without developer access; it holds `.acpgram/app.json`). Also changed in `/settings` → "Application" without a restart. See "Application mode" |
 | `USER_WORKSPACES` | no | `1` — personal workspaces: each teammate chooses projects only inside their own folder `<root>/<Telegram ID>`, the administrator sees the whole root. Requires `PROJECTS_ROOT`; the bot does not start without it |
 | `DEFAULT_ENGINE` | no | `gemini` (default), `claude`, `agy`, `codex`, `opencode`, `qwen` or `copilot`. Grok cannot be set here: it is available only through `/engine`. The bot does not start if this engine is not installed |
 | `ENGINE_VERSION_POLICY` | no | `warn` — do not block an engine with an old or unparseable version, keep it available with a warning in `/engine`; without it such an engine is unavailable |
@@ -450,6 +537,10 @@ src/
   setup.mjs       setup wizard
   service.mjs     service: nssm (Windows), systemd --user (Linux), launchd (macOS)
   bot.mjs         message and button routing, access checks
+  app/            application mode: config (reads and validates .acpgram/app.json), policy (engines, models, sign-in, command mask), access (access and fail-closed), permit (permission-request decisions), guard (git guard), identity (ACPGRAM_*), notes (agent hints)
+  appMask.mjs     command mask and display settings of an app user
+  appGuard.mjs    guard during a user turn: git operation queue, notifications
+  appUi.mjs       the "Application" section of /settings
   engines.mjs     engine facade: re-exports src/engines/ (existing imports keep working)
   engines/
     contract.mjs  adapter contract v1: required fields, safe defaults, defineEngine

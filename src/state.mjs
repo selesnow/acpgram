@@ -1,13 +1,17 @@
 // @ts-check
 // Состояние по пользователям: у каждого свой процесс агента, движок, проект, флаг «занят» и разрешения.
-import { ADMIN_ID, IDLE_MINUTES, IDLE_MS, LEVEL_KEYS, MAX_AGENTS, db, langOf, levelName, log, pending, say } from './ctx.mjs';
+import { ADMIN_ID, IDLE_MINUTES, IDLE_MS, MAX_AGENTS, db, isAppUser, isLevel, langOf, levelName, log, pending, say } from './ctx.mjs';
+import { relative } from 'node:path';
 import { positiveEnv } from './app.mjs';
+import { appConfig, appRoot } from './app/config.mjs';
+import { commandAllowOf } from './appMask.mjs';
+import { identityEnv } from './app/identity.mjs';
 import { availableCommandNames, setSyncKill, syncKillEnabled } from './acp.mjs';
 import { proxySession, revokeProxyToken } from './apiKeyProxy.mjs';
 import { grokError, t } from './i18n.mjs';
-import { bumpAuthEpoch, canUseEngine, modelAllowed, parseJson } from './access.mjs';
+import { bumpAuthEpoch, canUseEngine, defaultEngineOf, modelAllowed, parseJson } from './access.mjs';
 import { authWho, needLoginKey, personalNeedsLogin } from './engineAuth.mjs';
-import { actualModelFromUpdate, DEFAULT_ENGINE, ENGINES, createAgent, engineCommand, engineMode, getEngine, modeAllowed, resolveEngine } from './engines.mjs';
+import { actualModelFromUpdate, DEFAULT_ENGINE, ENGINES, createAgent, engineCommand, engineMode, getEngine, isAvailable, modeAllowed, resolveEngine } from './engines.mjs';
 import { CASE_INSENSITIVE_FS, HOME, ROOT, USER_WORKSPACES, insideRoot, isPersonalRoot, isWithin, myRootLabel, prefOfUser, pushRecent, rootModeOf, rootRel, samePath, showPath, userRoot } from './projects.mjs';
 import { SANDBOX, agentSandbox } from './sandbox.mjs';
 import { GIT_AGENT_AUTH, agentGitEnv, refreshAccounts } from './gitAccess.mjs';
@@ -42,7 +46,7 @@ const states = new Map(); // userId -> состояние
 const START_TIMEOUT_MS = positiveEnv('AGENT_START_TIMEOUT', 120) * 1000;
 
 export function canApprovePlan(who) {
-  return Boolean(who?.admin) || (LEVEL_KEYS.includes(who?.level) && who.level !== 'read');
+  return Boolean(who?.admin) || (isLevel(who?.level) && who.level !== 'read');
 }
 
 export const ADMIN_SANDBOX = process.env.ADMIN_SANDBOX === '1';
@@ -57,10 +61,18 @@ export const rootPrefOf = (userId) => (isAdmin(userId) ? null : prefOfUser(db.ge
  * настройке (весь корень, папка <корень>/<Telegram ID> или своя папка внутри корня), без неё — по общей USER_WORKSPACES.
  * null — режим без корня.
  */
-export const rootOf = (userId) => userRoot(userId, { admin: isAdmin(userId), pref: rootPrefOf(userId) });
+export const rootOf = (userId) => (isAppUser(userId) ? appRootOf() : userRoot(userId, { admin: isAdmin(userId), pref: rootPrefOf(userId) }));
+
+export { isAppUser };
+
+/**
+ * Корень пользователя приложения — проект приложения. Пока приложение не готово, корень — несуществующая папка:
+ * ни одна проверка insideRoot с ним не пройдёт, доступ закрывается, а не расширяется.
+ */
+const appRootOf = () => appRoot() ?? '<app-unavailable>';
 
 /** Сотрудник ограничен собственной папкой (личной или выбранной администратором), а не общим корнем. */
-export const isRestricted = (userId) => !isAdmin(userId) && Boolean(ROOT) && rootModeOf(rootPrefOf(userId), USER_WORKSPACES) !== 'shared';
+export const isRestricted = (userId) => isAppUser(userId) || (!isAdmin(userId) && Boolean(ROOT) && rootModeOf(rootPrefOf(userId), USER_WORKSPACES) !== 'shared');
 
 /**
  * Папка — «своя» сотрудника: он один в ней хозяин и сам кладёт файлы и создаёт проекты при любом уровне доступа.
@@ -68,7 +80,7 @@ export const isRestricted = (userId) => !isAdmin(userId) && Boolean(ROOT) && roo
  * права в ней определяет уровень доступа, иначе «Чтение» писал бы в файлы «Обычного».
  */
 export function ownsRoot(userId) {
-  if (!isRestricted(userId)) return false;
+  if (isAppUser(userId) || !isRestricted(userId)) return false; // проект приложения принадлежит разработчику, а не пользователю
   const mine = rootRel(userId, rootPrefOf(userId));
   if (mine === null || mine === '') return false;
   const key = (rel) => (CASE_INSENSITIVE_FS ? rel.toLowerCase() : rel);
@@ -82,7 +94,14 @@ export const errorRootOf = (userId) => (isRestricted(userId) ? rootOf(userId) : 
 const defaultDirOf = (userId) => rootOf(userId) ?? HOME;
 
 /** Путь для показа пользователю: относительно его корня, на его языке (личное пространство — без пути на сервере). */
-export const userPath = (userId, p, lang = langOf(userId)) => showPath(p, lang, rootOf(userId));
+export const userPath = (userId, p, lang = langOf(userId)) => (isAppUser(userId) ? appPath(p) : showPath(p, lang, rootOf(userId)));
+
+/** Путь для пользователя приложения: корень — название приложения, глубже — путь от корня; пути сервера не показываются. */
+const appPath = (p) => {
+  const root = appRootOf();
+  const name = appConfig()?.name ?? '—';
+  return samePath(p, root) ? name : isWithin(p, root) ? relative(root, p) : name;
+};
 
 /** Проект для названия темы: личное пространство целиком называется «Моё пространство», а не числом — именем папки. */
 export const topicProject = (userId, project, lang = langOf(userId)) => {
@@ -126,11 +145,45 @@ export const setPlanHandler = (fn) => {
  * иначе движок по умолчанию. Работающая сессия всегда в движке своего процесса, даже если выбор с тех пор изменился.
  */
 export const engineOf = (st) =>
-  st.agent && !st.agent.closed ? st.agent.engine : canUseEngine(st.userId, st.engine) ? ENGINES[st.engine] : resolveEngine(null);
+  st.agent && !st.agent.closed ? st.agent.engine : canUseEngine(st.userId, st.engine) ? ENGINES[st.engine] : userDefaultEngine(st.userId);
+
+/** Переменные ACPGRAM_* для процесса агента пользователя. */
+const userIdentityEnv = (userId) => {
+  const u = db.getUser(userId);
+  return identityEnv({ userId, username: u?.username, firstName: u?.first_name, level: u?.level, admin: isAdmin(userId), lang: langOf(userId) });
+};
+
+/**
+ * Движок по умолчанию пользователя. У пользователя приложения это движок приложения; если он недоступен на сервере,
+ * запасного движка нет: общий движок по умолчанию ему не выдан, и запуск закрывается проверкой в startAgent.
+ */
+const userDefaultEngine = (userId) => {
+  const id = defaultEngineOf(userId);
+  return isAvailable(id) || !isAppUser(userId) ? resolveEngine(id) : ENGINES[id];
+};
+
+/**
+ * Уровень пользователя для движка. Пользователь приложения работает как на уровне «Полный» — без запросов разрешений:
+ * заказчик не может оценить команду; ограничения (запись только в writable) накладывают who.app и бот (app/permit.mjs).
+ */
+const engineLevel = (userId) => {
+  const level = db.getUser(userId)?.level;
+  return isAppUser(userId) ? 'full' : level;
+};
+
+/** Кто работает в сессии — для адаптеров движков (режимы, окружение, конфиг прав). */
+export const whoOf = (userId, auth = {}) => ({
+  userId,
+  admin: isAdmin(userId),
+  level: engineLevel(userId),
+  // пользователь приложения: папки, куда разрешена запись (относительно проекта); адаптеры с правами по путям используют их
+  app: isAppUser(userId) ? { writable: appConfig()?.writable ?? [] } : null,
+  ...auth,
+});
 
 /** Режим сессии для пользователя в его движке; для неизвестного уровня — самый безопасный (чтение). */
 export function modeFor(userId, engine = getEngine(DEFAULT_ENGINE)) {
-  return engineMode(engine, { admin: isAdmin(userId), level: db.getUser(userId)?.level });
+  return engineMode(engine, { admin: isAdmin(userId), level: engineLevel(userId) });
 }
 
 /** Название уровня доступа пользователя на его языке (администратор — свой уровень). */
@@ -138,7 +191,7 @@ export function levelLabel(userId) {
   const lang = langOf(userId);
   if (isAdmin(userId)) return t('level.admin', lang);
   const level = db.getUser(userId)?.level;
-  return LEVEL_KEYS.includes(level) ? levelName(level, lang) : '—';
+  return isLevel(level) ? levelName(level, lang) : '—';
 }
 
 // ---- темы в личном чате (Bot API 9.3): режим «диалоги» ----
@@ -162,6 +215,7 @@ export const needReplyKeyboard = (userId, topic = 0) => !replyKeyboardOff(userId
 export const replyKeyboardOpts = (userId) => ({
   admin: isAdmin(userId),
   topics: topicsSupport.enabled ? (topicsOn(userId) ? 'on' : 'off') : null,
+  allow: commandAllowOf(userId), // маска команд пользователя приложения (возможности вычисляются один раз)
 });
 
 /** Номер диалога для сообщения из темы threadId: в режиме «диалоги» — сама тема, иначе 0 (один диалог на пользователя). */
@@ -321,7 +375,11 @@ export function applyRootChange(userId) {
   const root = rootOf(userId);
   for (const st of statesOf(userId)) {
     stopUser(st, 'root');
-    if (!(root ? insideRoot(st.project, root) : st.project)) {
+    // проект пользователя приложения закреплён: всегда корень приложения (его папка могла смениться)
+    if (isAppUser(userId) && st.project !== root) {
+      st.project = root;
+      st.resumeId = null;
+    } else if (!(root ? insideRoot(st.project, root) : st.project)) {
       st.project = defaultDirOf(userId);
       st.resumeId = null;
     }
@@ -511,16 +569,28 @@ async function startAgent(st, options = /** @type {{resume?: string}} */ ({})) {
   const { resume } = options;
   // папка проекта проверяется перед каждым запуском: её могли удалить или подменить ссылкой после выбора,
   // а агент не должен стартовать вне корня пользователя
+  // проект пользователя приложения закреплён: сохранённый в памяти или в теме (прежняя папка приложения, проект разработчика
+  // до смены уровня) заменяется корнем приложения, иначе он остался бы без доступа: выбрать проект ему нечем
+  if (isAppUser(st.userId) && st.project !== rootOf(st.userId)) {
+    st.project = rootOf(st.userId);
+    st.resumeId = null;
+  }
   const cwd = insideRoot(st.project, rootOf(st.userId));
   if (!cwd) {
     log('⚠️ папка проекта недоступна или вне корня пользователя — агент не запущен | пользователь', st.userId, '| проект', st.project);
-    throw new ProjectError(t('state.projectGone', langOf(st.userId)));
+    // пользователю приложения выбирать проект нечем (/project закрыт): отвечаем общим «приложение недоступно»
+    throw new ProjectError(t(isAppUser(st.userId) ? 'app.unavailable' : 'state.projectGone', langOf(st.userId)));
   }
   // в режиме «вход у агента» токен должен быть свежим на старте сессии (вход по коду у GitLab живёт 2 часа)
   if (GIT_AGENT_AUTH) await refreshAccounts(st.userId).catch((e) => log('git: обновление входа перед запуском агента:', e.message));
   releaseSessionElsewhere(st, resume);
   reserveSlot(st);
   const engine = engineOf(st);
+  // запасной движок не подставляется: пользователь работает только в выданном ему (для пользователя приложения — в рамке приложения)
+  if (isAppUser(st.userId) && !canUseEngine(st.userId, engine.id)) {
+    log('⚠️ движок не выдан пользователю или недоступен — агент не запущен | пользователь', st.userId, '| движок', engine.id);
+    throw new ProjectError(t('state.engineDenied', langOf(st.userId)));
+  }
   const allowed = modeFor(st.userId, engine);
   // режим входа: на личном входе процесс получает каталог входа сотрудника, а ключей и токенов администратора не получает;
   // если сотрудник ещё не вошёл, на общий вход бот не переключается — просит войти (/login)
@@ -543,9 +613,10 @@ async function startAgent(st, options = /** @type {{resume?: string}} */ ({})) {
     a = createAgent(engine, {
     cwd,
     wrap: sandboxFor(st, cwd, engine),
-    extraEnv: agentGitEnv(st.userId),
+    // личность пользователя (ACPGRAM_*) и git-вход; у пользователя приложения git-входа нет
+    extraEnv: { ...(isAppUser(st.userId) ? {} : agentGitEnv(st.userId)), ...userIdentityEnv(st.userId) },
     // уровень доступа — и в окружение процесса (у OpenCode права задаются конфигом, а не режимом сессии)
-      who: { userId: st.userId, admin: isAdmin(st.userId), level: db.getUser(st.userId)?.level, ...auth },
+      who: whoOf(st.userId, auth),
     proxy,
     onUpdate: (u) => {
       // собственные команды агента («/compact» у Claude Code) — приходят и во время запуска; по ним бот отличает
