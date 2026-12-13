@@ -1,3 +1,4 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
 - [low] **Personal sign-in hardening (`/login`):** stricter environment isolation for all engines, standalone OpenCode sign-in and full sign-out, safer key entry (commands and regular messages no longer get captured as keys), and single active sign-in per user.
 - [skip] Sandbox home-directory pass-through for personal Claude/Gemini configs, Antigravity `modelProvider` cleanup on switch to personal mode, and access revocation cleanup.
+- [skip] Personal sign-in cleanup: model-list requests are now stopped synchronously on sign-out and access revocation, and OpenCode revocation removes its config, cache and state folders too.

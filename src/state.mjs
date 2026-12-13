@@ -335,10 +335,11 @@ export function applyRootChange(userId) {
  * начатый вход в этот движок отменяется: он завершился бы уже после смены режима или отзыва.
  */
 export function applyAuthChange(userId, engineId, { sync = false, reason = 'auth' } = {}) {
-  bumpAuthEpoch(userId, engineId); // идущий запрос списка моделей под прежним входом устарел
   const wasSync = syncKillEnabled();
   if (sync) setSyncKill(true);
   try {
+    // идущий запрос списка моделей под прежним входом устарел; закрывается внутри синхронного окна, как и сессии
+    bumpAuthEpoch(userId, engineId);
     for (const st of statesOf(userId)) {
       if (st.login?.engineId === engineId) dropLogin(st, userId);
       if (st.agent?.engine?.id === engineId) stopUser(st, reason);
@@ -370,10 +371,10 @@ function dropLogin(st, userId) {
  * в удалённый каталог, а сотрудник без доступа получил бы «вход выполнен».
  */
 export function stopAllUserSessions(userId, reason, { sync = false } = {}) {
-  bumpAuthEpoch(userId);
   const wasSync = syncKillEnabled();
   if (sync) setSyncKill(true);
   try {
+    bumpAuthEpoch(userId); // запросы списка моделей закрываются в том же синхронном окне, что и сессии
     for (const st of statesOf(userId)) {
       dropLogin(st, userId);
       stopUser(st, reason);

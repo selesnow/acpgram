@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { ENGINES } from '../src/engines.mjs';
 import { DatabaseSync } from 'node:sqlite';
-import { opencodeAuthPath, opencodeClearDbAuth, opencodeDbHasAuth, opencodeDbPath, opencodeHasLogin, opencodeLoginMarker, opencodeLoginSig, opencodePersonalDirs, opencodePersonalHasLogin, opencodePersonalLogout, opencodePersonalMarker } from '../src/engines/helpers/opencode.mjs';
+import { opencodeAuthPath, opencodeClearDbAuth, opencodeDbHasAuth, opencodeDbPath, opencodeHasLogin, opencodeLoginMarker, opencodeLoginSig, opencodePersonalDirs, opencodePersonalHasLogin, opencodePersonalLogout, opencodePersonalMarker, opencodePersonalWipe } from '../src/engines/helpers/opencode.mjs';
 
 const base = mkdtempSync(join(tmpdir(), 'acpgram-opencode-login-'));
 const data = mkdtempSync(join(tmpdir(), 'acpgram-opencode-data-'));
@@ -89,6 +89,28 @@ test('OpenCode: личный вход своим сервером (--standalone)
       db.close();
     }
     assert.equal(opencodeClearDbAuth(join(homes, 'нет')), 0, 'нет базы — нечего удалять');
+  } finally {
+    rmSync(homes, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('opencodePersonalWipe: убирает папку opencode во всех XDG-каталогах и не трогает чужие', () => {
+  const homes = mkdtempSync(join(tmpdir(), 'acpgram-opencode-wipe-'));
+  try {
+    const user = 78;
+    const dirs = Object.values(opencodePersonalDirs(user, homes));
+    for (const dir of dirs) {
+      mkdirSync(join(dir, 'opencode'), { recursive: true });
+      writeFileSync(join(dir, 'opencode', 'file.txt'), 'x');
+      mkdirSync(join(dir, 'other-engine'), { recursive: true });
+      writeFileSync(join(dir, 'other-engine', 'keep.txt'), 'y');
+    }
+    opencodePersonalWipe(user, homes);
+    for (const dir of dirs) {
+      assert.equal(existsSync(join(dir, 'opencode')), false, `${dir}: папка opencode удалена`);
+      assert.equal(existsSync(join(dir, 'other-engine', 'keep.txt')), true, `${dir}: чужая папка осталась`);
+    }
+    assert.doesNotThrow(() => opencodePersonalWipe(user, homes), 'повторный вызов безопасен');
   } finally {
     rmSync(homes, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }

@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { DATA_DIR } from '../../app.mjs';
 import { nonEmptyFile } from './auth.mjs';
+import { removePersonalFiles } from './personal.mjs';
 
 const OPENCODE_PERMISSIONS = {
   read: { edit: 'deny', bash: 'deny', webfetch: 'ask' },
@@ -162,6 +163,14 @@ export function opencodePersonalEnv(who = {}, base = DATA_DIR) {
   const dirs = opencodePersonalDirs(who?.userId, base);
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dirs;
+}
+
+/**
+ * Отзыв доступа: убирает папку `opencode` во всех четырёх XDG-каталогах сотрудника (данные, настройки, кэш, состояние).
+ * Соседние папки других движков в его домашней папке не трогаются.
+ */
+export function opencodePersonalWipe(userId, base = DATA_DIR) {
+  for (const dir of Object.values(opencodePersonalDirs(userId, base))) removePersonalFiles(dir, ['opencode']);
 }
 
 /** Отметка «вход из бота выполнен» у сотрудника: рядом с данными его OpenCode (выход удаляет её вместе с ними). */
