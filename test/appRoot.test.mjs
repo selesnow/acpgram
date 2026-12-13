@@ -211,7 +211,7 @@ test('inWritable при APP_PROJECT через ссылку: пути сравн
   assert.equal(cfg.appReady(), true);
   // агент видит реальный путь (cwd — realpath), а в .env указана ссылка
   assert.equal(cfg.inWritable(join(real, 'work', 'out.csv')), true);
-  assert.equal(cfg.inWritable(join(alias, 'work', 'out.csv')), false, 'путь через ссылку совпал бы только случайно; агент работает по реальному');
+  assert.equal(cfg.inWritable(join(alias, 'work', 'out.csv')), true, 'путь через ссылку раскрывается в реальный и тоже лежит внутри writable');
   assert.equal(cfg.inWritable(join(real, 'AGENTS.md')), false);
   assert.equal(state.rootOf(APP), real);
 });

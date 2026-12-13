@@ -3,7 +3,7 @@
 // Модуль чистый: проверяет и нормализует конфиг, читает его с диска и хранит текущее состояние (включено / ошибка).
 // Он ничего не знает о Telegram и движках: список id движков передаётся снаружи.
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export const APP_CONFIG_PATH = join('.acpgram', 'app.json');
 export const ENGINE_MODES = Object.freeze(['fixed', 'choice']);
@@ -262,10 +262,28 @@ export function readWelcome(rel, project = state.project) {
   }
 }
 
+/** Приводит путь к реальному: для несуществующего хвоста раскрывает ближайшего существующего родителя. */
+function realizePath(target) {
+  let cur = resolve(target);
+  /** @type {string[]} */
+  const tail = [];
+  for (;;) {
+    try {
+      const real = realpathSync(cur);
+      return tail.length ? join(real, ...tail.reverse()) : real;
+    } catch {
+      const parent = dirname(cur);
+      if (parent === cur) return resolve(target);
+      tail.push(cur.slice(parent.length).replace(/^[\\/]+/, ''));
+      cur = parent;
+    }
+  }
+}
+
 /** Путь p (абсолютный) лежит внутри папок writable приложения. */
 export function inWritable(p, config = appConfig(), project = state.root ?? state.project) {
   if (!config || !project) return false;
-  const rel = relative(project, resolve(p));
+  const rel = relative(realizePath(project), realizePath(p));
   if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false;
   const norm = `${rel.split(sep).join('/')}/`;
   return config.writable.some((w) => norm.startsWith(w));
