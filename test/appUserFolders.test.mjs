@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -76,7 +76,8 @@ test('папки создаются перед ходом, ACPGRAM_WORKDIR и п
     assert.equal(made.length, 2);
     assert.equal(existsSync(join(dir, 'work', '5')), true);
     const wd = userWorkdir(5);
-    assert.equal(wd, join(dir, 'work', '5'));
+    // бот хранит реальный путь папки приложения (macOS: /private/var, Windows: без коротких имён 8.3)
+    assert.equal(wd, join(realpathSync.native(dir), 'work', '5'));
     assert.equal(identityEnv({ userId: 5, level: 'app', workdir: wd }).ACPGRAM_WORKDIR, wd);
     assert.equal(identityEnv({ userId: 5, level: 'app' }).ACPGRAM_WORKDIR, '');
     assert.deepEqual(opencodeAppPermissions(userWritable(5)).edit, { '*': 'deny', 'work/5/**': 'allow', 'out/5/**': 'allow' });
