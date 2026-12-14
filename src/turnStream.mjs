@@ -18,7 +18,9 @@ const MAX_ANSWER_CHARS = 1024 * 1024;
 const MAX_THOUGHT_BUF = 4096;
 const MAX_STEPS = 5000;
 
-export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRequestId }) {
+export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRequestId, masker = null, turnMs = 0 }) {
+  let timedOut = false;
+  const mask = (s) => (masker && typeof s === 'string' ? masker.mask(s) : s);
   let answer = '';
   let answerTruncated = false;
   let thoughtBuf = '';
@@ -33,6 +35,7 @@ export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRe
   let lastUsage = null;
   let lastEvent = Date.now();
 
+  const maskTool = (tool) => (masker ? { ...tool, title: mask(tool.title), description: mask(tool.description), output: mask(tool.output) } : tool);
   const draftId = (Date.now() % 2_000_000_000) + 1;
   const addAnswer = (part) => {
     if (!part) return;
@@ -51,11 +54,22 @@ export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRe
       }, Math.min(TURN_IDLE_MS, 30_000))
     : null;
 
+  // предельная длительность хода (лимит turnMinutes пользователя приложения): ход отменяется, пользователю — сообщение
+  const turnTimer = turnMs
+    ? setTimeout(() => {
+        timedOut = true;
+        log('ход дольше лимита', turnMs / 60_000, 'мин — отменяем | пользователь', st.userId);
+        st.agent?.cancel?.();
+        forceStopAfter(st, { ms: 15_000, kill: (a) => a.close() });
+      }, turnMs)
+    : null;
+  turnTimer?.unref?.();
+
   const sendDraft = async () => {
     if (!dirty && Date.now() - lastSent < HEARTBEAT_MS) return;
     dirty = false;
     lastSent = Date.now();
-    const d = composeDraft({ thought, steps: uiOf(st.userId).showSteps ? steps : [], plan, answer: stripAskMarks(stripGitMarks(stripTitle(stripTopicMarks(stripSendMarks(neutralizeTgTags(clean(answer))))))), elapsedMs: Date.now() - startedAt, lang });
+    const d = composeDraft({ thought, steps: uiOf(st.userId).showSteps ? steps : [], plan, answer: stripAskMarks(stripGitMarks(stripTitle(stripTopicMarks(stripSendMarks(neutralizeTgTags(masker ? masker.maskStream(clean(answer)) : clean(answer))))))), elapsedMs: Date.now() - startedAt, lang });
     const draft = d.plain ? '(точки Telegram)' : d.markdown;
     if (draft !== lastText) dbg(`draft u${st.userId}`, draft);
     lastText = draft;
@@ -83,11 +97,11 @@ export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRe
       dirty = true;
     } else if (kind === 'agent_thought_chunk' && u.content?.type === 'text') {
       const last = lastThoughtTitle(thoughtBuf + u.content.text);
-      if (last.title) thought = last.title;
+      if (last.title) thought = mask(last.title);
       thoughtBuf = last.rest.slice(-MAX_THOUGHT_BUF);
       dirty = true;
     } else if (kind === 'tool_call') {
-      const tool = parseTool(u, engine);
+      const tool = maskTool(parseTool(u, engine));
       breakBeforeText = true;
       if (steps.length < MAX_STEPS) steps.push(tool);
       else if (!stepsTruncated) {
@@ -97,12 +111,12 @@ export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRe
       db.toolStarted(getRequestId(), tool);
       dirty = true;
     } else if (kind === 'plan' && Array.isArray(u.entries)) {
-      plan = u.entries;
+      plan = masker ? u.entries.map((e) => (typeof e?.content === 'string' ? { ...e, content: mask(e.content) } : e)) : u.entries;
       dirty = true;
     } else if (kind === 'usage_update') {
       lastUsage = u;
     } else if (kind === 'tool_call_update') {
-      const tool = parseTool(u, engine);
+      const tool = maskTool(parseTool(u, engine));
       const step = steps.find((s) => s.toolCallId === tool.toolCallId);
       if (step) {
         if (tool.status) step.status = tool.status;
@@ -123,6 +137,13 @@ export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRe
     },
     set answer(value) {
       answer = value;
+    },
+    /** Останавливает таймер turnMinutes (ход агента завершён, дальше — проверка стража и доставка). */
+    stopTurnTimer() {
+      if (turnTimer) clearTimeout(turnTimer);
+    },
+    get timedOut() {
+      return timedOut;
     },
     get truncated() {
       return answerTruncated;
@@ -153,6 +174,7 @@ export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRe
     stop() {
       clearInterval(timer);
       if (idleTimer) clearInterval(idleTimer);
+      if (turnTimer) clearTimeout(turnTimer);
     },
   };
 }

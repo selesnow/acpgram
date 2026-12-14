@@ -1,7 +1,7 @@
 // Страж в ходе пользователя приложения: снимок, откат, сообщения пользователю и администратору, дедупликация.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -171,4 +171,31 @@ test('одновременные ходы: второй ход получает 
   const c = await guard.guardBegin(st(APP));
   assert.notEqual(c.before, a.before);
   await guard.guardEnd(st(APP), c, { request: 'q3' });
+});
+
+test('личные папки: запись в чужую папку удаляется, ход, шедший одновременно, в своей папке не трогается', { skip: !hasGit }, async () => {
+  const APP2 = ADMIN + 3;
+  ctx.db.upsertUser({ user_id: APP2, username: 'req2', first_name: 'Req2', level: 'app', added_by: ADMIN });
+  writeFileSync(join(appDir, '.acpgram', 'app.json'), JSON.stringify({ name: 'A', engines: { mode: 'fixed', allowed: { gemini: {} } }, writable: ['work/'], userFolders: true }));
+  cfg.initApp(appDir, { engineIds: ['gemini'] });
+  mkdirSync(join(appDir, 'work', String(APP2)), { recursive: true });
+  take();
+
+  // одиночный ход APP пишет в папку APP2 — нарушение
+  const t1 = await guard.guardBegin(st(APP));
+  writeFileSync(join(appDir, 'work', String(APP2), 'planted.csv'), 'x');
+  await guard.guardEnd(st(APP), t1);
+  assert.equal(existsSync(join(appDir, 'work', String(APP2), 'planted.csv')), false);
+  const calls = take();
+  assert.ok(toChat(calls, ADMIN).some((m) => m.includes('planted.csv')), 'администратор уведомлён');
+  assert.ok(toChat(calls, APP).length > 0, 'пользователь уведомлён');
+
+  // одновременные ходы: APP2 пишет в свою папку, пока идёт ход APP — у APP это не нарушение
+  const a = await guard.guardBegin(st(APP));
+  const b = await guard.guardBegin(st(APP2));
+  writeFileSync(join(appDir, 'work', String(APP2), 'own.csv'), 'y');
+  await guard.guardEnd(st(APP), a);
+  await guard.guardEnd(st(APP2), b);
+  assert.equal(existsSync(join(appDir, 'work', String(APP2), 'own.csv')), true);
+  assert.equal(toChat(take(), ADMIN).some((m) => m.includes('own.csv')), false);
 });

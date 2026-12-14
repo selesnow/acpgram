@@ -5,7 +5,7 @@ import { sandboxEnv } from '../src/sandbox.mjs';
 
 test('identityEnv: роли admin / developer / app и значения', () => {
   const app = identityEnv({ userId: 5, username: 'ivan', firstName: 'Иван', level: 'app', lang: 'ru' });
-  assert.deepEqual(app, { ACPGRAM_USER_ID: '5', ACPGRAM_USERNAME: 'ivan', ACPGRAM_FIRST_NAME: 'Иван', ACPGRAM_LEVEL: 'app', ACPGRAM_ROLE: 'app', ACPGRAM_LANG: 'ru' });
+  assert.deepEqual(app, { ACPGRAM_USER_ID: '5', ACPGRAM_USERNAME: 'ivan', ACPGRAM_FIRST_NAME: 'Иван', ACPGRAM_LEVEL: 'app', ACPGRAM_ROLE: 'app', ACPGRAM_LANG: 'ru', ACPGRAM_WORKDIR: '' });
   assert.equal(identityEnv({ userId: 6, level: 'normal' }).ACPGRAM_ROLE, 'developer');
   const admin = identityEnv({ userId: 7, level: 'full', admin: true });
   assert.equal(admin.ACPGRAM_ROLE, 'admin');

@@ -169,3 +169,28 @@ test('askPermission: таймаут 5 минут отклоняет запрос
   assert.equal(button.style, 'danger');
   assert.deepEqual(button.disabled, {});
 });
+
+test('askPermission: при SECRET_MASK=all секрет скрыт и в команде, и в диффе правки', async () => {
+  const TOKEN = 'sk-diff-0123456789ABCDEF';
+  process.env.SECRET_MASK = 'all';
+  process.env.ACPGRAM_TEST_DIFF_TOKEN = TOKEN;
+  try {
+    const st = freshState();
+    calls.length = 0;
+    const pending = askPermission(st, {
+      sessionId: 'perm-session',
+      toolCall: { toolCallId: 'c-diff', kind: 'edit', title: 'config.yaml', content: [{ type: 'diff', path: 'config.yaml', oldText: 'token: old', newText: `token: ${TOKEN}` }] },
+      options: [allowOnce, rejectOnce],
+    });
+    await tick();
+    const sent = JSON.stringify(calls);
+    dropPermissions(st); // запрос закрывается до проверок: упавшая проверка не оставит висящий промис
+    await pending;
+    assert.ok(calls.some((c) => c.method === 'sendMessage'), 'запрос разрешения показан');
+    assert.ok(sent.includes('token:'), 'дифф в сообщении есть');
+    assert.equal(sent.includes('0123456789ABCDEF'), false);
+  } finally {
+    delete process.env.SECRET_MASK;
+    delete process.env.ACPGRAM_TEST_DIFF_TOKEN;
+  }
+});

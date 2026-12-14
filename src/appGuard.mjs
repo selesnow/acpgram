@@ -4,9 +4,14 @@
 //
 // Общий снимок: пока идёт хотя бы один ход, снимок один — тот, что сделан перед первым из них. Иначе откат одного хода
 // затёрся бы снимком другого, сделанным после нарушения: второй ход «восстановил» бы уже откаченное изменение.
+import { audit } from './appAudit.mjs';
 import { ADMIN_ID, db, isAppUser, langOf, log, say } from './ctx.mjs';
+import { isKnownUserFolder } from './appFolders.mjs';
 import { appConfig, appProject, appReady } from './app/config.mjs';
 import { beginGuard, finishGuard, guardActed, guardNotable, reportLines } from './app/guard.mjs';
+import { foreignChanges, removeForeign, snapshotFolders } from './app/folderGuard.mjs';
+import { DATA_DIR } from './app.mjs';
+import { join } from 'node:path';
 import { problemSignature } from './app/access.mjs';
 import { t } from './i18n.mjs';
 import { escHtml } from './telegram.mjs';
@@ -16,6 +21,8 @@ let queue = Promise.resolve();
 let active = 0;
 /** @type {Awaited<ReturnType<typeof beginGuard>>|null} */
 let shared = null;
+/** Открытые ходы: у каждого — кто работал одновременно с ним (их изменения в личных папках не приписать никому). */
+const open = new Set();
 
 /** Операции стража выполняются по одной: параллельные git-команды в одном репозитории спорят за index.lock. */
 const serial = (fn) => {
@@ -61,7 +68,20 @@ export async function guardBegin(st) {
       }
     }
     active++;
-    return { before: /** @type {NonNullable<typeof shared>} */ (shared), overlapped: active > 1 };
+    // личные папки: снимок файлов writable на диске — для этого хода, со своим набором «своих» папок
+    const config = appConfig();
+    const ticket = {
+      before: /** @type {NonNullable<typeof shared>} */ (shared),
+      overlapped: active > 1,
+      userId: st.userId,
+      // writable — как было до хода: перечитанный во время хода конфиг не должен сделать старые файлы «новыми»
+      writable: config?.writable ?? [],
+      folders: config?.userFolders ? await snapshotFolders(project, config.writable) : null,
+      peers: new Set([String(st.userId), ...[...open].map((x) => String(x.userId))]),
+    };
+    for (const x of open) x.peers.add(String(st.userId));
+    open.add(ticket);
+    return ticket;
   });
 }
 
@@ -72,6 +92,7 @@ export async function guardBegin(st) {
 export async function guardEnd(st, ticket, { request = '' } = {}) {
   if (!ticket) return null;
   try {
+    if (ticket.folders) await serial(() => checkFolders(st, ticket)).catch((e) => log('страж личных папок:', e.message));
     const report = await serial(() => finishGuard(ticket.before, { writable: appConfig()?.writable ?? [], tag: String(st.userId) }));
     const overlapped = ticket.overlapped || active > 1;
     if (!report.ok) {
@@ -90,7 +111,10 @@ export async function guardEnd(st, ticket, { request = '' } = {}) {
       '| карантин',
       report.quarantine ?? '—',
     );
-    if (guardActed(report)) say(st.to, t('app.guard.user', langOf(st.userId)));
+    if (guardActed(report)) {
+      say(st.to, t('app.guard.user', langOf(st.userId)));
+      audit(st.userId, 'guard_revert', { restored: report.restored.length, removed: report.removed.length + report.ignoredRemoved.length, git: report.gitRestored.length }, st.requestId);
+    }
     const al = langOf(ADMIN_ID);
     say(
       ADMIN_ID,
@@ -113,11 +137,48 @@ export async function guardEnd(st, ticket, { request = '' } = {}) {
     return report;
   } finally {
     // последний завершившийся ход сбрасывает общий снимок: следующий ход сделает свежий
+    open.delete(ticket);
     await serial(() => {
       active = Math.max(0, active - 1);
       if (active === 0) shared = null;
     });
   }
+}
+
+/**
+ * Личные папки после хода: новые файлы вне своих папок (чужие личные папки, корень writable) удаляются с копией
+ * в карантин, правки и удаления сообщаются администратору. Свои папки — пользователя и тех, кто работал одновременно.
+ */
+async function checkFolders(st, ticket) {
+  const project = appProject();
+  if (!project) return;
+  const after = await snapshotFolders(project, ticket.writable);
+  // личная папка — только папка известного пользователя бота: числовые папки данных («2024/») ею не считаются
+  const isUserDir = isKnownUserFolder;
+  const diff = foreignChanges(ticket.folders, after, { writable: ticket.writable, allowed: ticket.peers, isUserDir });
+  if (diff.truncated) return void log('страж личных папок: файлов в writable больше лимита снимка — сравнение пропущено | пользователь', st.userId);
+  if (!diff.removable.length && !diff.added.length && !diff.changed.length && !diff.deleted.length) return;
+  const quarantineDir = join(DATA_DIR, 'app-guard', `${new Date().toISOString().replace(/[:.]/g, '-')}-${st.userId}-folders`);
+  const res = removeForeign(project, diff.removable, quarantineDir);
+  log(`страж личных папок: удалено ${res.removed.length}, не удалено ${res.skipped.length}, новых вне папок ${diff.added.length}, изменено ${diff.changed.length}, пропало ${diff.deleted.length} | пользователь`, st.userId);
+  audit(st.userId, 'guard_revert', { foreignRemoved: res.removed.length, foreignKept: res.skipped.length + diff.added.length, foreignChanged: diff.changed.length, foreignDeleted: diff.deleted.length }, st.requestId);
+  if (res.removed.length) say(st.to, t('app.guard.user', langOf(st.userId)));
+  const lines = [
+    ...res.removed.map((p) => `+ ${p}`),
+    ...[...res.skipped, ...diff.added].map((p) => `? ${p}`),
+    ...diff.changed.map((p) => `~ ${p}`),
+    ...diff.deleted.map((p) => `- ${p}`),
+  ];
+  const al = langOf(ADMIN_ID);
+  say(
+    ADMIN_ID,
+    t('app.guard.folders', al, {
+      who: escHtml(`${userName(db.getUser(st.userId))} (${st.userId})`.trim()),
+      files: escHtml([...lines.slice(0, 20), ...(lines.length > 20 ? [`… +${lines.length - 20}`] : [])].join('\n')),
+      quarantine: res.quarantine ? escHtml(res.quarantine) : '—',
+    }),
+    { parse_mode: 'HTML' },
+  );
 }
 
 /**

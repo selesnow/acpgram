@@ -1,3 +1,4 @@
+import { LIMIT_KEYS, LIMIT_PRESETS } from './app/limits.mjs';
 import { DEFAULT_LANG, plural, t } from './i18n.mjs';
 import { pageNav } from './pagination.mjs';
 import { fmtCost, fmtTokens } from './uiProgress.mjs';
@@ -153,4 +154,44 @@ export function modelGrantsView({ userId, name, engine, models, allowed, group =
   }
   const toggles = models.map((m, i) => toggle(m, i, m.name));
   return { text, markup: { inline_keyboard: [...rowsOf(toggles, 2), ...footer] } };
+}
+
+// ---------- лимиты пользователя приложения (карточка /users → «⏱ Лимиты», блок в /usage) ----------
+
+
+/** Значение лимита и, где есть окно, текущий расход: «20 (использовано 7)». */
+function limitLine(key, limits, usage, lang) {
+  const used = { requestsPerHour: usage.hour.requests, requestsPerDay: usage.day.requests, tokensPerDay: usage.day.tokens, costPerDayUsd: usage.day.cost }[key];
+  const value = limits[key] === undefined ? t('limit.none', lang) : key === 'tokensPerDay' ? fmtTokens(limits[key]) : String(limits[key]);
+  const spent = used == null ? '' : ` · ${key === 'tokensPerDay' ? fmtTokens(used) : key === 'costPerDayUsd' ? `$${fmtCost(used)}` : used}`;
+  return `• ${t(`limit.name.${key}`, lang)}: ${value}${limits[key] !== undefined ? spent : ''}`;
+}
+
+/**
+ * Экран лимитов пользователя приложения с кнопками-пресетами.
+ * @param {{userId: number, name: string, limits: object, override: boolean, usage: object, lang?: string}} o
+ */
+export function limitsView({ userId, name, limits, override, usage, lang = DEFAULT_LANG }) {
+  const lines = LIMIT_KEYS.map((k) => limitLine(k, limits, usage, lang)).join('\n');
+  const source = t(override ? 'limit.srcOverride' : 'limit.srcDefault', lang);
+  const presets = LIMIT_PRESETS.map((p) => ({ text: t(`limit.preset.${p}`, lang), callback_data: `adm:lp:${userId}:${p}` }));
+  return {
+    text: t('limit.screen', lang, { name, lines, source }),
+    markup: { inline_keyboard: [presets.slice(0, 3), presets.slice(3), [{ text: t('adm.toCard', lang), callback_data: `adm:u:${userId}` }]] },
+  };
+}
+
+/**
+ * Блок «Пользователи приложения» для /usage: расход за сутки относительно лимитов.
+ * @param {{rows: {name: string, limits: object, usage: object}[], lang?: string}} o
+ */
+export function appUsageBlock({ rows, lang = DEFAULT_LANG }) {
+  if (!rows.length) return '';
+  const of = (used, limit, fmt = String) => (limit === undefined ? fmt(used) : `${fmt(used)}/${fmt(limit)}`);
+  const lines = rows.map(({ name, limits, usage }) => {
+    const d = usage.day;
+    const cost = d.cost != null && d.cost > 0 ? ` · ${of(d.cost, limits.costPerDayUsd, (v) => `$${fmtCost(v)}`)}` : '';
+    return `• ${name} — ${of(d.requests, limits.requestsPerDay)} ${t('usage.reqShort', lang)} · ${of(d.tokens, limits.tokensPerDay, fmtTokens)}${cost}`;
+  });
+  return `\n\n${t('usage.appHead', lang)}\n${lines.join('\n')}`;
 }

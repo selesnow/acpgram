@@ -1,6 +1,7 @@
 // Telegram-интерфейс к AI-агентам разработки (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode) через ACP.
 // Доступ: главный администратор (ALLOWED_USER_ID) и сотрудники, которым он выдал доступ. Остальным бот не отвечает,
 // кроме запроса доступа администратору.
+import { cleanupUserFolders } from './appFolders.mjs';
 import { closeApiKeyProxy, proxyBlockedEngineIds, proxyEnabled, startApiKeyProxy } from './apiKeyProxy.mjs';
 import { DEFAULT_ENGINE, ENGINES, agentEnv, checkEngines, isRequired, setAvailability, setSandboxBroken, versionPolicy } from './engines.mjs';
 import { SANDBOX, checkInSandbox, probeSandbox } from './sandbox.mjs';
@@ -327,6 +328,8 @@ async function main() {
     try {
       const n = await cleanupFiles();
       if (n) log(`удалено старых файлов: ${n}`);
+      const u = await cleanupUserFolders();
+      if (u) log(`удалено старых файлов в личных папках приложения: ${u}`);
     } catch (e) {
       log('очистка файлов:', e.message);
     }

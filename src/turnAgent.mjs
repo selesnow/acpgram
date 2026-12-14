@@ -6,7 +6,7 @@ import { canAuthFallback, isKeyAuthError, parseUsage, setPreferLoginAuth } from 
 import { errText, grokError, t } from './i18n.mjs';
 import { SECRETS_NOTE, buildPromptBlocks, generatedFileNote, outboxDir } from './files.mjs';
 import { gitNote } from './gitAccess.mjs';
-import { appConfig } from './app/config.mjs';
+import { appConfig, ensureUserFolders, userWritable } from './app/config.mjs';
 import { appNotes } from './app/notes.mjs';
 import { ClosedError, LimitError, ProjectError, endAgent, ensureAgent, errorRootOf, topicsOn } from './state.mjs';
 import { TITLE_NOTE, TOPIC_NOTE } from './topics.mjs';
@@ -45,10 +45,11 @@ export async function callAgent({ st, text, files, quote, lang, naming, stream, 
       else if (attempt > 0) db.setRequestSession(getRequestId(), a.dbSessionId);
       const outbox = outboxDir(st.userId);
       mkdirSync(outbox, { recursive: true });
+      if (isAppUser(st.userId)) ensureUserFolders(st.userId);
       const noteNow = (a.promptCount ?? 0) % OUTBOX_NOTE_EVERY === 0;
       a.promptCount = (a.promptCount ?? 0) + 1;
       // пользователю приложения вместо подсказок разработчика (Git, секреты через /files) — описание его роли в приложении
-      const notes = isAppUser(st.userId) ? [ASK_NOTE, ...appNotes({ writable: appConfig()?.writable })] : [ASK_NOTE, SECRETS_NOTE, gitNote(st.userId)];
+      const notes = isAppUser(st.userId) ? [ASK_NOTE, ...appNotes({ writable: userWritable(st.userId), personal: Boolean(appConfig()?.userFolders) })] : [ASK_NOTE, SECRETS_NOTE, gitNote(st.userId)];
       if (a.engine.generatedFiles) notes.push(generatedFileNote(outbox));
       if (topicsOn(st.userId)) notes.push(TOPIC_NOTE);
       const blocks = buildPromptBlocks({ text, files, caps: a.caps, outbox: noteNow ? outbox : null, quote, notes: noteNow ? notes.filter(Boolean) : [] });

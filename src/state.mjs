@@ -3,7 +3,7 @@
 import { ADMIN_ID, IDLE_MINUTES, IDLE_MS, MAX_AGENTS, db, isAppUser, isLevel, langOf, levelName, log, pending, say } from './ctx.mjs';
 import { relative } from 'node:path';
 import { positiveEnv } from './app.mjs';
-import { appConfig, appRoot } from './app/config.mjs';
+import { appConfig, appRoot, userWorkdir, userWritable } from './app/config.mjs';
 import { commandAllowOf } from './appMask.mjs';
 import { identityEnv } from './app/identity.mjs';
 import { availableCommandNames, setSyncKill, syncKillEnabled } from './acp.mjs';
@@ -150,7 +150,7 @@ export const engineOf = (st) =>
 /** Переменные ACPGRAM_* для процесса агента пользователя. */
 const userIdentityEnv = (userId) => {
   const u = db.getUser(userId);
-  return identityEnv({ userId, username: u?.username, firstName: u?.first_name, level: u?.level, admin: isAdmin(userId), lang: langOf(userId) });
+  return identityEnv({ userId, username: u?.username, firstName: u?.first_name, level: u?.level, admin: isAdmin(userId), lang: langOf(userId), workdir: isAppUser(userId) ? userWorkdir(userId) : null });
 };
 
 /**
@@ -177,7 +177,7 @@ export const whoOf = (userId, auth = {}) => ({
   admin: isAdmin(userId),
   level: engineLevel(userId),
   // пользователь приложения: папки, куда разрешена запись (относительно проекта); адаптеры с правами по путям используют их
-  app: isAppUser(userId) ? { writable: appConfig()?.writable ?? [] } : null,
+  app: isAppUser(userId) ? { writable: userWritable(userId) } : null,
   ...auth,
 });
 

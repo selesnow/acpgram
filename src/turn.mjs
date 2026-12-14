@@ -1,5 +1,5 @@
 import { askChoice, askRecord, ASK_PLACEHOLDER, extractAsks } from './asks.mjs';
-import { db, isAppUser, langOf, log, say } from './ctx.mjs';
+import { ADMIN_ID, db, isAppUser, langOf, log, say } from './ctx.mjs';
 import { FILE_PLACEHOLDER, extractSendMarks } from './files.mjs';
 import { clearStopTimer } from './forceStop.mjs';
 import { extractGitMarks } from './gitMarks.mjs';
@@ -10,6 +10,9 @@ import { dest, tg } from './telegram.mjs';
 import { extractTitle, extractTopicMarks } from './topics.mjs';
 import { callAgent } from './turnAgent.mjs';
 import { guardBegin, guardEnd } from './appGuard.mjs';
+import { secretMasker } from './secretMask.mjs';
+import { denyIfOver, limitsOf } from './appLimits.mjs';
+import { audit } from './appAudit.mjs';
 import { deliverTurn } from './turnDelivery.mjs';
 import { createTurnStream } from './turnStream.mjs';
 import { neutralizeTgTags } from './ui.mjs';
@@ -19,6 +22,7 @@ import { dropPermissions, dropXRequests, engineOf, findState, getState, statesOf
 export { onGrokRequestCallback, onPermissionCallback };
 
 export async function runTurn(st, text, { files = [], quote = null } = {}) {
+  if (denyIfOver(st)) return; // лимит пользователя приложения исчерпан: запрос не принимается (синхронно — до st.busy)
   const to = st.to;
   const dbText = files.length ? [text, `📎 ${files.map((f) => f.name).join(', ')}`].filter(Boolean).join('\n') : text;
   const lang = langOf(st.userId);
@@ -26,7 +30,8 @@ export async function runTurn(st, text, { files = [], quote = null } = {}) {
   const topicRow = st.topic ? db.getTopic(st.userId, st.topic) : null;
   const naming = Boolean(topicRow && !topicRow.named);
   if (topicRow) db.saveTopic(st.userId, st.topic, { hidden: false });
-  const clean = engine.cleanText;
+  const masker = secretMasker(st.userId);
+  const clean = masker ? (/** @type {string} */ s) => masker.mask(engine.cleanText(s)) : engine.cleanText;
   st.busy = true;
   st.suppress = false;
   st.lastActive = Date.now();
@@ -36,7 +41,7 @@ export async function runTurn(st, text, { files = [], quote = null } = {}) {
   const getRequestId = () => requestId;
   const beginRequest = (sessionId) => (st.requestId = requestId = db.startRequest(sessionId, dbText));
   const startedAt = Date.now();
-  const stream = createTurnStream({ st, to, clean, engine, lang, startedAt, getRequestId });
+  const stream = createTurnStream({ st, to, clean: engine.cleanText, engine, lang, startedAt, getRequestId, masker, turnMs: (limitsOf(st.userId).turnMinutes ?? 0) * 60_000 });
   st.onUpdate = stream.onUpdate;
 
   let outcome;
@@ -47,6 +52,7 @@ export async function runTurn(st, text, { files = [], quote = null } = {}) {
     try {
       outcome = await callAgent({ st, text, files, quote, lang, naming, stream, beginRequest, getRequestId });
     } finally {
+      stream.stopTurnTimer(); // ход агента закончен: ожидание стража в очереди git — не превышение turnMinutes
       await guardEnd(st, guard, { request: dbText }).catch((e) => log('git-страж:', e.message));
       stream.stop();
       clearStopTimer(st);
@@ -67,7 +73,9 @@ export async function runTurn(st, text, { files = [], quote = null } = {}) {
     const asked = extractAsks(gitted.text);
     const sent = extractSendMarks(asked.text, { placeholders: true });
     const answerText = sent.text.replace(FILE_PLACEHOLDER, '').replace(ASK_PLACEHOLDER, '').trim();
-    shouldDrain = await deliverTurn({ st, to, text, dbText, lang, engine, naming, ...outcome, startedAt, steps: stream.steps, sent, asked, gitted, titled, topical, answerText, truncated: stream.truncated, requestId });
+    shouldDrain = await deliverTurn({ st, to, text, dbText, lang, engine, naming, ...outcome, startedAt, steps: stream.steps, sent, asked, gitted, titled, topical, answerText, truncated: stream.truncated, requestId, masker, timedOut: stream.timedOut });
+    if (masker?.found.size) noteMasked(st, masker.found, requestId);
+    if (stream.timedOut) audit(st.userId, 'turn_timeout', { minutes: limitsOf(st.userId).turnMinutes ?? null }, requestId);
   } finally {
     st.busy = false;
     st.lastActive = Date.now();
@@ -76,10 +84,20 @@ export async function runTurn(st, text, { files = [], quote = null } = {}) {
   return drainQueue(st);
 }
 
+/** Секрет попал в вывод агента и скрыт: в журнал бота и администратору — только имена переменных, без значений. */
+function noteMasked(st, names, requestId) {
+  const list = [...names].join(', ');
+  log(`секрет скрыт в ответе (${list}) | пользователь`, st.userId, '| запрос', requestId);
+  audit(st.userId, 'secret_masked', { names: [...names] }, requestId);
+  if (st.userId === ADMIN_ID) return;
+  say(ADMIN_ID, t('secret.masked', langOf(ADMIN_ID), { user: st.userId, names: list }));
+}
+
 const settleNotice = (chatId, messageId, text) =>
   tg('editMessageText', { chat_id: chatId, message_id: messageId, text, reply_markup: { inline_keyboard: [] } }).catch(() => {});
 
 export async function enqueue(st, text, { quote = null } = {}) {
+  if (denyIfOver(st)) return;
   const lang = langOf(st.userId);
   const prev = st.queued;
   const item = { text, quote, messageId: null };

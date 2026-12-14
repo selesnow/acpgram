@@ -243,6 +243,50 @@ export function extractArchive(buffer, kind, destDir, { maxFiles = MAX_ARCHIVE_F
 }
 
 /**
+ * Обходит файлы архива в памяти (на диск ничего не пишется) и передаёт каждый в visit(имя, данные). Если visit вернул
+ * true — обход останавливается и возвращается true. Ссылки пропускаются; зашифрованные и неподдерживаемые записи
+ * (содержимое прочитать нельзя) передаются в onUnreadable(имя) — проверяющий решает, считать ли архив непроверенным.
+ * Лимиты те же, что у распаковки; превышение или повреждение — ArchiveError.
+ * @param {Buffer} buffer @param {'zip'|'tar'|'tgz'} kind @param {(name: string, data: Buffer) => boolean|void} visit
+ * @param {{maxFiles?: number, maxBytes?: number, onUnreadable?: (name: string) => void}} [o]
+ */
+export function scanArchive(buffer, kind, visit, { maxFiles = MAX_ARCHIVE_FILES, maxBytes = MAX_ARCHIVE_BYTES, onUnreadable = () => {} } = {}) {
+  let entries;
+  try {
+    if (kind === 'zip') entries = zipEntries(buffer);
+    else {
+      let tar = buffer;
+      if (kind === 'tgz') {
+        try {
+          tar = gunzipSync(buffer, { maxOutputLength: maxBytes + 16 * 1024 * 1024 });
+        } catch (e) {
+          throw new ArchiveError(tooBig(e) ? 'limit' : 'corrupt');
+        }
+      }
+      entries = tarEntries(tar);
+    }
+  } catch (e) {
+    throw e instanceof ArchiveError ? e : new ArchiveError('corrupt', e.message);
+  }
+  for (const e of entries) if (!e.dir && !e.link && e.unsupported) onUnreadable(e.name);
+  const files = entries.filter((e) => !e.dir && !e.link && !e.unsupported);
+  if (files.length > maxFiles || files.reduce((s, e) => s + e.size, 0) > maxBytes) throw new ArchiveError('limit');
+  let total = 0;
+  for (const e of files) {
+    let data;
+    try {
+      data = e.read(maxBytes - total);
+    } catch (err) {
+      throw err instanceof ArchiveError ? err : new ArchiveError('corrupt', err.message);
+    }
+    total += data.length;
+    if (total > maxBytes) throw new ArchiveError('limit');
+    if (visit(e.name, data)) return true;
+  }
+  return false;
+}
+
+/**
  * То же, что extractArchive, но в отдельном потоке (worker_threads): распаковка до 100 МБ (zlib) и запись файлов
  * занимают секунды, и в главном потоке на это время замирал бы весь бот — черновики и запросы всех пользователей.
  * Ошибки — те же ArchiveError с reason.

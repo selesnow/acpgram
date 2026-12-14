@@ -432,3 +432,18 @@ test('runTurn: первый ответ в теме без клавиатуры �
     tg.restore();
   }
 });
+
+test('runTurn занимает диалог синхронно: второе сообщение из той же пачки обновлений не стартует второй ход', async () => {
+  const st = state(null);
+  const tg = telegram();
+  const a = agent(st, 's-sync-busy', async () => ({ stopReason: 'end_turn' }));
+  try {
+    const first = runTurn(st, 'первое');
+    assert.equal(st.busy, true, 'busy выставлен до первого await');
+    await first;
+    assert.equal(st.busy, false);
+  } finally {
+    a.close();
+    tg.restore();
+  }
+});

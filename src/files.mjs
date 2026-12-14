@@ -270,7 +270,7 @@ export function extractSendMarks(text, { placeholders = false } = {}) {
 }
 
 /** Сколько файлов агента отправляем пользователю за один ответ. */
-const MAX_FILES_PER_TURN = 10;
+export const MAX_FILES_PER_TURN = 10;
 /** Файлы внутри ответа загружаются одним запросом вместе с ним; лимит загрузки Bot API — 50 МБ. */
 const MAX_EMBED_BYTES = 45 * 1024 * 1024;
 
@@ -278,10 +278,11 @@ const MAX_EMBED_BYTES = 45 * 1024 * 1024;
  * Ставит файлы агента в текст ответа на место меток (заглушки FILE_PLACEHOLDER из extractSendMarks):
  * доступный файл — блоком rich-сообщения (фото или документ), недоступный — строкой failText(имя, причина).
  * Файлы сверх maxBytes (суммарно) — в extra: уйдут отдельными сообщениями после ответа.
- * @param {{cwd: string, outbox: string, failText: (name: string, reason: string) => string, onSkip?: (path: string, reason: string) => void, maxBytes?: number}} o
+ * deny(путь) — необязательный запрет по пути (личные папки других пользователей). scan — необязательная проверка содержимого перед отправкой (app/fileScan.mjs).
+ * @param {{cwd: string, outbox: string, failText: (name: string, reason: string) => string, onSkip?: (path: string, reason: string) => void, maxBytes?: number, deny?: ((file: string) => boolean)|null, scan?: ((file: {path: string, name: string, buffer: Buffer}) => string|null)|null}} o
  * @returns {{text: string, media: Object<string, {path: string, name: string, size: number, buffer: Buffer, photo: boolean}>, extra: object[]}}
  */
-export function attachFiles(text, paths, { cwd, outbox, failText, onSkip = () => {}, maxBytes = MAX_EMBED_BYTES }) {
+export function attachFiles(text, paths, { cwd, outbox, failText, onSkip = () => {}, maxBytes = MAX_EMBED_BYTES, scan = null, deny = null }) {
   const media = {};
   const extra = [];
   let budget = maxBytes;
@@ -293,10 +294,16 @@ export function attachFiles(text, paths, { cwd, outbox, failText, onSkip = () =>
       onSkip(p, 'limit');
       return null;
     }
-    const r = resolveSendable(p, { cwd, outbox });
+    const r = resolveSendable(p, { cwd, outbox, deny });
     if (!r.ok) {
       onSkip(p, r.reason);
       return failText(basename(p), r.reason);
+    }
+    // проверка содержимого (секреты): scan(файл) → null, если можно отправлять, иначе причина ('secret' | 'unchecked')
+    const blocked = scan?.(r) ?? null;
+    if (blocked) {
+      onSkip(p, blocked);
+      return failText(r.name, blocked);
     }
     const file = { path: r.path, name: r.name, size: r.size, buffer: r.buffer, photo: ['image/jpeg', 'image/png'].includes(imageMimeOf(r.path)) && r.size <= PHOTO_MAX };
     if (r.size > budget) {
@@ -389,14 +396,14 @@ function isLinkedSecret(file) {
  * без секретов, только обычные файлы до MAX_FILE_BYTES. Ссылки и «..» разрешаются до проверки.
  * @returns {{ok: true, path: string, name: string, size: number, buffer: Buffer} | {ok: false, reason: 'missing'|'notfile'|'denied'|'changed'|'empty'|'big'}}
  */
-export function resolveSendable(p, { cwd, outbox, maxBytes = MAX_FILE_BYTES }) {
+export function resolveSendable(p, { cwd, outbox, maxBytes = MAX_FILE_BYTES, deny = null }) {
   const abs = isAbsolute(p) ? p : resolve(cwd, p);
   const outboxReal = outbox && real(outbox);
   const cwdReal = cwd && real(cwd);
   const allowed = (file) => {
     const inOutbox = Boolean(outboxReal && isWithin(file, outboxReal));
     const ok = inOutbox ? !isSecretName(join(sep, relative(outboxReal, file))) : Boolean(cwdReal && isWithin(file, cwdReal) && !isSecret(file));
-    return ok && !isLinkedSecret(file);
+    return ok && !isLinkedSecret(file) && !deny?.(file);
   };
   const r = readStable(abs, { allowed, maxBytes });
   if (!r.ok) return r;

@@ -412,6 +412,10 @@ The second way to use AcpGram is a **wrapper around a coding agent for people wh
 | `ui.showTokens` | tokens, context and cost, `false` by default |
 | `ui.showModel` | model, reasoning effort and sign-in kind, `false` by default |
 | `writable` | project folders (relative paths) the agent may write to; without them the project is read-only |
+| `secrets` | `{"files": [...], "minLength": 8}`: extra files holding secrets (relative, absolute or `~` paths, e.g. the bot account's `.Renviron`) and the minimum value length to mask |
+| `userFolders` | `true` — every `writable` folder becomes a personal `folder/<user id>/`; the bot creates it before a turn |
+| `retentionDays` | how long files stay in personal folders, 30 days by default |
+| `limits` | shared per-user limits: `requestsPerHour`, `requestsPerDay`, `tokensPerDay`, `costPerDayUsd`, `turnMinutes`; every field is optional |
 
 The `quickPrompts`, `schedule` and `feedback` fields are parsed but do nothing yet: later stages use them (quick-request buttons, schedules, reply ratings).
 
@@ -439,6 +443,16 @@ An app user cannot judge a command like `Rscript -e …`, so permission requests
 
 For a wide circle of users run the bot under a dedicated low-privilege OS account and, on Linux, enable the agent sandbox (`AGENT_SANDBOX=bwrap`).
 
+**Data protection, personal folders, limits and the audit log**
+
+- **Secret masking.** Values from the application's `.env` and `.Renviron`, from the `secrets.files` files, and — from the bot's own `.env` and environment — only of variables with secret-looking names (`*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `*_PWD`, `*_PAT`, `*_KEY`) are replaced with a marker in the user's language (`‹secret hidden›`) in the live draft, the answer, the work log, errors, buttons, topic titles and the database. The plain, URL-encoded and JSON-escaped forms are matched; the beginning of a token in a stream is hidden temporarily. Masking is always on for app users and, for developers and the administrator, with `SECRET_MASK=all`. The administrator gets one notice per turn with the variable name (never the value).
+- **Files with secrets are not sent.** Before `[[send:]]` files are checked in a worker thread. The type is detected by content, not by extension: `zip` (`xlsx`, `docx`), `tar` and `gzip` (including `.rds`) containers are opened, everything else is searched as UTF-8 and UTF-16 text. If a secret is found or the file cannot be checked (nested deeper than two levels, an entry over 20 MB, an encrypted archive, 7z, xz, bzip2, rar, zstd) the file is not sent, the user sees "the file contains confidential data" and the administrator is notified. Compressed streams inside PDF and data a skill uploads to Google Sheets behind the bot's back are not caught.
+- **Personal folders** (`userFolders`). Writing is allowed only in `folder/<own id>/`: the bot's permission decisions and OpenCode rules use the personal folders, and another user's file is never sent through `[[send:]]`. The agent gets `ACPGRAM_WORKDIR` with the path of the personal folder. Writes that bypass this through the shell are caught by the personal-folder guard: after a turn, new files in other users' personal folders are removed (only after a quarantine copy), while new files elsewhere in `writable`, changes and deletions are reported to the administrator: developers and scheduled scripts write there too, and the guard cannot restore previous content. Old files in personal folders (subfolders named by the id of a user the bot knows) are removed once a day (`retentionDays`). Without an OS sandbox, reading other folders through the agent's shell cannot be prevented.
+- **Limits.** Requests per hour and per day, tokens and spending per day (sliding windows over the database), and a maximum turn duration (`turnMinutes`). Over a limit, the request is refused with the time it frees up; the administrator gets one notice per user per day. In the `/users` card → "⏱ Limits" a person's limits can be widened (×2, ×5) or removed, and `/usage` shows app users' consumption against their limits. Engines without tokens and cost only get the request counter.
+- **Audit log.** `/users` card → "📜 Log": requests by page, a request card with steps, commands, permission decisions and events (file sent or not sent, secret hidden, guard revert, refused by a limit, stopped by time, rejected action); "📄 Export" sends a request or the whole session as a Markdown file. The log is read-only, administrator-only, and kept for `HISTORY_KEEP_DAYS`.
+
+**How to connect data to an application.** The best way is an MCP server that keeps its own credentials and checks rights itself using `ACPGRAM_*`: the secret reaches neither the project nor the agent's environment. `ACPGRAM_*` is a hint about who is working, not a rights check. If credentials do live in files, list them in `secrets.files`. For a wide audience run the bot under a dedicated OS account and, on Linux, with the sandbox. Masking does not catch re-encoded values (for example base64), compressed PDF streams, and data sent to Google Sheets. A URL with a token in its path (a webhook) counts as a secret, a plain API address does not.
+
 **User identity for skills and MCP**
 
 The bot passes environment variables to the agent (and into the sandbox); a skill or MCP server decides by itself which data this person may see. Only the bot sets the values.
@@ -464,6 +478,7 @@ Application status, config reload and turning the mode off are under `/settings`
 | `PROJECTS_ROOT` | no | projects root: projects can be chosen only inside it (team server). Without it any folder on the machine can be chosen, the home folder by default (personal install) |
 | `AGENT_SANDBOX` | no | `bwrap` — agent sandbox (Linux only, needs the `bubblewrap` package): a teammate's agent sees only their projects folder, their files and their own home folder. See "Agent sandbox" |
 | `ADMIN_SANDBOX` | no | `1` — sandbox the administrator too in folders inside `PROJECTS_ROOT` (only with `AGENT_SANDBOX=bwrap`; off by default) |
+| `SECRET_MASK` | no | `all` — hide secret values (`.env`, `.Renviron`, secret-looking environment variables) in agent answers not only for app users but also for developers and the administrator. Off by default |
 | `AGENT_ENV_HIDE`, `AGENT_ENV_PASS` | no | extra environment variables to hide from the agent or, respectively, to pass through (comma-separated lists). Without them the agent only gets the sign-in variables of its own engine (`authEnv` of the adapter: the Claude Code subscription token, `GH_TOKEN`/`GITHUB_TOKEN` for Copilot, any `*_API_KEY` for OpenCode, AWS, Azure and Vertex keys), and with `API_KEY_PROXY=1` it gets none of them |
 | `API_KEY_PROXY` | no | `1` — local API key proxy: the agent receives a short-lived token instead of the real key. Gemini, Claude, Antigravity, Codex and Qwen are supported; Grok, OpenCode and Copilot are unavailable. The bot does not start if the proxy fails |
 | `SANDBOX_RO_PATHS` | no | extra folders the sandbox can read (separated by `:`), e.g. where an engine is installed if it does not start in the sandbox |
@@ -537,7 +552,7 @@ src/
   setup.mjs       setup wizard
   service.mjs     service: nssm (Windows), systemd --user (Linux), launchd (macOS)
   bot.mjs         message and button routing, access checks
-  app/            application mode: config (reads and validates .acpgram/app.json), policy (engines, models, sign-in, command mask), access (access and fail-closed), permit (permission-request decisions), guard (git guard), identity (ACPGRAM_*), notes (agent hints)
+  app/            application mode: config (reads and validates .acpgram/app.json), policy (engines, models, sign-in, command mask), access (access and fail-closed), permit (permission-request decisions), guard (git guard), identity (ACPGRAM_*), notes (agent hints), secrets (secret registry and masking), fileScan (file check before sending), limits; next to them: appLimits, appAudit, auditUi (the log), appFolders (personal folders)
   appMask.mjs     command mask and display settings of an app user
   appGuard.mjs    guard during a user turn: git operation queue, notifications
   appUi.mjs       the "Application" section of /settings

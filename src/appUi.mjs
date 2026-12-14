@@ -6,6 +6,7 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { appConfig, appStatus, initApp, reloadApp } from './app/config.mjs';
+import { reloadSecrets } from './secretMask.mjs';
 import { errorLine } from './app/errorText.mjs';
 import { guardStatus } from './appGuard.mjs';
 import { refreshUserMenu } from './botRouting.mjs';
@@ -105,6 +106,7 @@ export async function applyAppFolder(path) {
   setEnvKey('APP_PROJECT', path);
   process.env.APP_PROJECT = path;
   const status = initApp(path, { engineIds: engineIds() });
+  reloadSecrets();
   await afterAppChange('folder');
   return status;
 }
@@ -134,6 +136,7 @@ export async function onAppCallback(st, _cb, { ack, edit }, action) {
   if (action === 'ar') {
     if (!appStatus().enabled) return ack(t('proj.stale', lang));
     reloadApp({ engineIds: engineIds() });
+    reloadSecrets(); // .env и secrets.files приложения перечитываются сразу, без ожидания кэша
     await afterAppChange('reload');
     await ack(t(appStatus().ready ? 'app.cfg.reloaded' : 'app.cfg.reloadFailed', lang));
     return edit(await appViewWithGuard(lang));

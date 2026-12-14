@@ -1,7 +1,11 @@
+import { basename } from 'node:path';
 import { placeAsks } from './asks.mjs';
+import { inOtherUserFolder } from './app/config.mjs';
+import { audit } from './appAudit.mjs';
+import { prescanFiles, prescannedScanner } from './app/fileScan.mjs';
 import { uiOf } from './appMask.mjs';
-import { db, dbg, isAppUser, log, say } from './ctx.mjs';
-import { FILE_PLACEHOLDER, attachFiles, outboxDir } from './files.mjs';
+import { ADMIN_ID, db, dbg, isAppUser, langOf, log, say } from './ctx.mjs';
+import { FILE_PLACEHOLDER, MAX_FILES_PER_TURN, attachFiles, outboxDir, resolveSendable } from './files.mjs';
 import { offerGitActions } from './gitUi.mjs';
 import { errText, t } from './i18n.mjs';
 import { errorRootOf, markReplyKeyboard, needReplyKeyboard, replyKeyboardOpts, topicProject, topicsOn, userPath } from './state.mjs';
@@ -22,6 +26,14 @@ async function nameTopic(st, title) {
   }
 }
 
+/** Файл с секретом не отправлен: администратору — имена переменных и файла, без значений. */
+function noteBlockedFile(st, names, file, requestId) {
+  audit(st.userId, 'file_blocked', { file, reason: 'secret', names }, requestId);
+  const list = names.join(', ');
+  log(`файл с секретом не отправлен (${list}) | пользователь`, st.userId, '|', file);
+  if (st.userId !== ADMIN_ID) say(ADMIN_ID, t('secret.fileBlocked', langOf(ADMIN_ID), { user: st.userId, names: list, file }));
+}
+
 async function sendLooseFiles(st, files, lang) {
   for (const f of files) {
     try {
@@ -34,8 +46,8 @@ async function sendLooseFiles(st, files, lang) {
   }
 }
 
-export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, stopReason, error, usage, agent, startedAt, steps, sent, asked, gitted, titled, topical = { topics: [] }, answerText, limited, truncated, requestId }) {
-  db.finishRequest(requestId, { stopReason, answer: answerText, error, usage: usage ?? {} });
+export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, stopReason, error, usage, agent, startedAt, steps, sent, asked, gitted, titled, topical = { topics: [] }, answerText, limited, truncated, requestId, masker = null, timedOut = false }) {
+  db.finishRequest(requestId, { stopReason, answer: answerText, error: masker && error ? masker.mask(error) : error, usage: usage ?? {} });
   if (st.suppress) {
     // ответ прерванного запроса не показываем. Очередь на момент остановки уже очистил stopUser:
     // всё, что в ней сейчас, пришло после остановки и отправляется как обычно
@@ -43,16 +55,34 @@ export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, 
     return Boolean(st.queued);
   }
   let final = answerText ? sent.text.trim() : sent.paths.length && !limited ? `${t('turn.files', lang)}\n\n${sent.text.trim()}` : t('turn.empty', lang);
-  if (stopReason === 'cancelled') final += `\n\n${t('turn.stopped', lang)}`;
+  if (timedOut) final += `\n\n${t('limit.turnTimeout', lang)}`;
+  else if (stopReason === 'cancelled') final += `\n\n${t('turn.stopped', lang)}`;
   if (truncated) final += `\n\n${t('turn.truncated', lang)}`;
+  const cwd = agent?.cwd ?? st.project;
+  const outbox = outboxDir(st.userId);
+  const deny = isAppUser(st.userId) ? (file) => inOtherUserFolder(file, st.userId) : null;
+  // проверка файлов на секреты — заранее и в отдельном потоке: распаковка xlsx/zip не должна останавливать бота.
+  // При отправке attachFiles сверяет отпечаток: файл, изменённый после проверки, не уходит
+  let scan = null;
+  if (masker && !limited && sent.paths.length) {
+    const files = sent.paths.slice(0, MAX_FILES_PER_TURN).map((p) => resolveSendable(p, { cwd, outbox, deny })).filter((r) => r.ok);
+    const results = await prescanFiles(files, masker.entries);
+    scan = prescannedScanner(results, (names, f) => noteBlockedFile(st, names, f.name, requestId));
+  }
   const placed = limited
     ? { text: final.replace(FILE_PLACEHOLDER, ''), media: {}, extra: [] }
     : attachFiles(final, sent.paths, {
-        cwd: agent?.cwd ?? st.project,
-        outbox: outboxDir(st.userId),
+        cwd,
+        outbox,
         failText: (name, reason) => t('file.sendFail', lang, { name, why: t(`file.why.${reason}`, lang) }),
-        onSkip: (p, reason) => log(`файл агента не отправлен (${reason}):`, p, '| пользователь', st.userId),
+        deny,
+        scan,
+        onSkip: (p, reason) => {
+          log(`файл агента не отправлен (${reason}):`, p, '| пользователь', st.userId);
+          if (reason !== 'secret') audit(st.userId, 'file_blocked', { file: basename(p), reason }, requestId);
+        },
       });
+  if (!limited) for (const f of [...Object.values(placed.media), ...placed.extra]) audit(st.userId, 'file_sent', { file: f.name ?? basename(f.path), size: f.size }, requestId);
   // подпись входа в подвале ответа — только у движков со своим текстом (authNoteKey); строка «🔑 Вход» в /engine есть у всех,
   // кто объявил authStatus
   const auth = engine?.authNoteKey ? (engine.authStatus?.({ userId: st.userId }) ?? null) : null;

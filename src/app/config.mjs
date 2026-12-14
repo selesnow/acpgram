@@ -2,8 +2,9 @@
 // Режим приложения: описание бота-обёртки над код-агентом в файле <APP_PROJECT>/.acpgram/app.json.
 // Модуль чистый: проверяет и нормализует конфиг, читает его с диска и хранит текущее состояние (включено / ошибка).
 // Он ничего не знает о Telegram и движках: список id движков передаётся снаружи.
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { normalizeLimits } from './limits.mjs';
 
 export const APP_CONFIG_PATH = join('.acpgram', 'app.json');
 export const ENGINE_MODES = Object.freeze(['fixed', 'choice']);
@@ -23,6 +24,10 @@ const MAX_FILE_BYTES = 256 * 1024;
  *   quickPrompts: string[],
  *   schedule: {enabled: boolean, maxPerUser: number},
  *   feedback: {chat: string|null, escalate: string|null},
+ *   secrets: {files: string[], minLength: number},
+ *   userFolders: boolean,
+ *   limits: import('./limits.mjs').Limits,
+ *   retentionDays: number,
  * }} AppConfig
  * @typedef {{ok: true, config: AppConfig, errors: []} | {ok: false, config: null, errors: AppError[]}} AppResult
  */
@@ -148,6 +153,17 @@ export function validateAppConfig(raw, { engineIds, projectDir }) {
   const sch = isObject(o.schedule) ? o.schedule : {};
   const maxPerUser = Number.isInteger(sch.maxPerUser) && sch.maxPerUser > 0 && sch.maxPerUser <= 100 ? sch.maxPerUser : 5;
   const fb = isObject(o.feedback) ? o.feedback : {};
+  const sec = isObject(o.secrets) ? o.secrets : {};
+  const secFiles = Array.isArray(sec.files) ? sec.files.map(str).filter(Boolean).slice(0, 20) : [];
+  if (o.secrets !== undefined && !isObject(o.secrets)) errors.push(fail('secrets', 'notObject'));
+  if (sec.files !== undefined && !Array.isArray(sec.files)) errors.push(fail('secrets.files', 'notArray'));
+  if (o.userFolders !== undefined && typeof o.userFolders !== 'boolean') errors.push(fail('userFolders', 'notBoolean'));
+  const userFolders = o.userFolders === true;
+  if (userFolders && !writable.length) errors.push(fail('userFolders', 'userFoldersNeedWritable'));
+  const retentionDays = Number.isInteger(o.retentionDays) && o.retentionDays >= 1 && o.retentionDays <= 3650 ? o.retentionDays : 30;
+  const lim = normalizeLimits(o.limits);
+  for (const key of lim.bad) errors.push(fail(key === '.' ? 'limits' : `limits.${key}`, key === '.' ? 'notObject' : 'badLimit'));
+  const minLength = Number.isInteger(sec.minLength) && sec.minLength >= 4 && sec.minLength <= 64 ? sec.minLength : 8;
 
   if (errors.length) return { ok: false, config: null, errors };
   return {
@@ -162,6 +178,10 @@ export function validateAppConfig(raw, { engineIds, projectDir }) {
       quickPrompts,
       schedule: { enabled: flag(sch.enabled, false), maxPerUser },
       feedback: { chat: str(fb.chat) || null, escalate: str(fb.escalate) || null },
+      secrets: { files: secFiles, minLength },
+      userFolders,
+      retentionDays,
+      limits: lim.limits,
     },
   };
 }
@@ -263,7 +283,7 @@ export function readWelcome(rel, project = state.project) {
 }
 
 /** Приводит путь к реальному: для несуществующего хвоста раскрывает ближайшего существующего родителя. */
-function realizePath(target) {
+export function realizePath(target) {
   let cur = resolve(target);
   /** @type {string[]} */
   const tail = [];
@@ -287,4 +307,53 @@ export function inWritable(p, config = appConfig(), project = state.root ?? stat
   if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false;
   const norm = `${rel.split(sep).join('/')}/`;
   return config.writable.some((w) => norm.startsWith(w));
+}
+
+// ---------- личные папки пользователей (userFolders) ----------
+
+/**
+ * Папки записи пользователя: без userFolders — общие writable, с ним каждая папка w превращается в w<id>/.
+ * @param {number} userId @param {AppConfig|null} [config]
+ */
+export const userWritable = (userId, config = appConfig()) => (!config ? [] : config.userFolders ? config.writable.map((w) => `${w}${userId}/`) : config.writable);
+
+/** Путь p внутри папок записи именно этого пользователя (его личных или общих при выключенном userFolders). */
+export function inUserWritable(p, userId, config = appConfig(), project = state.root ?? state.project) {
+  return Boolean(config) && inWritable(p, { ...config, writable: userWritable(userId, config) }, project);
+}
+
+/** Абсолютный путь первой личной папки пользователя (ACPGRAM_WORKDIR) или null, если личных папок нет. */
+export function userWorkdir(userId, config = appConfig(), project = state.root ?? state.project) {
+  if (!config?.userFolders || !project) return null;
+  const first = userWritable(userId, config)[0];
+  return first ? join(project, ...first.split('/').filter(Boolean)) : null;
+}
+
+/** Создаёт личные папки пользователя (до хода). Без userFolders ничего не делает. Возвращает созданные пути. */
+export function ensureUserFolders(userId, config = appConfig(), project = state.root ?? state.project) {
+  if (!config?.userFolders || !project) return [];
+  const made = [];
+  for (const w of userWritable(userId, config)) {
+    const dir = join(project, ...w.split('/').filter(Boolean));
+    try {
+      mkdirSync(dir, { recursive: true });
+      made.push(dir);
+    } catch {
+      /* папку не создать (права, файл с таким именем): запись в неё просто не пройдёт проверку */
+    }
+  }
+  return made;
+}
+
+/** Путь p лежит в личной папке другого пользователя (внутри writable, первый сегмент после папки — чужой id). */
+export function inOtherUserFolder(p, userId, config = appConfig(), project = state.root ?? state.project) {
+  if (!config?.userFolders || !project) return false;
+  const rel = relative(realizePath(project), realizePath(p));
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false;
+  const norm = `${rel.split(sep).join('/')}/`;
+  // самая длинная подходящая папка: writable может содержать вложенные папки («out/» и «out/sub/»)
+  const w = config.writable.filter((x) => norm.startsWith(x)).sort((a, b) => b.length - a.length)[0];
+  if (!w) return false;
+  const first = norm.slice(w.length).split('/')[0];
+  return first !== '' && first !== String(userId);
 }

@@ -44,7 +44,9 @@ export {
 
 export {
   activeSessionsView,
+  appUsageBlock,
   engineGrants,
+  limitsView,
   modelGrantsOverview,
   modelGrantsView,
   sessionStatus,

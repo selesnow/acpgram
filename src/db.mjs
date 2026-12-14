@@ -9,7 +9,7 @@ import { logError } from './log.mjs';
 const now = () => new Date().toISOString();
 const cut = (s, n) => (s == null ? null : String(s).slice(0, n));
 
-export const SCHEMA_VERSION = 33;
+export const SCHEMA_VERSION = 35;
 
 const SCHEMA_COLUMNS = {
   sessions: ['id', 'acp_session_id', 'user_id', 'chat_id', 'mode', 'cwd', 'engine', 'started_at', 'ended_at', 'end_reason'],
@@ -24,12 +24,13 @@ const SCHEMA_COLUMNS = {
   permissions: [
     'id', 'request_id', 'tool_call_id', 'title', 'options', 'chosen_option', 'outcome', 'asked_at', 'answered_at',
   ],
-  users: ['user_id', 'username', 'first_name', 'level', 'added_by', 'added_at', 'status', 'revoked_at', 'engines', 'models', 'root_mode', 'root_path', 'auth_modes'],
+  users: ['user_id', 'username', 'first_name', 'level', 'added_by', 'added_at', 'status', 'revoked_at', 'engines', 'models', 'root_mode', 'root_path', 'auth_modes', 'limits'],
   invites: ['code', 'level', 'created_by', 'created_at', 'expires_at', 'used_by', 'used_at'],
   access_requests: ['user_id', 'username', 'first_name', 'requested_at', 'status', 'decided_at'],
   topics: ['user_id', 'thread_id', 'name', 'named', 'project', 'engine', 'acp_session_id', 'hidden', 'created_at', 'updated_at'],
   git_accounts: ['user_id', 'host', 'login', 'name', 'email', 'token', 'expires_at', 'added_at', 'refresh_token', 'access_until'],
   engine_keys: ['user_id', 'engine', 'name', 'value', 'added_at'],
+  app_events: ['id', 'user_id', 'request_id', 'kind', 'detail', 'at'],
 };
 
 const verifySchema = (db) => {
@@ -130,6 +131,18 @@ export function openDb(path = 'data/bot.db') {
       answered_at   TEXT
     );
 
+    -- журнал аудита пользователей приложения: файлы, секреты, откаты стража, лимиты, отказы по разрешениям (без значений секретов)
+    CREATE TABLE IF NOT EXISTS app_events (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id    INTEGER NOT NULL,
+      request_id INTEGER,
+      kind       TEXT NOT NULL,
+      detail     TEXT,
+      at         TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_app_events_user ON app_events(user_id, id);
+    CREATE INDEX IF NOT EXISTS idx_app_events_request ON app_events(request_id);
+
     -- сотрудники, которым администратор выдал доступ (администратор задаётся в .env и здесь не хранится)
     CREATE TABLE IF NOT EXISTS users (
       user_id    INTEGER PRIMARY KEY,
@@ -144,7 +157,8 @@ export function openDb(path = 'data/bot.db') {
       models     TEXT,
       root_mode  TEXT,                -- папка проектов: shared | id | custom (NULL — по общей настройке)
       root_path  TEXT,                -- при custom: путь от корня проектов
-      auth_modes TEXT                 -- JSON {движок: personal | shared}: вход в движок (NULL — по настройке движка)
+      auth_modes TEXT,                -- JSON {движок: personal | shared}: вход в движок (NULL — по настройке движка)
+      limits     TEXT                 -- JSON: переопределение лимитов пользователя приложения (NULL — общие лимиты app.json)
     );
 
     -- одноразовые ссылки-приглашения
@@ -251,6 +265,8 @@ export function openDb(path = 'data/bot.db') {
   ]);
   // v1.44: режим входа в движки у сотрудника — JSON {движок: personal | shared}
   addColumns('users', [['auth_modes', 'TEXT']]);
+  // v1.46: переопределение лимитов пользователя приложения — JSON (NULL — общие лимиты app.json)
+  addColumns('users', [['limits', 'TEXT']]);
   // v1.19: тему можно убрать из списка тем проекта (Telegram не сообщает боту об удалении темы)
   addColumns('topics', [['hidden', 'INTEGER NOT NULL DEFAULT 0']]);
   // v1.30: вход по ссылке и коду — у GitLab такой токен живёт 2 часа и обновляется токеном обновления
@@ -318,6 +334,12 @@ export function openDb(path = 'data/bot.db') {
     setUserModels: db.prepare('UPDATE users SET models = ? WHERE user_id = ?'),
     setUserRoot: db.prepare('UPDATE users SET root_mode = ?, root_path = ? WHERE user_id = ?'),
     setUserAuthModes: db.prepare('UPDATE users SET auth_modes = ? WHERE user_id = ?'),
+    setUserLimits: db.prepare('UPDATE users SET limits = ? WHERE user_id = ?'),
+    // расход одного пользователя с момента since (скользящее окно): число запросов, токены, стоимость, начало самого раннего
+    userUsage: db.prepare(
+      `SELECT COUNT(r.id) AS requests, COALESCE(SUM(r.total_tokens), 0) AS tokens, SUM(r.cost_usd) AS cost, MIN(r.started_at) AS first_at
+         FROM requests r JOIN sessions s ON s.id = r.session_id WHERE s.user_id = ? AND r.started_at >= ?`,
+    ),
     insertTool: db.prepare(
       `INSERT OR IGNORE INTO tool_calls (request_id, tool_call_id, tool, kind, title, description, status, started_at)
        VALUES (?,?,?,?,?,?,?,?)`,
@@ -339,6 +361,26 @@ export function openDb(path = 'data/bot.db') {
          FROM requests r JOIN sessions s ON s.id = r.session_id
         WHERE r.started_at >= ? GROUP BY s.user_id ORDER BY tokens DESC, requests DESC`,
     ),
+    // журнал аудита
+    addEvent: db.prepare('INSERT INTO app_events (user_id, request_id, kind, detail, at) VALUES (?,?,?,?,?)'),
+    requestEvents: db.prepare('SELECT * FROM app_events WHERE request_id = ? ORDER BY id'),
+    userEvents: db.prepare('SELECT * FROM app_events WHERE user_id = ? AND request_id IS NULL ORDER BY id DESC LIMIT ?'),
+    countUserRequests: db.prepare('SELECT COUNT(r.id) AS n FROM requests r JOIN sessions s ON s.id = r.session_id WHERE s.user_id = ?'),
+    userRequests: db.prepare(
+      `SELECT r.id, r.user_text, r.started_at, r.finished_at, r.stop_reason, r.error, r.cost_usd, r.total_tokens, s.user_id
+         FROM requests r JOIN sessions s ON s.id = r.session_id WHERE s.user_id = ? ORDER BY r.id DESC LIMIT ? OFFSET ?`,
+    ),
+    requestRow: db.prepare(
+      `SELECT r.*, s.user_id, s.acp_session_id, s.engine AS session_engine
+         FROM requests r JOIN sessions s ON s.id = r.session_id WHERE r.id = ?`,
+    ),
+    requestTools: db.prepare('SELECT * FROM tool_calls WHERE request_id = ? ORDER BY id'),
+    requestPermissions: db.prepare('SELECT * FROM permissions WHERE request_id = ? ORDER BY id'),
+    sessionRequestIds: db.prepare(
+      `SELECT r.id FROM requests r JOIN sessions s ON s.id = r.session_id
+        WHERE s.user_id = ? AND ((? IS NOT NULL AND s.acp_session_id = ?) OR (? IS NULL AND s.id = ?)) ORDER BY r.id`,
+    ),
+    cleanupEvents: db.prepare('DELETE FROM app_events WHERE at < ?'),
     getTopic: db.prepare('SELECT * FROM topics WHERE user_id = ? AND thread_id = ?'),
     insertTopic: db.prepare('INSERT OR IGNORE INTO topics (user_id, thread_id, created_at, updated_at) VALUES (?,?,?,?)'),
     updateTopic: db.prepare(
@@ -449,6 +491,27 @@ export function openDb(path = 'data/bot.db') {
     setUserEngines: safe((id, list) => q.setUserEngines.run(list?.length ? JSON.stringify(list) : null, id)),
     setUserRoot: safe((id, mode, path) => q.setUserRoot.run(mode || null, mode === 'custom' ? path || null : null, id)),
     /** Режимы входа сотрудника по движкам: {движок: 'personal' | 'shared'}; пустая карта — «по настройке движка». */
+    /** Переопределение лимитов пользователя: объект {ключ: число} (0 — без лимита) или пусто/null — общие лимиты. */
+    /** Событие журнала аудита: kind и detail (объект без секретов); request — id запроса или null. */
+    addEvent: safe((userId, requestId, kind, detail) => q.addEvent.run(userId, requestId ?? null, kind, detail ? JSON.stringify(detail).slice(0, 2000) : null, now())),
+    requestEvents: (id) => safe(() => q.requestEvents.all(id))() ?? [],
+    /** События пользователя без запроса (отказы по лимитам), свежие первыми. */
+    userEvents: (userId, limit = 20) => safe(() => q.userEvents.all(userId, limit))() ?? [],
+    countUserRequests: (userId) => safe(() => q.countUserRequests.get(userId)?.n)() ?? 0,
+    userRequests: (userId, limit, offset = 0) => safe(() => q.userRequests.all(userId, limit, offset))() ?? [],
+    requestRow: (id) => safe(() => q.requestRow.get(id))() ?? null,
+    requestTools: (id) => safe(() => q.requestTools.all(id))() ?? [],
+    requestPermissions: (id) => safe(() => q.requestPermissions.all(id))() ?? [],
+    /** Все запросы той же сессии ACP, что и запрос requestId, по порядку (если id сессии нет — запросы одной строки sessions). */
+    sessionRequestIds: (requestId) =>
+      safe(() => {
+        const r = q.requestRow.get(requestId);
+        if (!r) return [];
+        return q.sessionRequestIds.all(r.user_id, r.acp_session_id ?? null, r.acp_session_id ?? null, r.acp_session_id ?? null, r.session_id).map((x) => x.id);
+      })() ?? [],
+    setUserLimits: safe((id, map) => q.setUserLimits.run(map && Object.keys(map).length ? JSON.stringify(map) : null, id)),
+    /** Расход пользователя с момента since (ISO): {requests, tokens, cost, first_at}. */
+    userUsage: (id, since) => safe(() => q.userUsage.get(id, since))() ?? { requests: 0, tokens: 0, cost: null, first_at: null },
     setUserAuthModes: safe((id, map) => q.setUserAuthModes.run(map && Object.keys(map).length ? JSON.stringify(map) : null, id)),
     setUserModels: safe((id, map) => q.setUserModels.run(map && Object.keys(map).length ? JSON.stringify(map) : null, id)),
     toolStarted: safe((requestId, t) =>
@@ -464,7 +527,7 @@ export function openDb(path = 'data/bot.db') {
       db.exec('BEGIN');
       try {
         const removed = Number(q.cleanupPermissions.run(before).changes) + Number(q.cleanupTools.run(before).changes) +
-          Number(q.cleanupRequests.run(before).changes) + Number(q.cleanupSessions.run(before).changes);
+          Number(q.cleanupRequests.run(before).changes) + Number(q.cleanupSessions.run(before).changes) + Number(q.cleanupEvents.run(before).changes);
         db.exec('COMMIT');
         return removed;
       } catch (e) {

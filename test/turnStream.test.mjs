@@ -32,7 +32,7 @@ after(() => {
   rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
-function startStream({ requestId = 'auto' } = {}) {
+function startStream({ requestId = 'auto', masker = null } = {}) {
   const session = db.startSession('s-stream', USER, USER, 'default', home, 'claude');
   const id = requestId === 'auto' ? db.startRequest(session, 'тест') : requestId;
   return createTurnStream({
@@ -43,6 +43,7 @@ function startStream({ requestId = 'auto' } = {}) {
     lang: 'ru',
     startedAt: Date.now(),
     getRequestId: () => id,
+    masker,
   });
 }
 
@@ -201,5 +202,26 @@ test('createTurnStream: resetAttempt убирает следы неудачно�
   } finally {
     stream.stop();
     calls.length = 0;
+  }
+});
+
+test('createTurnStream: секрет скрыт в шагах (они же уходят в базу), плане и черновике; половина токена не мелькает', async () => {
+  const { createMasker } = await import('../src/app/secrets.mjs');
+  const TOKEN = 'sk-live-0123456789ABCDEF';
+  const masker = createMasker([{ name: 'API_KEY', value: TOKEN }]);
+  const stream = startStream({ masker });
+  try {
+    stream.onUpdate({ sessionUpdate: 'tool_call', toolCallId: 's1', kind: 'execute', title: `curl -H "Authorization: ${TOKEN}"`, content: [] });
+    stream.onUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 's1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: `echo ${TOKEN}` } }] });
+    stream.onUpdate({ sessionUpdate: 'plan', entries: [{ content: `проверить ${TOKEN}`, status: 'pending' }] });
+    assert.equal(stream.steps[0].title.includes(TOKEN), false);
+    assert.equal(JSON.stringify(stream.steps).includes('0123456789'), false);
+    calls.length = 0;
+    stream.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `ключ ${TOKEN.slice(0, 12)}` } });
+    await stream.pushDraft();
+    const sent = JSON.stringify(calls);
+    assert.equal(sent.includes('sk-live-0123'), false);
+  } finally {
+    stream.stop();
   }
 });

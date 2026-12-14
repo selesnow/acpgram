@@ -6,13 +6,18 @@ import { ADMIN_ID, APP_LEVEL, MAX_AGENTS, botInfo, db, isAppUser, isLevel, isOff
 import { authButtons, authDefaultsButton, authLines, defaultAuthAction, userAuthAction } from './engineAuthUi.mjs';
 import { ENGINES } from './engines.mjs';
 import { appConfig } from './app/config.mjs';
+import { pageInfo } from './pagination.mjs';
+import { AUDIT_PAGE, auditListView, auditMarkdown, auditRequestView } from './auditUi.mjs';
+import { LIMIT_PRESETS, presetOverride } from './app/limits.mjs';
+import { limitsOf, usageOf, userOverride } from './appLimits.mjs';
 import { refreshUserMenu } from './botRouting.mjs';
 import { t } from './i18n.mjs';
 import { activeSessions, applyAuthChange, applyRootChange, closeSession, markReplyKeyboard, needReplyKeyboard, replyKeyboardOpts, saveEngine, statesOf, stopAllUserSessions, stopUser } from './state.mjs';
 import { showPath } from './projects.mjs';
 import { clearAdminInput, rootAskAction, rootButtons, rootLines, rootMenuAction, rootNavAction, rootPickAction, rootSetAction } from './userRootsUi.mjs';
-import { activeSessionsView, engineGrants, modelGrantsOverview, modelGrantsView, replyKeyboard, sessionStatus, usageView } from './ui.mjs';
+import { activeSessionsView, appUsageBlock, engineGrants, limitsView, modelGrantsOverview, modelGrantsView, replyKeyboard, sessionStatus, usageView } from './ui.mjs';
 import { cbCtx } from './uiActions.mjs';
+import { sendBuffer } from './telegram.mjs';
 
 const INVITE_TTL_MS = 24 * 3600_000;
 const BOT_INVITE_TTL_MS = 15 * 60_000; // окно автоподключения после выбора уровня в /invite (t.me/botinvite/<bot>, до 10 контактов)
@@ -206,8 +211,17 @@ const ownerName = (id) => (id === ADMIN_ID ? t('active.owner', adminLang()) : db
 const activeView = () => activeSessionsView({ sessions: activeSessions(), adminId: ADMIN_ID, maxAgents: MAX_AGENTS, nameOf: ownerName, projectOf: (p) => showPath(p, adminLang()), lang: adminLang() });
 
 /** Расход по пользователям за days суток (экран /usage, кнопки периода adm:us:<дни>). */
-const usageScreen = (days, now = Date.now()) =>
-  usageView({ rows: db.usageSummary(new Date(now - days * 24 * 3600_000).toISOString()), days, nameOf: ownerName, lang: adminLang() });
+const usageScreen = (days, now = Date.now()) => {
+  const view = usageView({ rows: db.usageSummary(new Date(now - days * 24 * 3600_000).toISOString()), days, nameOf: ownerName, lang: adminLang() });
+  // пользователи приложения: расход за сутки относительно их лимитов
+  const apps = db.listUsers().filter((u) => u.status === 'active' && u.level === APP_LEVEL);
+  const block = appUsageBlock({ rows: apps.map((u) => ({ name: userName(u), limits: limitsOf(u.user_id), usage: usageOf(u.user_id, now) })), lang: adminLang() });
+  return block ? { ...view, text: view.text + block } : view;
+};
+
+/** Экран лимитов пользователя приложения (карточка → «⏱ Лимиты»). */
+const limitsScreen = (u) =>
+  limitsView({ userId: u.user_id, name: userName(u), limits: limitsOf(u.user_id), override: Object.keys(userOverride(u.user_id)).length > 0, usage: usageOf(u.user_id), lang: adminLang() });
 
 /** Движки сотрудника для карточки: все движки реестра, отметка выданных. */
 const engineList = (userId) => {
@@ -244,6 +258,7 @@ function userCard(u) {
         ...eg.rows,
         ...authButtons(u, al),
         ...rootButtons(u, al),
+        ...(u.level === APP_LEVEL ? [[{ text: t('limit.btn', al), callback_data: `adm:lm:${u.user_id}` }, { text: t('audit.btn', al), callback_data: `adm:jl:${u.user_id}:0` }]] : []),
         ...(s ? [[{ text: t('adm.killUserBtn', al), callback_data: `adm:k:${u.user_id}` }]] : []),
         [{ text: t('adm.revokeBtn', al), callback_data: `adm:r:${u.user_id}` }],
         [{ text: t('adm.toList', al), callback_data: 'adm:list' }],
@@ -269,7 +284,7 @@ export async function onAdminCallback(cb) {
 }
 
 const noopAction = async () => undefined;
-const NO_USER_ACTIONS = new Set(['i', 'g', 'd', 'list', 'act', 'us', 'ed']);
+const NO_USER_ACTIONS = new Set(['i', 'g', 'd', 'list', 'act', 'us', 'ed', 'jr', 'jx']);
 
 async function requireUser(ctx) {
   ctx.user = db.getUser(ctx.id);
@@ -325,6 +340,43 @@ async function screenAction({ action, id, ack, edit }) {
 async function userAction({ ack, edit, user }) {
   await ack();
   return edit(userCard(user));
+}
+
+/** Данные одного запроса для журнала. */
+const auditItem = (id) => ({ req: db.requestRow(id), tools: db.requestTools(id), perms: db.requestPermissions(id), events: db.requestEvents(id) });
+const nameById = (id) => (db.getUser(id) ? userName(db.getUser(id)) : `id ${id}`);
+
+/** Журнал: список запросов пользователя (jl), карточка запроса (jr), выгрузка файлом (jx). */
+async function auditAction({ al, action, id, a, b, ack, edit, cb }) {
+  if (action === 'jl') {
+    const total = db.countUserRequests(id);
+    const { page } = pageInfo(total, AUDIT_PAGE, b);
+    await ack();
+    return edit(auditListView({ userId: id, name: nameById(id), rows: db.userRequests(id, AUDIT_PAGE, page * AUDIT_PAGE), total, page, events: db.userEvents(id, 5), lang: al }));
+  }
+  const reqId = Number(a);
+  const item = auditItem(reqId);
+  if (!item.req) return ack(t('audit.gone', al));
+  if (action === 'jr') {
+    await ack();
+    return edit(auditRequestView({ ...item, name: nameById(item.req.user_id), lang: al }));
+  }
+  const ids = b === 's' ? db.sessionRequestIds(reqId) : [reqId];
+  const items = ids.map(auditItem).filter((x) => x.req);
+  const md = auditMarkdown({ name: nameById(item.req.user_id), userId: item.req.user_id, items, lang: al });
+  await ack();
+  return sendBuffer(cb.message?.chat?.id ?? ADMIN_ID, Buffer.from(md, 'utf8'), `journal-${b === 's' ? 'session' : 'request'}-${reqId}.md`).catch((e) => log('выгрузка журнала:', e.message));
+}
+
+async function limitsAction({ al, action, id, b, ack, edit, user }) {
+  if (user.level !== APP_LEVEL) return ack();
+  if (action === 'lp') {
+    if (!LIMIT_PRESETS.includes(b)) return ack();
+    if (!db.setUserLimits(id, presetOverride(b, appConfig()?.limits ?? {}))) return ack(t('access.saveFail', al));
+    log('лимиты пользователя приложения изменены', id, b);
+    await ack(t('limit.saved', al));
+  } else await ack();
+  return edit(limitsScreen(db.getUser(id)));
 }
 
 async function killAction({ al, id, b, ack, edit, user }) {
@@ -470,6 +522,11 @@ const ADMIN_ACTIONS = new Map([
   ['act', screenAction],
   ['us', screenAction],
   ['u', userAction],
+  ['jl', auditAction],
+  ['jr', auditAction],
+  ['jx', auditAction],
+  ['lm', limitsAction],
+  ['lp', limitsAction],
   ['k', killAction],
   ['et', engineAction],
   ['ea', userAuthAction],

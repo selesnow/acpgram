@@ -5,17 +5,18 @@
 // бота одноимённые переменные перекрываются.
 
 /** Имена переменных личности (в песочницу проходят только они). */
-export const IDENTITY_ENV_KEYS = Object.freeze(['ACPGRAM_USER_ID', 'ACPGRAM_USERNAME', 'ACPGRAM_FIRST_NAME', 'ACPGRAM_LEVEL', 'ACPGRAM_ROLE', 'ACPGRAM_LANG']);
+export const IDENTITY_ENV_KEYS = Object.freeze(['ACPGRAM_USER_ID', 'ACPGRAM_USERNAME', 'ACPGRAM_FIRST_NAME', 'ACPGRAM_LEVEL', 'ACPGRAM_ROLE', 'ACPGRAM_LANG', 'ACPGRAM_WORKDIR']);
 
 /** Значения для окружения: без переводов строк и управляющих символов, ограниченной длины. */
 const clean = (/** @type {unknown} */ v) =>
   [...String(v ?? '')].map((ch) => (ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 ? ' ' : ch)).join('').trim().slice(0, 200);
 
 /**
- * @param {{userId: number, username?: string|null, firstName?: string|null, level?: string|null, admin?: boolean, lang?: string|null}} u
+ * workdir — абсолютный путь личной папки пользователя приложения (userFolders); без него переменная пустая (перекрывает унаследованную).
+ * @param {{userId: number, username?: string|null, firstName?: string|null, level?: string|null, admin?: boolean, lang?: string|null, workdir?: string|null}} u
  * @returns {Record<string, string>}
  */
-export function identityEnv({ userId, username, firstName, level, admin = false, lang }) {
+export function identityEnv({ userId, username, firstName, level, admin = false, lang, workdir = null }) {
   // роль: admin — главный администратор, app — пользователь приложения, иначе разработчик
   const role = admin ? 'admin' : level === 'app' ? 'app' : 'developer';
   return {
@@ -25,5 +26,6 @@ export function identityEnv({ userId, username, firstName, level, admin = false,
     ACPGRAM_LEVEL: admin ? 'admin' : clean(level),
     ACPGRAM_ROLE: role,
     ACPGRAM_LANG: clean(lang),
+    ACPGRAM_WORKDIR: workdir ? String(workdir) : '',
   };
 }

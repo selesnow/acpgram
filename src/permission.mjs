@@ -1,6 +1,8 @@
+import { secretMasker } from './secretMask.mjs';
+import { audit } from './appAudit.mjs';
 import { resolve } from 'node:path';
 import { db, isAppUser, langOf, log, say } from './ctx.mjs';
-import { inWritable } from './app/config.mjs';
+import { inUserWritable } from './app/config.mjs';
 import { appPermissionDecision, pathsOf } from './app/permit.mjs';
 import { clipText } from './clip.mjs';
 import { permissionOptions } from './engines.mjs';
@@ -73,6 +75,8 @@ export async function askPermission(st, params) {
   const tc = params.toolCall || {};
   const engine = engineOf(st);
   const info = parseTool(tc, engine);
+  const masker = secretMasker(st.userId);
+  if (masker) Object.assign(info, { title: info.title && masker.mask(info.title), description: info.description && masker.mask(info.description) });
   noteOptions(engine, params.options || []);
   const allowed = permissionOptions(engine, params.options || [], modeFor(st.userId, engine));
   const what = info.description || info.title || info.tool;
@@ -82,8 +86,9 @@ export async function askPermission(st, params) {
 
   // пользователь приложения не отвечает на запросы: решает бот (всё разрешено, запись — только в writable)
   if (isAppUser(st.userId)) {
-    const decision = appPermissionDecision({ options: allowed, kind: info.kind, paths: pathsOf(tc), isWritable: (p) => inWritable(resolve(st.project, p)) });
+    const decision = appPermissionDecision({ options: allowed, kind: info.kind, paths: pathsOf(tc), isWritable: (p) => inUserWritable(resolve(st.project, p), st.userId) });
     db.permissionAnswered(dbId(), decision.optionId, decision.outcome === 'allowed' ? 'auto-allowed' : decision.outcome === 'rejected' ? 'auto-rejected' : 'cancelled');
+    if (decision.outcome !== 'allowed') audit(st.userId, 'permit_rejected', { tool: info.tool, reason: decision.reason }, st.requestId);
     log(`запрос разрешения пользователя приложения: ${decision.outcome} | ${info.tool} | ${decision.reason} | пользователь`, st.userId);
     return decision.optionId ? { outcome: 'selected', optionId: decision.optionId } : { outcome: 'cancelled' };
   }
@@ -110,7 +115,9 @@ export async function askPermission(st, params) {
   const cmdDesc = isCmd ? escHtml(clipped(info.description || t('step.command', lang), 400)) : '';
   const body = isCmd ? `${cmdDesc}\n\n<pre>${escHtml(cmdText)}</pre>` : `<code>${escHtml(clipped(what, 600))}</code>`;
   const change = isCmd ? null : diffOf(tc);
-  const diff = change ? lineDiff(change.oldText, change.newText, { maxLines: 30 }).text : '';
+  const rawDiff = change ? lineDiff(change.oldText, change.newText, { maxLines: 30 }).text : '';
+  // дифф правки тоже проходит маскирование: правят и файлы с токенами (config.yaml, .Renviron)
+  const diff = masker && rawDiff ? masker.mask(rawDiff) : rawDiff;
   const diffText = diff ? clipped(diff, 1800) : '';
   const diffBlock = diffText ? `\n\n<pre><code class="language-diff">${escHtml(diffText)}</code></pre>` : '';
   const text = `${t('perm.ask', lang)}\n\n<b>${escHtml(head)}</b>: ${body}${diffBlock}`;

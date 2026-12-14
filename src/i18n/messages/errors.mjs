@@ -49,6 +49,8 @@ export const messages_errors = {
   'file.why.denied': { en: 'the file is outside the allowed folders or is protected', ru: 'файл вне разрешённых папок или защищён', uk: 'файл поза дозволеними теками або захищений' },
   'file.why.changed': { en: 'the file changed while it was being checked', ru: 'файл изменился во время проверки', uk: 'файл змінився під час перевірки' },
   'file.why.empty': { en: 'the file is empty', ru: 'файл пустой', uk: 'файл порожній' },
+  'file.why.secret': { en: 'the file contains confidential data', ru: 'файл содержит секретные данные', uk: 'файл містить секретні дані' },
+  'file.why.unchecked': { en: 'the archive could not be checked for confidential data', ru: 'архив не удалось проверить на секретные данные', uk: 'архів не вдалося перевірити на секретні дані' },
   'file.why.big': { en: 'the file is larger than 20 MB', ru: 'файл больше 20 МБ', uk: 'файл більший за 20 МБ' },
   'file.why.error': { en: 'Telegram rejected the file ({msg})', ru: 'Telegram не принял файл ({msg})', uk: 'Telegram не прийняв файл ({msg})' },
   'limit.slots': { en: '⏳ All {max} employee agent slots are busy right now. Try again in a minute.', ru: '⏳ Сейчас заняты все {max} слота агентов сотрудников. Попробуйте через минуту.', uk: '⏳ Зараз зайняті всі {max} слоти агентів співробітників. Спробуйте за хвилину.' },
