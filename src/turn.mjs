@@ -114,19 +114,58 @@ function noteMasked(st, names, requestId) {
 const settleNotice = (chatId, messageId, text) =>
   tg('editMessageText', { chat_id: chatId, message_id: messageId, text, reply_markup: { inline_keyboard: [] } }).catch(() => {});
 
+/** Тексты итоговых состояний уведомления очереди. */
+const QUEUE_SETTLED = Object.freeze({ replaced: 'queue.replaced', cancelled: 'queue.cancelled', sending: 'queue.sending' });
+
+/**
+ * Переводит уведомление очереди в итоговое состояние и убирает с него кнопки. Уведомление могло ещё отправляться,
+ * когда сообщение уже заменили, отменили или отправили агенту: дожидаемся его message_id и всё равно редактируем,
+ * иначе кнопки «Остановить и отправить это» / «Не отправлять» остаются в чате навсегда.
+ */
+function settleQueueItem(st, item, status) {
+  if (!item) return Promise.resolve();
+  if (item.settled === status) return item.settling ?? Promise.resolve();
+  if (item.settled && item.settled !== 'queued') return item.settling ?? Promise.resolve();
+  item.settled = status;
+  const text = t(QUEUE_SETTLED[status], langOf(st.userId));
+  if (item.messageId != null) {
+    item.settling = settleNotice(st.chatId, item.messageId, text);
+    return item.settling;
+  }
+  if (!item.notice) return Promise.resolve();
+  item.settling = Promise.resolve(item.notice).then((messageId) => {
+    item.messageId = messageId ?? null;
+    if (messageId == null || item.settled !== status) return undefined;
+    return settleNotice(st.chatId, messageId, text);
+  });
+  return item.settling;
+}
+
 export async function enqueue(st, text, { quote = null } = {}) {
   if (denyIfOver(st)) return;
   const lang = langOf(st.userId);
   const prev = st.queued;
-  const item = { text, quote, messageId: null };
+  const item = { text, quote, messageId: null, settled: 'queued', notice: null, settling: null };
+  // прежнее уведомление (если оно ещё отправляется) сначала получает статус «заменено», потом шлём новое
+  const prevSettled = prev ? settleQueueItem(st, prev, 'replaced') : Promise.resolve();
   st.queued = item;
-  if (prev?.messageId) settleNotice(st.chatId, prev.messageId, t('queue.replaced', lang));
-  const msg = await tg('sendMessage', {
-    ...dest(st.to),
-    text: t('queue.added', lang),
-    reply_markup: { inline_keyboard: [[{ text: t('queue.stopSend', lang), callback_data: 'q:s' }], [{ text: t('queue.cancel', lang), callback_data: 'q:x' }]] },
-  }).catch((e) => log('очередь:', e.message));
-  if (msg) item.messageId = msg.message_id;
+  item.notice = prevSettled
+    .then(() =>
+      tg('sendMessage', {
+        ...dest(st.to),
+        text: t('queue.added', lang),
+        reply_markup: { inline_keyboard: [[{ text: t('queue.stopSend', lang), callback_data: 'q:s' }], [{ text: t('queue.cancel', lang), callback_data: 'q:x' }]] },
+      }),
+    )
+    .then((msg) => {
+      item.messageId = msg?.message_id ?? null;
+      return item.messageId;
+    })
+    .catch((e) => {
+      log('очередь:', e.message);
+      return null;
+    });
+  await item.notice;
   if (!st.busy && st.queued === item) return drainQueue(st);
 }
 
@@ -134,7 +173,7 @@ export function dropQueue(st) {
   const q = st.queued;
   if (!q) return false;
   st.queued = null;
-  if (q.messageId) settleNotice(st.chatId, q.messageId, t('queue.cancelled', langOf(st.userId)));
+  void settleQueueItem(st, q, 'cancelled');
   return true;
 }
 
@@ -142,15 +181,17 @@ export async function drainQueue(st) {
   const q = st.queued;
   if (!q || st.busy) return;
   st.queued = null;
-  if (q.messageId) settleNotice(st.chatId, q.messageId, t('queue.sending', langOf(st.userId)));
+  void settleQueueItem(st, q, 'sending');
   return runTurn(st, q.text, { quote: q.quote });
 }
 
 export async function onQueueCallback(st, cb) {
   const lang = langOf(st.userId);
   const { ack } = cbCtx(st, cb);
-  if (!st.queued || st.queued.messageId !== cb.message?.message_id) return ack(t('queue.stale', lang));
+  const item = st.queued;
+  if (!item || item.messageId !== cb.message?.message_id) return ack(t('queue.stale', lang));
   await ack();
+  if (st.queued !== item) return; // за время ответа Telegram сообщение уже заменили или отправили
   if (cb.data === 'q:x') return void dropQueue(st);
   if (!st.busy) return drainQueue(st);
   st.agent?.cancel();

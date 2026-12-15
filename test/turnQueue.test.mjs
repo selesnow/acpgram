@@ -18,11 +18,34 @@ delete process.env.GIT_AGENT_AUTH;
 const realFetch = globalThis.fetch;
 const calls = [];
 let messageId = 100;
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((r) => (resolve = r));
+  return { promise, resolve };
+};
+let holdNotice = null;
+const isQueueNotice = (method, body) =>
+  method === 'sendMessage' && Boolean(body.reply_markup?.inline_keyboard?.some((row) => row.some((b) => b.callback_data === 'q:s')));
+function holdNextQueueNotice() {
+  const started = deferred();
+  const release = deferred();
+  holdNotice = { started, release };
+  return { started: started.promise, release: () => release.resolve() };
+}
+const flush = () => new Promise((r) => setImmediate(r));
 globalThis.fetch = async (url, init) => {
   const method = String(url).split('/').pop().split('?')[0];
   const body = init.body ? JSON.parse(init.body) : {};
-  calls.push({ method, body });
-  return { json: async () => ({ ok: true, result: { message_id: messageId++ } }) };
+  const id = messageId++;
+  const call = { method, body, resultId: id };
+  calls.push(call);
+  if (holdNotice && isQueueNotice(method, body)) {
+    const held = holdNotice;
+    holdNotice = null;
+    held.started.resolve();
+    await held.release.promise;
+  }
+  return { json: async () => ({ ok: true, result: { message_id: id } }) };
 };
 
 const { db } = await import('../src/ctx.mjs');
@@ -163,6 +186,73 @@ test('onAskCallback: неактуальный вариант и выбор во 
   await onAskCallback(st, cb(data));
   assert.ok(calls.some((c) => c.method === 'sendMessage' && c.body.text === t('ask.chosen', 'en', { text: 'Да' })));
   assert.equal(st.queued.text, 'Да');
+});
+
+test('очередь: уведомление, отправленное уже после старта хода, редактируется и теряет кнопки', async () => {
+  const st = freshState();
+  const a = failingAgent(st);
+  st.busy = true;
+  calls.length = 0;
+  const held = holdNextQueueNotice();
+  const pending = enqueue(st, 'из очереди');
+  await held.started;
+  const notice = calls.find((c) => isQueueNotice(c.method, c.body));
+  assert.ok(notice, 'уведомление очереди отправляется');
+  st.busy = false; // ход закончился, пока уведомление ещё в пути
+  const turn = drainQueue(st);
+  held.release();
+  await pending;
+  await turn;
+  await flush();
+  assert.equal(st.queued, null);
+  const edited = calls.filter((c) => c.method === 'editMessageText' && c.body.message_id === notice.resultId);
+  assert.ok(edited.some((c) => c.body.text === t('queue.sending', 'en')), 'уведомление переведено в «отправлено»');
+  assert.deepEqual(edited.at(-1).body.reply_markup, { inline_keyboard: [] }, 'кнопки уведомления сняты');
+  a.close();
+});
+
+test('очередь: новое сообщение во время отправки уведомления заменяет старое, оба уведомления без кнопок', async () => {
+  const st = freshState();
+  st.busy = true;
+  calls.length = 0;
+  const held = holdNextQueueNotice();
+  const first = enqueue(st, 'первый');
+  await held.started;
+  const notice1 = calls.find((c) => isQueueNotice(c.method, c.body));
+  const second = enqueue(st, 'второй');
+  assert.equal(st.queued.text, 'второй');
+  held.release();
+  await first;
+  await second;
+  await flush();
+  assert.equal(st.queued.text, 'второй');
+  const notices = calls.filter((c) => isQueueNotice(c.method, c.body));
+  assert.equal(notices.length, 2, 'второе уведомление ушло после первого');
+  const notice2 = notices[1];
+  assert.notEqual(notice2.resultId, notice1.resultId);
+  const edit1 = calls.find((c) => c.method === 'editMessageText' && c.body.message_id === notice1.resultId);
+  assert.ok(edit1, 'первое уведомление отредактировано');
+  assert.equal(edit1.body.text, t('queue.replaced', 'en'));
+  assert.deepEqual(edit1.body.reply_markup, { inline_keyboard: [] }, 'с первого уведомления кнопки сняты');
+  assert.equal(isQueueNotice('sendMessage', notice2.body), true, 'у второго уведомления кнопки есть, пока сообщение ждёт');
+});
+
+test('очередь: отмена, пока уведомление ещё отправляется, снимает его кнопки', async () => {
+  const st = freshState();
+  st.busy = true;
+  calls.length = 0;
+  const held = holdNextQueueNotice();
+  const pending = enqueue(st, 'отменить');
+  await held.started;
+  const notice = calls.find((c) => isQueueNotice(c.method, c.body));
+  assert.equal(dropQueue(st), true);
+  held.release();
+  await pending;
+  await flush();
+  const edit = calls.find((c) => c.method === 'editMessageText' && c.body.message_id === notice.resultId);
+  assert.ok(edit, 'уведомление отредактировано');
+  assert.equal(edit.body.text, t('queue.cancelled', 'en'));
+  assert.deepEqual(edit.body.reply_markup, { inline_keyboard: [] }, 'кнопки сняты');
 });
 
 test('onAskCallback: callback без темы находит кнопку другой темы по сохранённому id', async () => {

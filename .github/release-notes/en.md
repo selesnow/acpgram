@@ -1,1 +1,2 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
+- [low] **Queue buttons fixed:** the “Message queued” notice now always loses its Run/Cancel buttons and gets its final status, even if the message is replaced, cancelled or sent while the notice is still being delivered.

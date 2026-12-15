@@ -1,1 +1,2 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
+- [low] **Кнопки очереди:** уведомление «Сообщение поставлено в очередь» теперь всегда теряет кнопки и получает итоговый статус, даже если сообщение заменили, отменили или отправили, пока уведомление ещё отправлялось.

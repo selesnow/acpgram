@@ -1,1 +1,2 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
+- [low] **Кнопки черги:** повідомлення «Повідомлення поставлено в чергу» тепер завжди втрачає кнопки й отримує підсумковий статус, навіть якщо повідомлення замінили, скасували або надіслали, поки повідомлення ще надсилалося.
