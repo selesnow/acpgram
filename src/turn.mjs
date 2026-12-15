@@ -15,6 +15,8 @@ import { guardBegin, guardEnd } from './appGuard.mjs';
 import { secretMasker } from './secretMask.mjs';
 import { costWatch, denyIfOver, limitsOf } from './appLimits.mjs';
 import { audit } from './appAudit.mjs';
+import { emailGate } from './profileGate.mjs';
+import { lastTurnAt } from './hygieneView.mjs';
 import { deliverTurn } from './turnDelivery.mjs';
 import { createTurnStream } from './turnStream.mjs';
 import { neutralizeTgTags } from './ui.mjs';
@@ -32,6 +34,8 @@ export async function runTurn(st, text, { files = [], quote = null, scheduled = 
     scheduled?.onDone?.({ denied: true });
     return;
   }
+  if (!scheduled && emailGate(st, text, { files, quote })) return; // нужен email (profile.emailRequired): запрос подождёт ввода адреса
+  const prevTurnAt = lastTurnAt(st); // когда закончился прошлый ход темы (для подсказки гигиены контекста)
   const to = st.to;
   const dbText = files.length ? [text, `📎 ${files.map((f) => f.name).join(', ')}`].filter(Boolean).join('\n') : text;
   const lang = langOf(st.userId);
@@ -85,7 +89,7 @@ export async function runTurn(st, text, { files = [], quote = null, scheduled = 
     const asked = extractAsks(gitted.text);
     const sent = extractSendMarks(asked.text, { placeholders: true });
     const answerText = sent.text.replace(FILE_PLACEHOLDER, '').replace(ASK_PLACEHOLDER, '').trim();
-    shouldDrain = await deliverTurn({ st, to, text, dbText, lang, engine, naming, ...outcome, startedAt, steps: stream.steps, sent, asked, gitted, titled, topical, schedules, answerText, truncated: stream.truncated, requestId, masker, timedOut: stream.timedOut, budgetStopped: stream.budgetStopped });
+    shouldDrain = await deliverTurn({ st, to, text, dbText, lang, engine, naming, ...outcome, startedAt, steps: stream.steps, sent, asked, gitted, titled, topical, schedules, answerText, truncated: stream.truncated, requestId, masker, timedOut: stream.timedOut, budgetStopped: stream.budgetStopped, prevTurnAt });
     if (masker?.found.size) noteMasked(st, masker.found, requestId);
     if (stream.timedOut) audit(st.userId, 'turn_timeout', { minutes: limitsOf(st.userId).turnMinutes ?? null }, requestId);
     if (stream.budgetStopped) audit(st.userId, 'budget_denied', { key: 'costPerDayUsd', midTurn: true, limit: limitsOf(st.userId).costPerDayUsd ?? null }, requestId);

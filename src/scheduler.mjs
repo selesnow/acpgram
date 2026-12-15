@@ -299,7 +299,7 @@ export function createScheduler(d) {
         pause(s, `access:${acc.reason}`, { silent: true });
         continue;
       }
-      if (acc.tz !== s.tz) {
+      if (!acc.personal && acc.tz !== s.tz) { // личный пояс подписки решает владелец (/profile), перезапуск его не меняет
         const next = nextRun(s.cron, acc.tz, now);
         d.db.updateSchedule(s.id, { tz: acc.tz, next_run_at: next === null ? null : iso(next), attempt: 0 });
         continue;

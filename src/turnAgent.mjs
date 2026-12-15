@@ -7,8 +7,8 @@ import { errText, grokError, t } from './i18n.mjs';
 import { SECRETS_NOTE, buildPromptBlocks, generatedFileNote, outboxDir } from './files.mjs';
 import { gitNote } from './gitAccess.mjs';
 import { appConfig, ensureUserFolders, userWritable } from './app/config.mjs';
-import { appNotes } from './app/notes.mjs';
-import { ClosedError, LimitError, ProjectError, endAgent, ensureAgent, errorRootOf, topicsOn } from './state.mjs';
+import { APP_TOPIC_NOTE, appNotes } from './app/notes.mjs';
+import { ClosedError, LimitError, ProjectError, endAgent, ensureAgent, errorRootOf, refreshStaleAgent, topicsOn } from './state.mjs';
 import { TITLE_NOTE, TOPIC_NOTE } from './topics.mjs';
 import { SCHEDULE_NOTE } from './schedule/marks.mjs';
 import { scheduleAccess } from './scheduleAccess.mjs';
@@ -41,6 +41,7 @@ export async function callAgent({ st, text, files, quote, lang, naming, stream, 
     await stream.pushDraft();
     for (let attempt = 0; attempt < 2; attempt++) {
       if (st.suppress) throw new ClosedError();
+      refreshStaleAgent(st); // профиль (email, пояс) изменился во время прошлого хода
       const a = (agent = await ensureAgent(st));
       await syncSelection(st.userId, a);
       if (!getRequestId()) beginRequest(a.dbSessionId);
@@ -53,7 +54,7 @@ export async function callAgent({ st, text, files, quote, lang, naming, stream, 
       // пользователю приложения вместо подсказок разработчика (Git, секреты через /files) — описание его роли в приложении
       const notes = isAppUser(st.userId) ? [ASK_NOTE, ...appNotes({ writable: userWritable(st.userId), personal: Boolean(appConfig()?.userFolders) })] : [ASK_NOTE, SECRETS_NOTE, gitNote(st.userId)];
       if (a.engine.generatedFiles) notes.push(generatedFileNote(outbox));
-      if (topicsOn(st.userId)) notes.push(TOPIC_NOTE);
+      if (topicsOn(st.userId)) notes.push(isAppUser(st.userId) ? APP_TOPIC_NOTE : TOPIC_NOTE);
       const sch = scheduleAccess(st.userId);
       if (sch.ok) notes.push(`${SCHEDULE_NOTE} The user's time zone is ${sch.tz}.`);
       const blocks = buildPromptBlocks({ text, files, caps: a.caps, outbox: noteNow ? outbox : null, quote, notes: noteNow ? notes.filter(Boolean) : [] });

@@ -180,7 +180,7 @@ export async function rootAskAction(ctx) {
 /** Снимает ожидание названия папки или пути: администратор ушёл на другой экран. */
 export function clearAdminInput(cb) {
   const st = getState(ADMIN_ID, cb?.message?.chat?.id, cb?.message?.message_thread_id ?? null);
-  if (pendingKindMatches(st.pendingInput, ['userRootNew', 'userRootPath'])) clearPendingInput(st);
+  if (pendingKindMatches(st.pendingInput, ['userRootNew', 'userRootPath', 'profileEmail'])) clearPendingInput(st);
 }
 
 /**

@@ -21,6 +21,13 @@ import { checkGit, gitCommand } from './git.mjs';
 import { GIT_AGENT_AUTH, tokenReminders } from './gitAccess.mjs';
 import { handleGit, onGitCallback, onGitInput } from './gitUi.mjs';
 import { handleSessions, onSessionCallback } from './sessionsUi.mjs';
+import { onHygieneCallback, onTopicOfferCallback } from './hygieneUi.mjs';
+import { cleanupHygiene } from './hygieneView.mjs';
+import { handleSupport, onSupportCallback, onSupportInput } from './supportUi.mjs';
+import { onFeedbackCallback, onFeedbackInput, verifyFeedbackTargets } from './feedbackUi.mjs';
+import { handleProfile, onProfileCallback, onProfileInput } from './profileUi.mjs';
+import { onQuickPromptCallback, onQuickPromptInput } from './quickPromptsUi.mjs';
+import { sendTopicQuickPrompts } from './quickPromptsView.mjs';
 import { handleSchedule, onScheduleCallback, scheduleDevOpen, scheduleEditText, setScheduler } from './scheduleUi.mjs';
 import { createScheduler } from './scheduler.mjs';
 import { scheduleAccess } from './scheduleAccess.mjs';
@@ -173,6 +180,19 @@ configureBotRouting({
   onProjectNameInput,
   onQueueCallback,
   onScheduleCallback,
+  onQuickPromptCallback,
+  onQuickPromptInput,
+  onFeedbackCallback,
+  onFeedbackInput,
+  handleSupport,
+  onHygieneCallback,
+  onTopicOfferCallback,
+  onSupportCallback,
+  onSupportInput,
+  handleProfile,
+  onProfileCallback,
+  onProfileInput,
+  sendTopicQuickPrompts,
   onSessionCallback,
   scheduleDevOpen,
   scheduleEditText,
@@ -348,6 +368,7 @@ async function main() {
   notifyInterrupted();
   maybeNotifySafety();
   maybeNotifyApp();
+  void verifyFeedbackTargets(); // чаты отзывов из app.json: недоступные — предупреждение администратору
   guardStatus().then(
     (g) => g && log(g.ok ? 'git-страж проекта приложения: активен' : `⚠️ git-страж проекта приложения выключен: ${g.reason}`),
     (e) => log('git-страж:', e.message),
@@ -374,6 +395,8 @@ async function main() {
     if (c) log(`удалено старых записей кэша обновлений: ${c}`);
     const a = cleanupAsks();
     if (a) log(`удалено старых наборов кнопок: ${a}`);
+    const hy = cleanupHygiene();
+    if (hy) log(`удалено старых предложений тем и отметок подсказок: ${hy}`);
   };
   await sweep();
   setInterval(sweep, 24 * 3600_000).unref();

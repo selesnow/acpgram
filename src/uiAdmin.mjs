@@ -188,10 +188,11 @@ export function limitsView({ userId, name, limits, override, usage, lang = DEFAU
 export function appUsageBlock({ rows, lang = DEFAULT_LANG }) {
   if (!rows.length) return '';
   const of = (used, limit, fmt = String) => (limit === undefined ? fmt(used) : `${fmt(used)}/${fmt(limit)}`);
-  const lines = rows.map(({ name, limits, usage }) => {
+  const lines = rows.map(({ name, limits, usage, votes }) => {
     const d = usage.day;
     const cost = d.cost != null && d.cost > 0 ? ` · ${of(d.cost, limits.costPerDayUsd, (v) => `$${fmtCost(v)}`)}` : '';
-    return `• ${name} — ${of(d.requests, limits.requestsPerDay)} ${t('usage.reqShort', lang)} · ${of(d.tokens, limits.tokensPerDay, fmtTokens)}${cost}`;
+    const rated = votes && votes.up + votes.down > 0 ? ` · ${t('usage.votes', lang, votes)}` : '';
+    return `• ${name} — ${of(d.requests, limits.requestsPerDay)} ${t('usage.reqShort', lang)} · ${of(d.tokens, limits.tokensPerDay, fmtTokens)}${cost}${rated}`;
   });
   return `\n\n${t('usage.appHead', lang)}\n${lines.join('\n')}`;
 }

@@ -18,6 +18,11 @@ import { messages_login } from './messages/login.mjs';
 import { messages_auth } from './messages/auth.mjs';
 import { messages_app } from './messages/app.mjs';
 import { messages_schedule } from './messages/schedule.mjs';
+import { messages_quick } from './messages/quick.mjs';
+import { messages_profile } from './messages/profile.mjs';
+import { messages_feedback } from './messages/feedback.mjs';
+import { messages_support } from './messages/support.mjs';
+import { messages_hygiene } from './messages/hygiene.mjs';
 
 const parts = [
   messages_common,
@@ -38,6 +43,11 @@ const parts = [
   messages_auth,
   messages_app,
   messages_schedule,
+  messages_quick,
+  messages_profile,
+  messages_feedback,
+  messages_support,
+  messages_hygiene,
 ];
 
 /** @type {I18nMessages} */

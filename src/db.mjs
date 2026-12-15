@@ -9,7 +9,7 @@ import { logError } from './log.mjs';
 const now = () => new Date().toISOString();
 const cut = (s, n) => (s == null ? null : String(s).slice(0, n));
 
-export const SCHEMA_VERSION = 36;
+export const SCHEMA_VERSION = 37;
 
 const SCHEMA_COLUMNS = {
   sessions: ['id', 'acp_session_id', 'user_id', 'chat_id', 'mode', 'cwd', 'engine', 'started_at', 'ended_at', 'end_reason'],
@@ -37,6 +37,8 @@ const SCHEMA_COLUMNS = {
   ],
   schedule_runs: ['id', 'schedule_id', 'request_id', 'due_at', 'started_at', 'finished_at', 'status', 'reason'],
   schedule_drafts: ['id', 'user_id', 'chat_id', 'topic_id', 'title', 'cron', 'tz', 'prompt', 'edit_of', 'created_at'],
+  profiles: ['user_id', 'email', 'tz', 'updated_at', 'updated_by'],
+  feedback: ['id', 'user_id', 'request_id', 'rating', 'comment', 'kind', 'created_at'],
 };
 
 /** Поля подписки, которые можно менять через updateSchedule. */
@@ -44,6 +46,9 @@ const SCHEDULE_FIELDS = Object.freeze([
   'title', 'cron', 'tz', 'prompt', 'engine', 'model', 'status', 'pause_reason', 'topic_id', 'chat_id', 'next_run_at', 'last_run_at',
   'last_status', 'fail_count', 'attempt', 'retry',
 ]);
+
+/** Поля профиля, которые можно менять через setProfile. Новое поле профиля — колонка в profiles и имя здесь. */
+export const PROFILE_FIELDS = Object.freeze(['email', 'tz']);
 
 const verifySchema = (db) => {
   for (const [table, columns] of Object.entries(SCHEMA_COLUMNS)) {
@@ -287,6 +292,30 @@ export function openDb(path = 'data/bot.db') {
       created_at TEXT NOT NULL
     );
 
+    -- профиль человека (не права и не предпочтения интерфейса): есть и у администратора, которого нет в users.
+    -- Язык интерфейса остаётся в settings (lang:<id>). Отзыв доступа профиль не удаляет
+    CREATE TABLE IF NOT EXISTS profiles (
+      user_id    INTEGER PRIMARY KEY,
+      email      TEXT,                            -- адрес для доступа к документам; NULL — не задан
+      tz         TEXT,                            -- личный часовой пояс IANA; NULL — пояс приложения или сервера
+      updated_at TEXT NOT NULL,
+      updated_by INTEGER                          -- кто менял последним: сам пользователь или администратор
+    );
+    CREATE INDEX IF NOT EXISTS idx_profiles_email ON profiles(email);
+
+    -- оценки ответов (kind = rating: 1 / -1 и необязательный комментарий) и обращения к человеку (kind = escalation)
+    CREATE TABLE IF NOT EXISTS feedback (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id    INTEGER NOT NULL,
+      request_id INTEGER,
+      rating     INTEGER,
+      comment    TEXT,
+      kind       TEXT NOT NULL DEFAULT 'rating',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_feedback_user ON feedback(user_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_feedback_request ON feedback(request_id);
+
     CREATE INDEX IF NOT EXISTS idx_requests_session ON requests(session_id);
     CREATE INDEX IF NOT EXISTS idx_tool_calls_request ON tool_calls(request_id);
     -- /sessions: сессии пользователя и поиск всех запусков одной ACP-сессии
@@ -449,6 +478,16 @@ export function openDb(path = 'data/bot.db') {
     cleanupEvents: db.prepare('DELETE FROM app_events WHERE at < ?'),
     cleanupScheduleRuns: db.prepare('DELETE FROM schedule_runs WHERE due_at < ?'),
     cleanupScheduleDrafts: db.prepare('DELETE FROM schedule_drafts WHERE created_at < ?'),
+    cleanupFeedback: db.prepare('DELETE FROM feedback WHERE created_at < ?'),
+    getProfile: db.prepare('SELECT * FROM profiles WHERE user_id = ?'),
+    insertProfile: db.prepare('INSERT OR IGNORE INTO profiles (user_id, updated_at) VALUES (?, ?)'),
+    getRating: db.prepare("SELECT * FROM feedback WHERE user_id = ? AND request_id = ? AND kind = 'rating'"),
+    insertFeedback: db.prepare('INSERT INTO feedback (user_id, request_id, rating, comment, kind, created_at) VALUES (?,?,?,?,?,?)'),
+    updateRating: db.prepare('UPDATE feedback SET rating = ?, comment = NULL, created_at = ? WHERE id = ?'),
+    setFeedbackComment: db.prepare('UPDATE feedback SET comment = ? WHERE id = ?'),
+    getFeedback: db.prepare('SELECT * FROM feedback WHERE id = ?'),
+    feedbackCounts: db.prepare("SELECT COALESCE(SUM(rating = 1), 0) AS up, COALESCE(SUM(rating = -1), 0) AS down FROM feedback WHERE user_id = ? AND kind = 'rating' AND created_at >= ?"),
+    lastEscalation: db.prepare("SELECT created_at FROM feedback WHERE user_id = ? AND kind = 'escalation' ORDER BY id DESC LIMIT 1"),
     // --- расписание ---
     insertSchedule: db.prepare(
       `INSERT INTO schedules (user_id, chat_id, topic_id, title, cron, tz, prompt, engine, model, created_at, next_run_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
@@ -598,6 +637,9 @@ export function openDb(path = 'data/bot.db') {
         if (!r) return [];
         return q.sessionRequestIds.all(r.user_id, r.acp_session_id ?? null, r.acp_session_id ?? null, r.acp_session_id ?? null, r.session_id).map((x) => x.id);
       })() ?? [],
+    /** Id запросов сессии пользователя по порядку: по id сессии ACP (acpId), иначе по строке sessions (sessionRowId). */
+    requestIdsOfSession: (userId, acpId, sessionRowId = null) =>
+      safe(() => q.sessionRequestIds.all(userId, acpId ?? null, acpId ?? null, acpId ?? null, sessionRowId).map((x) => x.id))() ?? [],
     /** Переопределение лимитов пользователя: объект {ключ: число} (0 — без лимита) или пусто/null — общие лимиты. */
     setUserLimits: safe((id, map) => q.setUserLimits.run(map && Object.keys(map).length ? JSON.stringify(map) : null, id)),
     /** Расход пользователя с момента since (ISO): {requests, tokens, cost, first_at}. */
@@ -619,7 +661,7 @@ export function openDb(path = 'data/bot.db') {
       try {
         const removed = Number(q.cleanupPermissions.run(before).changes) + Number(q.cleanupTools.run(before).changes) +
           Number(q.cleanupRequests.run(before).changes) + Number(q.cleanupSessions.run(before).changes) + Number(q.cleanupEvents.run(before).changes) +
-          Number(q.cleanupScheduleRuns.run(before).changes) + Number(q.cleanupScheduleDrafts.run(before).changes);
+          Number(q.cleanupScheduleRuns.run(before).changes) + Number(q.cleanupScheduleDrafts.run(before).changes) + Number(q.cleanupFeedback.run(before).changes);
         db.exec('COMMIT');
         return removed;
       } catch (e) {
@@ -663,6 +705,48 @@ export function openDb(path = 'data/bot.db') {
       q.insertScheduleDraft.run(d.id, d.userId, d.chatId, d.topicId ?? null, d.title, d.cron, d.tz, d.prompt, d.editOf ?? null, now())),
     getScheduleDraft: safe((id) => q.getScheduleDraft.get(id) ?? null),
     deleteScheduleDraft: safe((id) => q.deleteScheduleDraft.run(id)),
+    // --- профиль ---
+    /** Профиль пользователя {user_id, email, tz, updated_at, updated_by} или null, если его ещё нет. */
+    getProfile: safe((userId) => q.getProfile.get(userId) ?? null),
+    /**
+     * Меняет поля профиля (только из PROFILE_FIELDS; null или пустая строка очищают поле). byId — кто изменил.
+     * Возвращает профиль после изменения.
+     */
+    setProfile: safe((userId, patch, byId = userId) => {
+      const keys = Object.keys(patch ?? {}).filter((k) => PROFILE_FIELDS.includes(k));
+      q.insertProfile.run(userId, now());
+      if (keys.length) {
+        db.prepare(`UPDATE profiles SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ?, updated_by = ? WHERE user_id = ?`).run(
+          ...keys.map((k) => (patch[k] === '' ? null : (patch[k] ?? null))), now(), byId ?? null, userId);
+      }
+      return q.getProfile.get(userId) ?? null;
+    }),
+    /** Из userIds — те, у кого поле профиля не задано (по умолчанию все пользователи с профилем без значения). */
+    profilesMissing: (field, userIds) => {
+      if (!PROFILE_FIELDS.includes(field)) return [];
+      const have = new Set(db.prepare(`SELECT user_id FROM profiles WHERE ${field} IS NOT NULL AND ${field} != ''`).all().map((r) => r.user_id));
+      return (userIds ?? []).filter((id) => !have.has(id));
+    },
+    // --- оценки и обращения ---
+    /** Ставит оценку ответа (1 / -1); повторная оценка того же ответа меняет запись и сбрасывает комментарий. Возвращает {id, changed}. */
+    setRating: safe((userId, requestId, rating) => {
+      const old = q.getRating.get(userId, requestId);
+      if (old) {
+        q.updateRating.run(rating, now(), old.id);
+        return { id: Number(old.id), changed: old.rating !== rating };
+      }
+      return { id: Number(q.insertFeedback.run(userId, requestId, rating, null, 'rating', now()).lastInsertRowid), changed: true };
+    }),
+    /** Обращение к человеку (/support). */
+    addEscalation: safe((userId, requestId, comment) => Number(q.insertFeedback.run(userId, requestId ?? null, null, cut(comment, 2000), 'escalation', now()).lastInsertRowid)),
+    setFeedbackComment: safe((id, comment) => q.setFeedbackComment.run(cut(comment, 2000), id)),
+    getFeedback: safe((id) => q.getFeedback.get(id) ?? null),
+    /** Оценка пользователя на ответ (запись kind = rating) или null. */
+    ratingOf: safe((userId, requestId) => q.getRating.get(userId, requestId) ?? null),
+    /** Число 👍 и 👎 пользователя с момента since (ISO). */
+    feedbackCounts: (userId, since) => safe(() => q.feedbackCounts.get(userId, since))() ?? { up: 0, down: 0 },
+    /** Время последнего обращения пользователя (ISO) или null. */
+    lastEscalationAt: (userId) => safe(() => q.lastEscalation.get(userId)?.created_at ?? null)() ?? null,
     // --- темы ---
     getTopic: safe((userId, threadId) => q.getTopic.get(userId, threadId) ?? null),
     /**

@@ -52,13 +52,16 @@ function toolLines(tools, { max, clip, lang }) {
   return shown;
 }
 
+/** Оценка ответа пользователем: «Оценка: 👎 — комментарий». Нет оценки — пустая строка. */
+const ratingLine = (rating, lang) => (rating ? `${t('fb.cardHead', lang)}: ${rating.rating > 0 ? '👍' : '👎'}${rating.comment ? ` — ${trunc(oneLine(rating.comment), 300)}` : ''}` : '');
+
 const permLine = (p) => `• ${trunc(oneLine(p.title), 140)} → ${p.outcome ?? '—'}`;
 
 /**
  * Карточка запроса: текст, ответ (сокращённо), шаги с командами, решения по разрешениям и события.
  * @param {{req: object, tools: object[], perms: object[], events: object[], name: string, lang?: string}} o
  */
-export function auditRequestView({ req, tools, perms, events, name, lang = DEFAULT_LANG }) {
+export function auditRequestView({ req, tools, perms, events, rating = null, name, lang = DEFAULT_LANG }) {
   const head = t('audit.reqHead', lang, {
     id: req.id,
     name,
@@ -70,6 +73,7 @@ export function auditRequestView({ req, tools, perms, events, name, lang = DEFAU
     head,
     `${t('audit.request', lang)}:\n${trunc(String(req.user_text ?? ''), 500)}`,
     `${t('audit.answer', lang)}:\n${trunc(String(req.answer ?? req.error ?? '—'), 700)}`,
+    ratingLine(rating, lang),
     tools.length ? `${t('audit.steps', lang, { n: tools.length })}:\n${toolLines(tools, { max: 12, clip: 110, lang }).join('\n')}` : '',
     perms.length ? `${t('audit.perms', lang)}:\n${perms.slice(0, 8).map(permLine).join('\n')}` : '',
     events.length ? `${t('audit.events', lang)}:\n${events.map((e) => `• ${eventLine(e, lang)}`).join('\n')}` : '',
@@ -92,11 +96,12 @@ export function auditRequestView({ req, tools, perms, events, name, lang = DEFAU
  */
 export function auditMarkdown({ name, userId, items, lang = DEFAULT_LANG }) {
   const out = [`# ${t('audit.mdTitle', lang, { name, id: userId })}`, ''];
-  for (const { req, tools, perms, events } of items) {
+  for (const { req, tools, perms, events, rating } of items) {
     out.push(`## #${req.id} · ${String(req.started_at ?? '')} · ${req.stop_reason ?? '…'}`, '');
     if (Number.isFinite(req.total_tokens) || Number.isFinite(req.cost_usd)) out.push(`${t('audit.usage', lang)}: ${req.total_tokens ?? '—'} tok., $${Number.isFinite(req.cost_usd) ? fmtCost(req.cost_usd) : '—'}`, '');
     out.push(`### ${t('audit.request', lang)}`, '', String(req.user_text ?? ''), '', `### ${t('audit.answer', lang)}`, '', String(req.answer ?? '—'));
     if (req.error) out.push('', `${t('audit.error', lang)}: ${req.error}`);
+    if (rating) out.push('', ratingLine(rating, lang));
     if (tools.length) {
       out.push('', `### ${t('audit.steps', lang, { n: tools.length })}`, '');
       for (const x of tools) {

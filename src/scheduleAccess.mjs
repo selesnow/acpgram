@@ -3,6 +3,7 @@
 import { ADMIN_ID, db, isAppUser } from './ctx.mjs';
 import { appConfig, appReady } from './app/config.mjs';
 import { serverTimezone } from './schedule/cron.mjs';
+import { personalTz } from './profileAccess.mjs';
 
 /** Режим для разработчиков и администратора: off (по умолчанию) | admin | all. */
 export function scheduleUsersMode(env = process.env) {
@@ -16,7 +17,8 @@ const DEV_DEFAULTS = Object.freeze({ maxPerUser: 5, minIntervalMinutes: 60, catc
  * Что разрешено пользователю в расписании сейчас.
  * ok: true — можно (с лимитами); ok: false, reason: off (расписание выключено) | inactive (нет доступа) | appDown (приложение не готово).
  * @param {number} userId
- * @returns {{ok: true, kind: 'app'|'dev', tz: string, maxPerUser: number, minIntervalMinutes: number, catchUpHours: number}|{ok: false, reason: 'off'|'inactive'|'appDown'}}
+ * tz — личный пояс из /profile, иначе пояс приложения или сервера; personal: true — пояс личный.
+ * @returns {{ok: true, kind: 'app'|'dev', tz: string, personal: boolean, maxPerUser: number, minIntervalMinutes: number, catchUpHours: number}|{ok: false, reason: 'off'|'inactive'|'appDown'}}
  */
 export function scheduleAccess(userId, env = process.env) {
   const isAdmin = userId === ADMIN_ID;
@@ -27,9 +29,11 @@ export function scheduleAccess(userId, env = process.env) {
     if (!appReady() || !c) return { ok: false, reason: 'appDown' };
     if (!c.schedule.enabled) return { ok: false, reason: 'off' };
     const { maxPerUser, minIntervalMinutes, catchUpHours, timezone } = c.schedule;
-    return { ok: true, kind: 'app', tz: timezone || serverTimezone(), maxPerUser, minIntervalMinutes, catchUpHours };
+    const own = personalTz(userId);
+    return { ok: true, kind: 'app', tz: own || timezone || serverTimezone(), personal: Boolean(own), maxPerUser, minIntervalMinutes, catchUpHours };
   }
   const mode = scheduleUsersMode(env);
   if (mode === 'off' || (mode === 'admin' && !isAdmin)) return { ok: false, reason: 'off' };
-  return { ok: true, kind: 'dev', tz: serverTimezone(), ...DEV_DEFAULTS };
+  const own = personalTz(userId);
+  return { ok: true, kind: 'dev', tz: own || serverTimezone(), personal: Boolean(own), ...DEV_DEFAULTS };
 }

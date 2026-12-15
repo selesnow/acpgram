@@ -6,6 +6,7 @@ import { positiveEnv } from './app.mjs';
 import { appConfig, appRoot, userWorkdir, userWritable } from './app/config.mjs';
 import { commandAllowOf } from './appMask.mjs';
 import { identityEnv } from './app/identity.mjs';
+import { effectiveTz, userEmail } from './profileAccess.mjs';
 import { availableCommandNames, setSyncKill, syncKillEnabled } from './acp.mjs';
 import { proxySession, revokeProxyToken } from './apiKeyProxy.mjs';
 import { grokError, t } from './i18n.mjs';
@@ -25,6 +26,7 @@ export const STATE_FIELDS = Object.freeze([
   'onUpdate', 'perms', 'xreqs', 'suppress', 'gitBusy',
   'asks', 'replaces', 'gitKeys',
   'gitDevice', 'gitMr', 'gitPublish', 'gitRepos', 'gitAdv', 'login',
+  'envStale',
 ]);
 
 export const AGENT_FIELDS = Object.freeze([
@@ -148,9 +150,9 @@ export const engineOf = (st) =>
   st.agent && !st.agent.closed ? st.agent.engine : canUseEngine(st.userId, st.engine) ? ENGINES[st.engine] : userDefaultEngine(st.userId);
 
 /** Переменные ACPGRAM_* для процесса агента пользователя. */
-const userIdentityEnv = (userId) => {
+export const userIdentityEnv = (userId) => {
   const u = db.getUser(userId);
-  return identityEnv({ userId, username: u?.username, firstName: u?.first_name, level: u?.level, admin: isAdmin(userId), lang: langOf(userId), workdir: isAppUser(userId) ? userWorkdir(userId) : null });
+  return identityEnv({ userId, username: u?.username, firstName: u?.first_name, level: u?.level, admin: isAdmin(userId), lang: langOf(userId), workdir: isAppUser(userId) ? userWorkdir(userId) : null, email: userEmail(userId), tz: effectiveTz(userId) });
 };
 
 /**
@@ -341,7 +343,7 @@ export function dropXRequests(st, outcome = { outcome: 'cancelled' }) {
 // После смены проекта, движка, уровня доступа, нарушения режима и /new — всегда новая сессия.
 const KEEP_IN_TOPIC = new Set(['idle', 'close', 'evicted', 'shutdown']);
 // Сессия сохраняется в любом диалоге: процесс перезапускается без смены проекта и движка (откат с ключа на вход).
-const KEEP_ALWAYS = new Set(['evicted', 'auth-fallback']);
+const KEEP_ALWAYS = new Set(['evicted', 'auth-fallback', 'profile']);
 
 export function endAgent(st, reason) {
   if (!st.agent) return;
@@ -353,6 +355,26 @@ export function endAgent(st, reason) {
   st.proxyToken = null;
   st.agent.close();
   st.agent = null;
+}
+
+/**
+ * Профиль пользователя (email, пояс) изменился: процесс агента получает ACPGRAM_EMAIL и ACPGRAM_TZ при запуске, поэтому
+ * свободные агенты перезапускаются (сессия диалога сохраняется и продолжается), а занятый диалог перезапустится перед
+ * следующим ходом (st.envStale, см. refreshStaleAgent).
+ */
+export function applyProfileChange(userId) {
+  for (const st of statesOf(userId)) {
+    if (!st.agent) continue;
+    if (st.busy) st.envStale = true;
+    else endAgent(st, 'profile');
+  }
+}
+
+/** Перед ходом: агент, запущенный с устаревшим профилем, перезапускается (сессия продолжается). */
+export function refreshStaleAgent(st) {
+  if (!st.envStale) return;
+  st.envStale = false;
+  if (st.agent && !st.agent.closed) endAgent(st, 'profile');
 }
 
 /** Прерывает запрос пользователя и закрывает его сессию (отзыв доступа, смена уровня). */

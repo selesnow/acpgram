@@ -421,12 +421,25 @@ The second way to use AcpGram is a **wrapper around a coding agent for people wh
 | `schedule.timezone` | time zone of the schedules (IANA, for example `Europe/Kyiv`); the server time zone if omitted |
 | `schedule.minIntervalMinutes` | how often a subscription may run (at most once per N minutes), 60 by default |
 | `schedule.catchUpHours` | if the bot was stopped, a missed run not older than N hours runs once; an older one is marked "missed" (12 by default, `0` — never catch up) |
+| `quickPrompts` | quick requests: up to 12 items, a string or `{"text": …, "label": …}`; text and label may be translations `{"ru": …, "en": …, "uk": …}`; `{field}` in the text — the bot asks for the value before sending |
+| `profile.emailRequired` | `true` — the first request without an email is not sent to the agent: the bot asks for the address and runs the request after it is entered; `false` by default |
+| `profile.emailDomains` | allowed email domains (for example `["company.com"]`); empty — any |
+| `feedback.chat` | where the bot sends 👍/👎 ratings — a chat id or `@channel`; without it, to the main administrator |
+| `feedback.escalate` | where "Call a human" requests go; without it, to `feedback.chat`, without both, to the administrator |
+| `hygiene.contextPct` | context fullness (%) at which a new topic is suggested, 80 by default |
+| `hygiene.idleHours` | hours of silence in a topic after which a new topic is suggested, 24 by default |
 
-The `quickPrompts` and `feedback` fields are parsed but do nothing yet: later stages use them (quick-request buttons, reply ratings).
+**Quick requests, profile, feedback and long dialogs** (app users)
+
+- **Quick requests** (`quickPrompts`). Buttons, two per row, under the greeting in `/start` and in a new topic; a tap sends the request to the agent as a normal message. If the text contains `{field}`, the bot first asks for each value in turn; any command cancels the input. If you change the list in `app.json`, old buttons answer "updated" and show the new ones.
+- **Profile** (`/profile`, available to everyone). Email (checked for form; domains from `profile.emailDomains`; the bot deletes the message with the address from the chat after saving), time zone (common buttons or an IANA name) and language. The agent receives the email and the time zone in `ACPGRAM_EMAIL` and `ACPGRAM_TZ`, new subscriptions use the time zone; after a change the bot offers to move existing subscriptions. The administrator sees and changes the email on the `/users` card. Revoking access does not delete the profile.
+- **Reply rating.** Under a reply there are 👍/👎 buttons (not on replies with `[[ask:]]` buttons, with the reply keyboard, or stopped ones). The bot forwards 👎 to `feedback.chat` at once and offers to write a comment (sent as the next message) or to pass the question to the developers. Pressing the other button again changes the rating. The message holds the application, the user, the time, the question and the beginning of the answer; secrets are masked. The bot notices an unreachable chat from `app.json` when the application connects and in `/settings` → "🧩 Application": feedback then goes to the administrator. `/usage` shows the number of 👍/👎, the journal shows the rating of a request.
+- **Call a human** (`/support`, a button in `/start`). The user describes what they need (or sends without a description); `feedback.escalate` gets a card with a link to the user and a Markdown file with the last five exchanges of the dialog (secrets masked). At most once per 10 minutes. It is one-way: the developer writes to the user directly.
+- **Long dialogs.** The bot never resets anything by itself. When the context is `hygiene.contextPct` % full, or someone returns to a topic after `hygiene.idleHours` hours of silence, a "🆕 New topic with this question" button appears under the reply (at most once a day per topic): it creates a topic, sends the same question there, and leaves the old topic alone. For an app user the agent's `[[topic:]]` marker only *suggests* a topic: the bot shows an "Open topic" button and the tap creates it.
 
 **What an app user sees**
 
-- Commands: always `/start`, `/help`, `/new`, `/stop`, `/close`, `/sessions`, `/topics`, `/language`, `/keyboard`. Topics and `/sessions` work as usual, so users can return to earlier dialogs.
+- Commands: always `/start`, `/help`, `/new`, `/stop`, `/close`, `/sessions`, `/topics`, `/profile`, `/support`, `/language`, `/keyboard`. Topics and `/sessions` work as usual, so users can return to earlier dialogs.
 - `/engine` and `/model` — only if the application offers a choice (several engines or models); `/login` — only if some engine uses personal sign-in; `/schedule` — only if subscriptions are enabled in `app.json` (`schedule.enabled`).
 - `/project`, `/files`, `/git` and administrator commands are closed. Closed commands are hidden from the Telegram menu (each user has their own), from the `/start` buttons, and old buttons or typed commands answer "command unavailable".
 - The project is pinned to the application. Server paths are never shown: the application name is shown instead.

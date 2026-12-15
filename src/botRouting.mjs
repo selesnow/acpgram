@@ -61,7 +61,7 @@ const sendReplyKeyboard = async (d, st, arg) => {
 const sendStart = async (d, st) => {
   const lang = d.langOf(st.userId);
   const opts = replyOpts(d, st);
-  const view = d.startView({ level: d.levelLabel(st.userId), project: d.userPath(st.userId, st.project, lang), engine: d.engineOf(st).label, model: modelLabel(d, st), isAdmin: opts.admin, note: opts.admin ? null : d.welcomeNote(lang), topics: opts.topics, lang, allow: opts.allow, app: d.appStartOf?.(st.userId) ?? null });
+  const view = d.startView({ level: d.levelLabel(st.userId), project: d.userPath(st.userId, st.project, lang), engine: d.engineOf(st).label, model: modelLabel(d, st), isAdmin: opts.admin, note: opts.admin ? null : d.welcomeNote(lang), topics: opts.topics, lang, allow: opts.allow, app: d.appStartOf?.(st.userId, lang) ?? null });
   const topic = st.topic ?? 0;
   const attach = needReplyKb(d, st.userId, topic);
   try {
@@ -153,6 +153,8 @@ export const COMMANDS = [
   { name: 'close', aliases: ['exit'], menu: true, button: true, run: closeCommand },
   { name: 'topics', menu: (d, admin) => admin || d.topicsSupport.enabled, button: true, run: (d, st) => d.handleTopics(st) },
   { name: 'schedule', menu: (d, admin, app) => admin || Boolean(app) || Boolean(d.scheduleDevOpen?.()), run: (d, st) => d.handleSchedule(st) },
+  { name: 'profile', menu: true, button: true, run: (d, st) => d.handleProfile(st) },
+  { name: 'support', menu: (_d, _admin, app) => Boolean(app), button: true, run: (d, st) => d.handleSupport(st) },
   { name: 'language', aliases: ['lang'], menu: true, button: true, run: languageCommand },
   { name: 'keyboard', menu: true, run: (d, st, arg) => sendReplyKeyboard(d, st, arg) },
   { name: 'help', menu: true, run: helpCommand },
@@ -191,6 +193,10 @@ async function handleTextWith(d, st, text, { quote = null, messageId = null } = 
   }
 
   if (await d.onSettingsInput(st, text)) return;
+  if (d.onQuickPromptInput && (await d.onQuickPromptInput(st, text))) return;
+  if (d.onProfileInput && (await d.onProfileInput(st, text, { messageId }))) return;
+  if (d.onFeedbackInput && (await d.onFeedbackInput(st, text))) return;
+  if (d.onSupportInput && (await d.onSupportInput(st, text))) return;
   if (!isApp(d, st.userId)) {
     if (await d.onProjectNameInput(st, text)) return;
     if (await d.onFileInput(st, text, { messageId })) return;
@@ -315,15 +321,18 @@ function noteTopic(d, userId, threadId, msg) {
 /** Приветствие с reply-клавиатурой в теме, созданной пользователем вручную (для неявных тем клавиатура уйдёт с первым ответом). */
 async function greetUserTopic(d, userId, chatId, threadId, msg) {
   const info = d.topicInfoOf(msg);
-  if (!msg.forum_topic_created || info?.implicit || !needReplyKb(d, userId, threadId)) return;
+  if (!msg.forum_topic_created || info?.implicit) return;
   const st = d.getState(userId, chatId, threadId);
   const lang = d.langOf(userId);
-  await d.say(
-    st.to,
-    d.t('topics.hello', lang, { engine: d.engineOf(st).label, project: d.userPath(userId, st.project, lang) }),
-    { reply_markup: d.replyKeyboard(lang, replyOpts(d, st)) },
-  );
-  markReplyKb(d, userId, threadId);
+  if (needReplyKb(d, userId, threadId)) {
+    await d.say(
+      st.to,
+      d.t('topics.hello', lang, { engine: d.engineOf(st).label, project: d.userPath(userId, st.project, lang) }),
+      { reply_markup: d.replyKeyboard(lang, replyOpts(d, st)) },
+    );
+    markReplyKb(d, userId, threadId);
+  }
+  await d.sendTopicQuickPrompts?.(st.to, userId, lang);
 }
 
 export const createBotRouting = (d) => {
@@ -514,6 +523,12 @@ export const createBotRouting = (d) => {
     if (data.startsWith('xq:') || data.startsWith('xp:')) return d.onGrokRequestCallback(st, cb);
     if (data.startsWith('ask:')) return d.onAskCallback(st, cb);
     if (data.startsWith('sch:')) return d.onScheduleCallback(st, cb);
+    if (data.startsWith('qp:')) return d.onQuickPromptCallback(st, cb);
+    if (data.startsWith('pf:')) return d.onProfileCallback(st, cb);
+    if (data.startsWith('fb:')) return d.onFeedbackCallback(st, cb);
+    if (data.startsWith('sp:')) return d.onSupportCallback(st, cb);
+    if (data.startsWith('hy:')) return d.onHygieneCallback(st, cb);
+    if (data.startsWith('tpo:')) return d.onTopicOfferCallback(st, cb);
     if (data.startsWith('q:')) return d.onQueueCallback(st, cb);
     if (data === 'cmd:raw') return onRawCommandCallback(d, st, cb);
     if (data === 'wid:model' || data === 'wid:sessions') {

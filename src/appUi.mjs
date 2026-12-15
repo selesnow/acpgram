@@ -18,6 +18,7 @@ import { BOT_PATHS } from './userRoots.mjs';
 import { setEnvKey } from './settingsStore.mjs';
 import { applyRootChange } from './state.mjs';
 import { maybeNotifyApp } from './warnings.mjs';
+import { checkFeedbackTargets, problemLines, verifyFeedbackTargets } from './feedbackUi.mjs';
 
 const engineIds = () => Object.keys(ENGINES);
 const appUsers = () => db.listUsers().filter((u) => u.status === 'active' && u.level === 'app');
@@ -32,8 +33,9 @@ export function enginesWithoutOwnGuard(config) {
 /**
  * Экран «Приложение».
  * @param {string} lang @param {{ok: boolean, reason?: string}|null} [guard] состояние git-стража (null — не проверялось)
+ * @param {{field: string, target: string, reason: string}[]} [problems] недоступные чаты отзывов (feedback.chat / feedback.escalate)
  */
-export function appView(lang, guard = null) {
+export function appView(lang, guard = null, problems = []) {
   const s = appStatus();
   const config = appConfig();
   const lines = [t('app.cfg.title', lang), ''];
@@ -51,6 +53,7 @@ export function appView(lang, guard = null) {
     }
     lines.push('', t('app.cfg.users', lang, { n: appUsers().length }));
     if (guard) lines.push(guard.ok ? t('app.cfg.guardOn', lang) : t('app.cfg.guardOff', lang, { reason: trunc(guard.reason ?? '', 200) }));
+    if (problems.length) lines.push('', t('fb.problemTitle', lang), ...problemLines(problems, lang));
   }
   const rows = [];
   if (s.enabled) rows.push([{ text: t('app.cfg.btn.reload', lang), callback_data: 'cfg:ar' }]);
@@ -63,7 +66,8 @@ export function appView(lang, guard = null) {
 /** Экран с проверкой git-стража (асинхронно: запускает git). */
 export async function appViewWithGuard(lang) {
   const guard = appStatus().ready ? await guardStatus({ notify: false }).catch((e) => ({ ok: false, reason: e.message })) : null;
-  return appView(lang, guard);
+  const problems = appStatus().ready ? await checkFeedbackTargets().catch(() => []) : [];
+  return appView(lang, guard, problems);
 }
 
 /**
@@ -77,6 +81,7 @@ export async function afterAppChange(reason) {
     await refreshUserMenu(u.user_id).catch((e) => log('меню пользователя приложения:', e.message));
   }
   maybeNotifyApp();
+  await verifyFeedbackTargets();
   log('режим приложения изменён:', reason, '| пользователей приложения', users.length);
 }
 

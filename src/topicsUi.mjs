@@ -1,12 +1,14 @@
 // Команда /topics — переключение режима «диалоги» (каждая тема чата — отдельный диалог с агентом) и /new в этом режиме:
 // новая тема вместо сброса текущего диалога.
-import { botInfo, db, langOf, log, say } from './ctx.mjs';
+import { botInfo, db, isAppUser, langOf, log, say } from './ctx.mjs';
+import { offerTopicButtons } from './hygieneView.mjs';
 import { errText, t } from './i18n.mjs';
 import { engineOf, errorRootOf, isAdmin, markReplyKeyboard, replyKeyboardOff, setTopicsMode, statesOf, stopUser, topicProject, topicsOn, topicsSupport, userPath } from './state.mjs';
 import { tg } from './telegram.mjs';
 import { cbCtx } from './uiActions.mjs';
 import { cleanTitle, createTopic, topicLink, topicName } from './topics.mjs';
 import { replyKeyboard } from './ui.mjs';
+import { sendTopicQuickPrompts } from './quickPromptsView.mjs';
 
 const topicKeyboardExtra = (st, lang) =>
   replyKeyboardOff(st.userId) ? {} : { reply_markup: replyKeyboard(lang, { admin: isAdmin(st.userId), topics: 'on' }) };
@@ -149,13 +151,19 @@ export async function newTopic(st, { project = st.project } = {}) {
   const extra = topicKeyboardExtra(st, lang);
   const sent = await say({ chat_id: st.chatId, message_thread_id: threadId }, t('topics.hello', lang, { engine: engine.label, project: userPath(st.userId, project, lang) }), extra);
   if (extra.reply_markup && sent !== undefined) markReplyKeyboard(st.userId, threadId);
+  await sendTopicQuickPrompts({ chat_id: st.chatId, message_thread_id: threadId }, st.userId, lang);
   const link = topicLink(botInfo.username, threadId);
   return say(st.to, t('topics.created', lang), link ? { reply_markup: { inline_keyboard: [[{ text: t('topics.open', lang), url: link }]] } } : {});
 }
 
-export async function offerAgentTopics(st, names, lang) {
+/**
+ * Метка агента [[topic:]]. Разработчику тема создаётся сразу; пользователю приложения бот показывает кнопку «Открыть тему»
+ * (создаст нажатие, hygieneUi.mjs): агент не заводит ему темы сам. direct — создать немедленно (после нажатия кнопки).
+ */
+export async function offerAgentTopics(st, names, lang, { direct = false } = {}) {
   const titles = names.map(cleanTitle).filter(Boolean).slice(0, 3);
   if (!titles.length) return;
+  if (isAppUser(st.userId) && !direct) return offerTopicButtons(st, titles, lang);
   const engine = engineOf(st);
   const created = [];
   for (const label of titles) {
@@ -173,6 +181,7 @@ export async function offerAgentTopics(st, names, lang) {
     const extra = topicKeyboardExtra(st, lang);
     const sent = await say({ chat_id: st.chatId, message_thread_id: threadId }, t('topics.agentHello', lang, { engine: engine.label, project: userPath(st.userId, st.project, lang) }), extra).catch((e) => log('приветствие в теме агента:', e.message));
     if (extra.reply_markup && sent !== undefined) markReplyKeyboard(st.userId, threadId);
+    await sendTopicQuickPrompts({ chat_id: st.chatId, message_thread_id: threadId }, st.userId, lang); // частые запросы приложения (у остальных — ничего)
     created.push({ name, threadId });
   }
   if (!created.length) return say(st.to, t('topics.agentCreateFail', lang));

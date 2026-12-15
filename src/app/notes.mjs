@@ -25,10 +25,20 @@ export function appRoleNote({ writable = [], personal = false } = {}) {
   return (
     '[AcpGram] You work inside a ready-made application for a non-technical user: they ask for results (data, reports, tables), not for development. ' +
     'Do not modify the application itself: AGENTS.md, skills, libraries, configuration and existing project files must stay unchanged. ' +
-    `${where}${own} Answer in the language of the user, in plain words, without server paths or technical details; ` +
+    `${where}${own} The email of the user (for access to documents) is in the environment variable ACPGRAM_EMAIL and their time zone in ACPGRAM_TZ; the email may be empty if the user has not set it. ` +
+    `Answer in the language of the user, in plain words, without server paths or technical details; ` +
     'if a request cannot be done with the skills and tools you have, say so and suggest contacting the application\'s developers.'
   );
 }
+
+/**
+ * Метка новой темы для пользователя приложения: агент не создаёт тему сам, а предлагает её — бот покажет кнопку.
+ * Служебный текст для агента — на английском.
+ */
+export const APP_TOPIC_NOTE =
+  '[AcpGram] If the user switches to an unrelated task, you may suggest a fresh dialog: put a marker on its own line in your reply: ' +
+  '[[topic: <short topic title, 2-5 words, in the language of the user\'s message, no emoji>]] — AcpGram shows the user a button to open the topic ' +
+  'and nothing is created until they tap it. Do not use it for follow-up questions on the same task.';
 
 /**
  * Набор подсказок для пользователя приложения вместо подсказок разработчика (Git и секреты через /files).

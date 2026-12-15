@@ -41,7 +41,7 @@ const button = (text, data) => `<tg-button type="callback_data" data="${data}">$
  * Экран /start: rich-сообщение с кнопками. Кнопки присылают callback_data ui:<команда>.
  * @param {{level: string, project: string, engine: string, model?: string, isAdmin: boolean, note?: string, lang?: string}} o
  *   level, engine, model — уже переведённые названия (уровень доступа, движок, модель; по умолчанию «Авто»)
- * app — экран пользователя приложения: {name, welcome, showModel}; вместо уровня и пути — название приложения, приветствие
+ * app — экран пользователя приложения: {name, welcome, showModel, quick}; quick — готовые ряды кнопок частых запросов; вместо уровня и пути — название приложения, приветствие
  * разработчика и (если разрешено) движок и модель.
  */
 export function startView({ level, project, engine, model, isAdmin, note, topics = null, lang = DEFAULT_LANG, allow = () => true, app = null }) {
@@ -59,6 +59,8 @@ export function startView({ level, project, engine, model, isAdmin, note, topics
     cmd('stop'),
     cmd('close'),
     ...(topics ? [cmd('topics')] : []),
+    cmd('profile'),
+    ...(app ? [cmd('support')] : []),
     cmd('language'),
     cmd('keyboard'),
     ...(isAdmin ? [cmd('users'), cmd('active'), cmd('invite'), cmd('usage'), cmd('settings')] : []),
@@ -73,6 +75,8 @@ export function startView({ level, project, engine, model, isAdmin, note, topics
       [
         btn('files', t('start.btn.files', lang)),
         btn('git', t('start.btn.git', lang)),
+        btn('profile', t('start.btn.profile', lang)),
+        ...(app ? [btn('support', t('start.btn.support', lang))] : []),
         btn('language', t('btn.language', lang)),
         ...(topics ? [btn('topics', t(topics === 'on' ? 'start.btn.topicsOn' : 'start.btn.topicsOff', lang))] : []),
       ].filter(Boolean),
@@ -95,6 +99,7 @@ export function startView({ level, project, engine, model, isAdmin, note, topics
       ];
   return [
     ...head,
+    ...(app?.quick ?? []),
     ...(topics === 'on' ? [t('start.topics', lang)] : []),
     ...rows,
     `<details><summary>${t('start.commands', lang)}</summary>\n\n${commands.map((c) => `- ${c}`).join('\n')}\n\n</details>`,

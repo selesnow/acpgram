@@ -186,7 +186,7 @@ test('импорт botRouting.mjs: без опроса, .env, process.exit и с
 });
 
 test('COMMANDS и BOT_COMMANDS: порядок, флаги, псевдонимы', () => {
-  assert.deepEqual(COMMANDS.map((c) => c.name), ['active', 'users', 'invite', 'usage', 'settings', 'login', 'project', 'files', 'git', 'engine', 'model', 'new', 'sessions', 'stop', 'close', 'topics', 'schedule', 'language', 'keyboard', 'help', 'start']);
+  assert.deepEqual(COMMANDS.map((c) => c.name), ['active', 'users', 'invite', 'usage', 'settings', 'login', 'project', 'files', 'git', 'engine', 'model', 'new', 'sessions', 'stop', 'close', 'topics', 'schedule', 'profile', 'support', 'language', 'keyboard', 'help', 'start']);
   assert.deepEqual(COMMANDS.filter((c) => c.admin).map((c) => c.name), ['active', 'users', 'invite', 'usage', 'settings']);
   assert.deepEqual(COMMANDS.find((c) => c.name === 'close').aliases, ['exit']);
   assert.deepEqual(COMMANDS.find((c) => c.name === 'language').aliases, ['lang']);

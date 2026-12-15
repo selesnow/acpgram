@@ -61,7 +61,7 @@ export function appCaps(config, granted, { scheduleOpen = false } = {}) {
 }
 
 /** Команды, которые пользователю приложения всегда доступны. */
-export const APP_BASE_COMMANDS = Object.freeze(['start', 'help', 'new', 'stop', 'close', 'exit', 'sessions', 'topics', 'language', 'lang', 'keyboard']);
+export const APP_BASE_COMMANDS = Object.freeze(['start', 'help', 'new', 'stop', 'close', 'exit', 'sessions', 'topics', 'language', 'lang', 'profile', 'support', 'keyboard']);
 
 /**
  * Разрешена ли команда пользователю приложения. Список «белый»: всё, чего в нём нет (project, files, git,

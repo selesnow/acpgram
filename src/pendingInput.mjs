@@ -27,6 +27,11 @@ export const PENDING_INPUTS = Object.freeze({
   fileContent: { ttl: FILE_WAIT_MS, secret: false },
   fileUpload: { ttl: FILE_WAIT_MS, secret: false },
   scheduleEdit: { ttl: WAIT_MS, secret: false },
+  quickPrompt: { ttl: WAIT_MS, secret: false },
+  profileEmail: { ttl: WAIT_MS, secret: false },
+  profileTz: { ttl: WAIT_MS, secret: false },
+  feedbackComment: { ttl: WAIT_MS, secret: false },
+  escalation: { ttl: WAIT_MS, secret: false },
 });
 
 export const PENDING_INPUT_KINDS = Object.freeze(Object.keys(PENDING_INPUTS));

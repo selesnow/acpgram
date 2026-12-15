@@ -13,6 +13,7 @@ import { mediaIdsOf, sendFile, sendRich } from './telegram.mjs';
 import { renameTopic, titleFromRequest, topicName } from './topics.mjs';
 import { offerAgentTopics } from './topicsUi.mjs';
 import { offerScheduleCards } from './scheduleUi.mjs';
+import { answerExtras } from './answerMarkup.mjs';
 import { finalExtras, finalMessages, replyKeyboard } from './ui.mjs';
 
 async function nameTopic(st, title) {
@@ -47,7 +48,7 @@ async function sendLooseFiles(st, files, lang) {
   }
 }
 
-export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, stopReason, error, usage, agent, startedAt, steps, sent, asked, gitted, titled, topical = { topics: [] }, schedules = [], answerText, limited, truncated, requestId, masker = null, timedOut = false, budgetStopped = false }) {
+export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, stopReason, error, usage, agent, startedAt, steps, sent, asked, gitted, titled, topical = { topics: [] }, schedules = [], answerText, limited, truncated, requestId, masker = null, timedOut = false, budgetStopped = false, prevTurnAt = null }) {
   db.finishRequest(requestId, { stopReason, answer: answerText, error: masker && error ? masker.mask(error) : error, usage: usage ?? {} });
   if (st.suppress) {
     // ответ прерванного запроса не показываем. Очередь на момент остановки уже очистил stopUser:
@@ -91,17 +92,18 @@ export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, 
   const extras = limited ? '' : finalExtras({ steps, elapsedMs: Date.now() - startedAt, project: isAppUser(st.userId) ? null : userPath(st.userId, st.project, lang), engine: engine.short, auth, authKey: engine.authNoteKey, usage, lang, ui: uiOf(st.userId) });
   const loose = [];
   const hasAsks = !limited && asked.asks.length > 0;
-  const body = placeAsks(st, placed.text, limited ? [] : asked.asks);
-  const parts = finalMessages(body, extras);
   const kbMarkup = !hasAsks && needReplyKeyboard(st.userId, st.topic) ? replyKeyboard(lang, replyKeyboardOpts(st.userId)) : undefined;
+  const extra = answerExtras({ st, lang, kbMarkup, usage, prevTurnAt, stopReason, answerText, limited, hasAsks, requestId });
+  const body = placeAsks(st, placed.text, limited ? [] : asked.asks) + extra.note;
+  const parts = finalMessages(body, extras);
   let kbAttached = false;
   for (let i = 0; i < parts.length; i++) {
     const msg = parts[i];
-    const reply_markup = i === parts.length - 1 ? kbMarkup : undefined;
+    const reply_markup = i === parts.length - 1 ? (kbMarkup ?? extra.markup) : undefined;
     dbg(`final u${st.userId} stop=${stopReason}`, msg);
     const left = await sendRich(to, msg, { media: placed.media, ...(reply_markup ? { reply_markup } : {}) })
       .then((res) => {
-        if (reply_markup) kbAttached = true;
+        if (reply_markup && reply_markup === kbMarkup) kbAttached = true;
         return res;
       })
       .catch((e) => {

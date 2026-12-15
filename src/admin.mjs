@@ -14,6 +14,7 @@ import { refreshUserMenu } from './botRouting.mjs';
 import { t } from './i18n.mjs';
 import { activeSessions, applyAuthChange, applyRootChange, closeSession, markReplyKeyboard, needReplyKeyboard, replyKeyboardOpts, saveEngine, statesOf, stopAllUserSessions, stopUser } from './state.mjs';
 import { showPath } from './projects.mjs';
+import { adminEmailAction, emailCardButtons, emailCardLine } from './profileUi.mjs';
 import { clearAdminInput, rootAskAction, rootButtons, rootLines, rootMenuAction, rootNavAction, rootPickAction, rootSetAction } from './userRootsUi.mjs';
 import { activeSessionsView, appUsageBlock, engineGrants, limitsView, modelGrantsOverview, modelGrantsView, replyKeyboard, sessionStatus, usageView } from './ui.mjs';
 import { cbCtx } from './uiActions.mjs';
@@ -212,10 +213,11 @@ const activeView = () => activeSessionsView({ sessions: activeSessions(), adminI
 
 /** Расход по пользователям за days суток (экран /usage, кнопки периода adm:us:<дни>). */
 const usageScreen = (days, now = Date.now()) => {
+  const since = new Date(now - days * 24 * 3600_000).toISOString();
   const view = usageView({ rows: db.usageSummary(new Date(now - days * 24 * 3600_000).toISOString()), days, nameOf: ownerName, lang: adminLang() });
   // пользователи приложения: расход за сутки относительно их лимитов
   const apps = db.listUsers().filter((u) => u.status === 'active' && u.level === APP_LEVEL);
-  const block = appUsageBlock({ rows: apps.map((u) => ({ name: userName(u), limits: limitsOf(u.user_id), usage: usageOf(u.user_id, now) })), lang: adminLang() });
+  const block = appUsageBlock({ rows: apps.map((u) => ({ name: userName(u), limits: limitsOf(u.user_id), usage: usageOf(u.user_id, now), votes: db.feedbackCounts(u.user_id, since) })), lang: adminLang() });
   return block ? { ...view, text: view.text + block } : view;
 };
 
@@ -251,12 +253,14 @@ function userCard(u) {
         engines: eg.line,
         date: u.added_at.slice(0, 10),
         status: sessionStatus(s, (p) => showPath(p, al), Date.now(), al),
-      }) + authLines(u, al) + folder,
+      }) + `
+${emailCardLine(u.user_id, al)}` + authLines(u, al) + folder,
     markup: {
       inline_keyboard: [
         ...levelButtons(`adm:l:${u.user_id}`, u.level, al, lev),
         ...eg.rows,
         ...authButtons(u, al),
+        ...emailCardButtons(u.user_id, al),
         ...rootButtons(u, al),
         ...(u.level === APP_LEVEL ? [[{ text: t('limit.btn', al), callback_data: `adm:lm:${u.user_id}` }, { text: t('audit.btn', al), callback_data: `adm:jl:${u.user_id}:0` }], [{ text: t('sch.btn.userList', al), callback_data: `sch:u:${u.user_id}` }]] : []),
         ...(s ? [[{ text: t('adm.killUserBtn', al), callback_data: `adm:k:${u.user_id}` }]] : []),
@@ -343,7 +347,10 @@ async function userAction({ ack, edit, user }) {
 }
 
 /** Данные одного запроса для журнала. */
-const auditItem = (id) => ({ req: db.requestRow(id), tools: db.requestTools(id), perms: db.requestPermissions(id), events: db.requestEvents(id) });
+const auditItem = (id) => {
+  const req = db.requestRow(id);
+  return { req, tools: db.requestTools(id), perms: db.requestPermissions(id), events: db.requestEvents(id), rating: req ? db.ratingOf(req.user_id, id) : null };
+};
 const nameById = (id) => (db.getUser(id) ? userName(db.getUser(id)) : `id ${id}`);
 
 /** Журнал: список запросов пользователя (jl), карточка запроса (jr), выгрузка файлом (jx). */
@@ -538,6 +545,8 @@ const ADMIN_ACTIONS = new Map([
   ['mg', modelAction],
   ['ms', modelAction],
   ['l', levelAction],
+  ['em', (ctx) => adminEmailAction({ ...ctx, card: userCard })],
+  ['ex', (ctx) => adminEmailAction({ ...ctx, card: userCard })],
   ['rt', rootMenuAction],
   ['rm', (ctx) => rootSetAction(ctx, userCard)],
   ['rn', rootNavAction],

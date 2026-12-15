@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { openDb, SCHEMA_VERSION } from '../src/db.mjs';
+import { openDb, PROFILE_FIELDS, SCHEMA_VERSION } from '../src/db.mjs';
 
 const EXPECTED_COLUMNS = {
   sessions: ['id', 'acp_session_id', 'user_id', 'chat_id', 'mode', 'cwd', 'engine', 'started_at', 'ended_at', 'end_reason'],
@@ -27,6 +27,8 @@ const EXPECTED_COLUMNS = {
   ],
   schedule_runs: ['id', 'schedule_id', 'request_id', 'due_at', 'started_at', 'finished_at', 'status', 'reason'],
   schedule_drafts: ['id', 'user_id', 'chat_id', 'topic_id', 'title', 'cron', 'tz', 'prompt', 'edit_of', 'created_at'],
+  profiles: ['user_id', 'email', 'tz', 'updated_at', 'updated_by'],
+  feedback: ['id', 'user_id', 'request_id', 'rating', 'comment', 'kind', 'created_at'],
 };
 
 const columnNames = (db, table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
@@ -200,7 +202,7 @@ test('миграция 35 → 36: появляются таблицы распи
     const db = openDb(path);
     const raw = new DatabaseSync(path);
     for (const table of ['schedules', 'schedule_runs', 'schedule_drafts']) assert.deepEqual(columnNames(raw, table), EXPECTED_COLUMNS[table], table);
-    assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 36);
+    assert.equal(raw.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     assert.equal(db.getSetting('keep'), 'me');
     raw.close();
     db.close();
@@ -249,6 +251,81 @@ test('расписание: создание, захват срока одной
     assert.equal(db.deleteSchedule(id), true);
     assert.equal(db.scheduleRuns(id).length, 0);
     assert.equal(db.getSchedule(id), null);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('миграция 36 → 37: появляются profiles и feedback, старые данные на месте', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-db-36-'));
+  const path = join(dir, 'bot.db');
+  try {
+    openDb(path).close();
+    const raw36 = new DatabaseSync(path);
+    raw36.exec('DROP TABLE profiles; DROP TABLE feedback; PRAGMA user_version = 36;');
+    raw36.exec("INSERT INTO settings (key, value) VALUES ('keep', 'me')");
+    raw36.close();
+
+    const db = openDb(path);
+    const raw = new DatabaseSync(path);
+    for (const table of ['profiles', 'feedback']) assert.deepEqual(columnNames(raw, table), EXPECTED_COLUMNS[table], table);
+    assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 37);
+    assert.equal(db.getSetting('keep'), 'me');
+    raw.close();
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('профиль: только поля из PROFILE_FIELDS, очистка, профиль без строки в users, выборка «у кого нет»', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-db-profile-'));
+  const db = openDb(join(dir, 'bot.db'));
+  try {
+    assert.deepEqual([...PROFILE_FIELDS], ['email', 'tz']);
+    assert.equal(db.getProfile(1), null);
+    const p = db.setProfile(1, { email: 'a@b.co', tz: 'Europe/Kyiv', user_id: 99, updated_at: 'x', bogus: 1 }, 5);
+    assert.deepEqual([p.user_id, p.email, p.tz, p.updated_by], [1, 'a@b.co', 'Europe/Kyiv', 5]);
+    assert.ok(p.updated_at.startsWith('20'));
+    // частичное изменение не трогает остальное; пустая строка и null очищают поле
+    assert.equal(db.setProfile(1, { tz: null }).tz, null);
+    assert.equal(db.getProfile(1).email, 'a@b.co');
+    assert.equal(db.setProfile(1, { email: '' }).email, null);
+    // без полей — только строка профиля
+    assert.equal(db.setProfile(2, {}).email, null);
+    db.setProfile(3, { email: 'c@d.co' });
+    assert.deepEqual(db.profilesMissing('email', [1, 2, 3, 4]), [1, 2, 4]);
+    assert.deepEqual(db.profilesMissing('nope', [1]), []);
+    assert.equal(db.getUser(1), null, 'профиль не требует строки в users (администратор)');
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('оценки и обращения: повторная оценка меняет запись, счётчики, лимит по времени обращения, очистка', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-db-feedback-'));
+  const db = openDb(join(dir, 'bot.db'));
+  try {
+    const a = db.setRating(7, 100, -1);
+    assert.equal(a.changed, true);
+    db.setFeedbackComment(a.id, 'неточно');
+    assert.equal(db.getFeedback(a.id).comment, 'неточно');
+    const b = db.setRating(7, 100, 1);
+    assert.deepEqual([b.id, b.changed], [a.id, true]);
+    assert.equal(db.getFeedback(a.id).comment, null, 'комментарий прежней оценки не остаётся');
+    assert.equal(db.setRating(7, 100, 1).changed, false);
+    db.setRating(7, 101, -1);
+    assert.deepEqual({ ...db.feedbackCounts(7, '2000-01-01') }, { up: 1, down: 1 });
+    assert.deepEqual({ ...db.feedbackCounts(8, '2000-01-01') }, { up: 0, down: 0 });
+    assert.equal(db.lastEscalationAt(7), null);
+    db.addEscalation(7, 100, 'нужна помощь');
+    assert.ok(db.lastEscalationAt(7));
+    assert.equal(db.ratingOf(7, 100).rating, 1);
+    assert.deepEqual({ ...db.feedbackCounts(7, '2000-01-01') }, { up: 1, down: 1 }, 'обращение не считается оценкой');
+    db.cleanupHistory(1);
+    assert.equal(db.getFeedback(a.id).id, a.id, 'свежие записи остаются');
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });

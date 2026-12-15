@@ -4,6 +4,7 @@ import { userEngines } from './access.mjs';
 import { appConfig, readWelcome } from './app/config.mjs';
 import { appCaps, appCommandAllowed } from './app/policy.mjs';
 import { isAppUser } from './ctx.mjs';
+import { quickPromptRichRows } from './quickPromptsView.mjs';
 
 /** Что показывать в ответе: ход работы, токены и стоимость, модель. У разработчика и администратора — всё. */
 const SHOW_ALL = Object.freeze({ showSteps: true, showTokens: true, showModel: true });
@@ -17,10 +18,10 @@ export const uiOf = (/** @type {number} */ userId) => (isAppUser(userId) ? (appC
  * Экран /start пользователя приложения: название, приветствие из файла и показ модели. Не пользователь приложения — null.
  * Пока конфиг не готов, название — общее, приветствие по умолчанию.
  */
-export const appStartOf = (/** @type {number} */ userId) => {
+export const appStartOf = (/** @type {number} */ userId, lang = 'en') => {
   if (!isAppUser(userId)) return null;
   const c = appConfig();
-  return { name: c?.name ?? '—', welcome: readWelcome(c?.welcome ?? null), showModel: Boolean(c?.ui.showModel) };
+  return { name: c?.name ?? '—', welcome: readWelcome(c?.welcome ?? null), showModel: Boolean(c?.ui.showModel), quick: quickPromptRichRows(userId, lang) };
 };
 
 /** Возможности интерфейса пользователя приложения: выбор движка и модели, личный вход, расписание. */
