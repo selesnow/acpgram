@@ -258,7 +258,7 @@ function userCard(u) {
         ...eg.rows,
         ...authButtons(u, al),
         ...rootButtons(u, al),
-        ...(u.level === APP_LEVEL ? [[{ text: t('limit.btn', al), callback_data: `adm:lm:${u.user_id}` }, { text: t('audit.btn', al), callback_data: `adm:jl:${u.user_id}:0` }]] : []),
+        ...(u.level === APP_LEVEL ? [[{ text: t('limit.btn', al), callback_data: `adm:lm:${u.user_id}` }, { text: t('audit.btn', al), callback_data: `adm:jl:${u.user_id}:0` }], [{ text: t('sch.btn.userList', al), callback_data: `sch:u:${u.user_id}` }]] : []),
         ...(s ? [[{ text: t('adm.killUserBtn', al), callback_data: `adm:k:${u.user_id}` }]] : []),
         [{ text: t('adm.revokeBtn', al), callback_data: `adm:r:${u.user_id}` }],
         [{ text: t('adm.toList', al), callback_data: 'adm:list' }],

@@ -9,7 +9,7 @@ import { logError } from './log.mjs';
 const now = () => new Date().toISOString();
 const cut = (s, n) => (s == null ? null : String(s).slice(0, n));
 
-export const SCHEMA_VERSION = 35;
+export const SCHEMA_VERSION = 36;
 
 const SCHEMA_COLUMNS = {
   sessions: ['id', 'acp_session_id', 'user_id', 'chat_id', 'mode', 'cwd', 'engine', 'started_at', 'ended_at', 'end_reason'],
@@ -31,7 +31,19 @@ const SCHEMA_COLUMNS = {
   git_accounts: ['user_id', 'host', 'login', 'name', 'email', 'token', 'expires_at', 'added_at', 'refresh_token', 'access_until'],
   engine_keys: ['user_id', 'engine', 'name', 'value', 'added_at'],
   app_events: ['id', 'user_id', 'request_id', 'kind', 'detail', 'at'],
+  schedules: [
+    'id', 'user_id', 'chat_id', 'topic_id', 'title', 'cron', 'tz', 'prompt', 'engine', 'model', 'status', 'pause_reason',
+    'created_at', 'next_run_at', 'last_run_at', 'last_status', 'fail_count', 'attempt', 'retry',
+  ],
+  schedule_runs: ['id', 'schedule_id', 'request_id', 'due_at', 'started_at', 'finished_at', 'status', 'reason'],
+  schedule_drafts: ['id', 'user_id', 'chat_id', 'topic_id', 'title', 'cron', 'tz', 'prompt', 'edit_of', 'created_at'],
 };
+
+/** Поля подписки, которые можно менять через updateSchedule. */
+const SCHEDULE_FIELDS = Object.freeze([
+  'title', 'cron', 'tz', 'prompt', 'engine', 'model', 'status', 'pause_reason', 'topic_id', 'chat_id', 'next_run_at', 'last_run_at',
+  'last_status', 'fail_count', 'attempt', 'retry',
+]);
 
 const verifySchema = (db) => {
   for (const [table, columns] of Object.entries(SCHEMA_COLUMNS)) {
@@ -223,6 +235,58 @@ export function openDb(path = 'data/bot.db') {
       PRIMARY KEY (user_id, engine, name)
     );
 
+    -- подписки пользователей приложения (расписание): что и когда запускать, в какой теме показывать результат
+    CREATE TABLE IF NOT EXISTS schedules (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id     INTEGER NOT NULL,
+      chat_id     INTEGER NOT NULL,
+      topic_id    INTEGER,                      -- тема подписки (NULL — общий чат)
+      title       TEXT NOT NULL,
+      cron        TEXT NOT NULL,
+      tz          TEXT NOT NULL,
+      prompt      TEXT NOT NULL,
+      engine      TEXT,
+      model       TEXT,
+      status      TEXT NOT NULL DEFAULT 'active', -- active | paused
+      pause_reason TEXT,
+      created_at  TEXT NOT NULL,
+      next_run_at TEXT,
+      last_run_at TEXT,
+      last_status TEXT,
+      fail_count  INTEGER NOT NULL DEFAULT 0,     -- неудачных запусков подряд
+      attempt     INTEGER NOT NULL DEFAULT 0,     -- отсрочек текущего запуска (занято, нет места под агента)
+      retry       INTEGER NOT NULL DEFAULT 0      -- 1 — идёт повтор после ошибки (второго повтора не будет)
+    );
+    CREATE INDEX IF NOT EXISTS idx_schedules_user ON schedules(user_id);
+    CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(status, next_run_at);
+
+    -- история запусков подписок: ok | error | skipped | limit | missed
+    CREATE TABLE IF NOT EXISTS schedule_runs (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      schedule_id INTEGER NOT NULL,
+      request_id  INTEGER,
+      due_at      TEXT NOT NULL,
+      started_at  TEXT,
+      finished_at TEXT,
+      status      TEXT NOT NULL,
+      reason      TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_schedule_runs_schedule ON schedule_runs(schedule_id, id);
+
+    -- черновики карточек подтверждения подписки: кнопки работают и после перезапуска бота
+    CREATE TABLE IF NOT EXISTS schedule_drafts (
+      id         TEXT PRIMARY KEY,
+      user_id    INTEGER NOT NULL,
+      chat_id    INTEGER NOT NULL,
+      topic_id   INTEGER,
+      title      TEXT NOT NULL,
+      cron       TEXT NOT NULL,
+      tz         TEXT NOT NULL,
+      prompt     TEXT NOT NULL,
+      edit_of    INTEGER,                         -- подписка, которую заменит сохранение (NULL — новая)
+      created_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_requests_session ON requests(session_id);
     CREATE INDEX IF NOT EXISTS idx_tool_calls_request ON tool_calls(request_id);
     -- /sessions: сессии пользователя и поиск всех запусков одной ACP-сессии
@@ -267,6 +331,8 @@ export function openDb(path = 'data/bot.db') {
   addColumns('users', [['auth_modes', 'TEXT']]);
   // v1.46: переопределение лимитов пользователя приложения — JSON (NULL — общие лимиты app.json)
   addColumns('users', [['limits', 'TEXT']]);
+  // v1.47: идущий запуск подписки — повтор после ошибки (второго повтора не будет)
+  addColumns('schedules', [['retry', 'INTEGER NOT NULL DEFAULT 0']]);
   // v1.19: тему можно убрать из списка тем проекта (Telegram не сообщает боту об удалении темы)
   addColumns('topics', [['hidden', 'INTEGER NOT NULL DEFAULT 0']]);
   // v1.30: вход по ссылке и коду — у GitLab такой токен живёт 2 часа и обновляется токеном обновления
@@ -381,6 +447,31 @@ export function openDb(path = 'data/bot.db') {
         WHERE s.user_id = ? AND ((? IS NOT NULL AND s.acp_session_id = ?) OR (? IS NULL AND s.id = ?)) ORDER BY r.id`,
     ),
     cleanupEvents: db.prepare('DELETE FROM app_events WHERE at < ?'),
+    cleanupScheduleRuns: db.prepare('DELETE FROM schedule_runs WHERE due_at < ?'),
+    cleanupScheduleDrafts: db.prepare('DELETE FROM schedule_drafts WHERE created_at < ?'),
+    // --- расписание ---
+    insertSchedule: db.prepare(
+      `INSERT INTO schedules (user_id, chat_id, topic_id, title, cron, tz, prompt, engine, model, created_at, next_run_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    ),
+    getSchedule: db.prepare('SELECT * FROM schedules WHERE id = ?'),
+    listSchedules: db.prepare('SELECT * FROM schedules WHERE user_id = ? ORDER BY id'),
+    allSchedules: db.prepare('SELECT * FROM schedules ORDER BY id'),
+    countSchedules: db.prepare('SELECT COUNT(*) AS n FROM schedules WHERE user_id = ?'),
+    scheduleByTopic: db.prepare('SELECT * FROM schedules WHERE user_id = ? AND topic_id = ?'),
+    dueSchedules: db.prepare("SELECT * FROM schedules WHERE status = 'active' AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at, id LIMIT ?"),
+    // захват запуска одной операцией: next_run_at сдвигается до начала хода, второй захват того же срока вернёт changes = 0
+    claimSchedule: db.prepare("UPDATE schedules SET next_run_at = ? WHERE id = ? AND status = 'active' AND next_run_at = ?"),
+    deleteSchedule: db.prepare('DELETE FROM schedules WHERE id = ?'),
+    deleteScheduleRuns: db.prepare('DELETE FROM schedule_runs WHERE schedule_id = ?'),
+    insertScheduleRun: db.prepare('INSERT INTO schedule_runs (schedule_id, due_at, started_at, status, reason) VALUES (?,?,?,?,?)'),
+    finishScheduleRun: db.prepare('UPDATE schedule_runs SET finished_at = ?, status = ?, reason = ?, request_id = COALESCE(?, request_id) WHERE id = ?'),
+    scheduleRuns: db.prepare('SELECT * FROM schedule_runs WHERE schedule_id = ? ORDER BY id DESC LIMIT ?'),
+    scheduleRunsSince: db.prepare("SELECT COUNT(*) AS n FROM schedule_runs WHERE started_at >= ? AND status IN ('ok', 'error', 'running')"),
+    insertScheduleDraft: db.prepare(
+      'INSERT INTO schedule_drafts (id, user_id, chat_id, topic_id, title, cron, tz, prompt, edit_of, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    ),
+    getScheduleDraft: db.prepare('SELECT * FROM schedule_drafts WHERE id = ?'),
+    deleteScheduleDraft: db.prepare('DELETE FROM schedule_drafts WHERE id = ?'),
     getTopic: db.prepare('SELECT * FROM topics WHERE user_id = ? AND thread_id = ?'),
     insertTopic: db.prepare('INSERT OR IGNORE INTO topics (user_id, thread_id, created_at, updated_at) VALUES (?,?,?,?)'),
     updateTopic: db.prepare(
@@ -490,8 +581,6 @@ export function openDb(path = 'data/bot.db') {
     }),
     setUserEngines: safe((id, list) => q.setUserEngines.run(list?.length ? JSON.stringify(list) : null, id)),
     setUserRoot: safe((id, mode, path) => q.setUserRoot.run(mode || null, mode === 'custom' ? path || null : null, id)),
-    /** Режимы входа сотрудника по движкам: {движок: 'personal' | 'shared'}; пустая карта — «по настройке движка». */
-    /** Переопределение лимитов пользователя: объект {ключ: число} (0 — без лимита) или пусто/null — общие лимиты. */
     /** Событие журнала аудита: kind и detail (объект без секретов); request — id запроса или null. */
     addEvent: safe((userId, requestId, kind, detail) => q.addEvent.run(userId, requestId ?? null, kind, detail ? JSON.stringify(detail).slice(0, 2000) : null, now())),
     requestEvents: (id) => safe(() => q.requestEvents.all(id))() ?? [],
@@ -509,9 +598,11 @@ export function openDb(path = 'data/bot.db') {
         if (!r) return [];
         return q.sessionRequestIds.all(r.user_id, r.acp_session_id ?? null, r.acp_session_id ?? null, r.acp_session_id ?? null, r.session_id).map((x) => x.id);
       })() ?? [],
+    /** Переопределение лимитов пользователя: объект {ключ: число} (0 — без лимита) или пусто/null — общие лимиты. */
     setUserLimits: safe((id, map) => q.setUserLimits.run(map && Object.keys(map).length ? JSON.stringify(map) : null, id)),
     /** Расход пользователя с момента since (ISO): {requests, tokens, cost, first_at}. */
     userUsage: (id, since) => safe(() => q.userUsage.get(id, since))() ?? { requests: 0, tokens: 0, cost: null, first_at: null },
+    /** Режимы входа сотрудника по движкам: {движок: 'personal' | 'shared'}; пустая карта — «по настройке движка». */
     setUserAuthModes: safe((id, map) => q.setUserAuthModes.run(map && Object.keys(map).length ? JSON.stringify(map) : null, id)),
     setUserModels: safe((id, map) => q.setUserModels.run(map && Object.keys(map).length ? JSON.stringify(map) : null, id)),
     toolStarted: safe((requestId, t) =>
@@ -527,7 +618,8 @@ export function openDb(path = 'data/bot.db') {
       db.exec('BEGIN');
       try {
         const removed = Number(q.cleanupPermissions.run(before).changes) + Number(q.cleanupTools.run(before).changes) +
-          Number(q.cleanupRequests.run(before).changes) + Number(q.cleanupSessions.run(before).changes) + Number(q.cleanupEvents.run(before).changes);
+          Number(q.cleanupRequests.run(before).changes) + Number(q.cleanupSessions.run(before).changes) + Number(q.cleanupEvents.run(before).changes) +
+          Number(q.cleanupScheduleRuns.run(before).changes) + Number(q.cleanupScheduleDrafts.run(before).changes);
         db.exec('COMMIT');
         return removed;
       } catch (e) {
@@ -535,6 +627,42 @@ export function openDb(path = 'data/bot.db') {
         throw e;
       }
     }),
+    // --- расписание ---
+    /**
+     * Создаёт подписку и возвращает её id. next — ISO следующего запуска.
+     * @param {{userId: number, chatId: number, topicId?: number|null, title: string, cron: string, tz: string, prompt: string, engine?: string|null, model?: string|null, next: string|null}} s
+     */
+    createSchedule: safe((s) =>
+      Number(q.insertSchedule.run(s.userId, s.chatId, s.topicId ?? null, s.title, s.cron, s.tz, s.prompt, s.engine ?? null, s.model ?? null, now(), s.next).lastInsertRowid)),
+    getSchedule: safe((id) => q.getSchedule.get(id) ?? null),
+    listSchedules: (userId) => safe(() => q.listSchedules.all(userId))() ?? [],
+    allSchedules: () => safe(() => q.allSchedules.all())() ?? [],
+    countSchedules: (userId) => safe(() => q.countSchedules.get(userId).n)() ?? 0,
+    scheduleByTopic: safe((userId, topicId) => q.scheduleByTopic.get(userId, topicId) ?? null),
+    /** Активные подписки, срок которых наступил (next_run_at <= nowIso), самые давние первыми. */
+    dueSchedules: (nowIso, limit = 50) => safe(() => q.dueSchedules.all(nowIso, limit))() ?? [],
+    /** Захватывает запуск: сдвигает next_run_at с expected на next. true — захват удался (другой захват того же срока вернёт false). */
+    claimSchedule: (id, expected, next) => safe(() => q.claimSchedule.run(next, id, expected).changes === 1)() ?? false,
+    /** Меняет поля подписки (только из SCHEDULE_FIELDS). */
+    updateSchedule: safe((id, patch) => {
+      const keys = Object.keys(patch ?? {}).filter((k) => SCHEDULE_FIELDS.includes(k));
+      if (!keys.length) return null;
+      return db.prepare(`UPDATE schedules SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => patch[k] ?? null), id);
+    }),
+    /** Удаляет подписку вместе с историей запусков. */
+    deleteSchedule: safe((id) => {
+      q.deleteScheduleRuns.run(id);
+      return q.deleteSchedule.run(id).changes === 1;
+    }),
+    addScheduleRun: safe((scheduleId, dueAt, status = 'ok', reason = null) => Number(q.insertScheduleRun.run(scheduleId, dueAt, now(), status, reason).lastInsertRowid)),
+    finishScheduleRun: safe((id, { status, reason = null, requestId = null }) => id && q.finishScheduleRun.run(now(), status, reason, requestId, id)),
+    scheduleRuns: (scheduleId, limit = 10) => safe(() => q.scheduleRuns.all(scheduleId, limit))() ?? [],
+    /** Сколько запусков (ok и error) началось с момента since (ISO): защита от ошибки в cron. */
+    scheduleRunsSince: (since) => safe(() => q.scheduleRunsSince.get(since).n)() ?? 0,
+    saveScheduleDraft: safe((d) =>
+      q.insertScheduleDraft.run(d.id, d.userId, d.chatId, d.topicId ?? null, d.title, d.cron, d.tz, d.prompt, d.editOf ?? null, now())),
+    getScheduleDraft: safe((id) => q.getScheduleDraft.get(id) ?? null),
+    deleteScheduleDraft: safe((id) => q.deleteScheduleDraft.run(id)),
     // --- темы ---
     getTopic: safe((userId, threadId) => q.getTopic.get(userId, threadId) ?? null),
     /**

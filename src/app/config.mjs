@@ -5,6 +5,7 @@
 import { lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { normalizeLimits } from './limits.mjs';
+import { validTimezone } from '../schedule/cron.mjs';
 
 export const APP_CONFIG_PATH = join('.acpgram', 'app.json');
 export const ENGINE_MODES = Object.freeze(['fixed', 'choice']);
@@ -22,9 +23,9 @@ const MAX_FILE_BYTES = 256 * 1024;
  *   ui: {showSteps: boolean, showTokens: boolean, showModel: boolean},
  *   writable: string[],
  *   quickPrompts: string[],
- *   schedule: {enabled: boolean, maxPerUser: number},
+ *   schedule: {enabled: boolean, maxPerUser: number, timezone: string|null, minIntervalMinutes: number, catchUpHours: number},
  *   feedback: {chat: string|null, escalate: string|null},
- *   secrets: {files: string[], minLength: number},
+ *   secrets: {files: string[], minLength: number, ignore: string[]},
  *   userFolders: boolean,
  *   limits: import('./limits.mjs').Limits,
  *   retentionDays: number,
@@ -80,6 +81,23 @@ function normalizeModels(raw, where) {
   }
   const list = Array.isArray(raw.values) ? raw.values.map(str).filter(Boolean) : [];
   return list.length ? { value: { mode: 'list', values: [...new Set(list)] } } : { error: fail(`${where}.models.values`, 'valuesEmpty') };
+}
+
+/**
+ * Раздел secrets: дополнительные файлы с секретами, минимальная длина значения, имена, которые не скрываются.
+ * Ошибки типов дописываются в errors.
+ * @param {unknown} raw @param {AppError[]} errors @returns {AppConfig['secrets']}
+ */
+function normalizeSecrets(raw, errors) {
+  if (raw !== undefined && !isObject(raw)) errors.push(fail('secrets', 'notObject'));
+  const sec = isObject(raw) ? /** @type {Record<string, any>} */ (raw) : {};
+  if (sec.files !== undefined && !Array.isArray(sec.files)) errors.push(fail('secrets.files', 'notArray'));
+  if (sec.ignore !== undefined && !Array.isArray(sec.ignore)) errors.push(fail('secrets.ignore', 'notArray'));
+  return {
+    files: Array.isArray(sec.files) ? sec.files.map(str).filter(Boolean).slice(0, 20) : [],
+    minLength: Number.isInteger(sec.minLength) && sec.minLength >= 4 && sec.minLength <= 64 ? sec.minLength : 8,
+    ignore: Array.isArray(sec.ignore) ? sec.ignore.map(str).filter((n) => /^[A-Za-z_][A-Za-z0-9_.]*$/.test(n)).slice(0, 100) : [],
+  };
 }
 
 /**
@@ -151,19 +169,27 @@ export function validateAppConfig(raw, { engineIds, projectDir }) {
 
   const quickPrompts = Array.isArray(o.quickPrompts) ? o.quickPrompts.map(str).filter(Boolean).slice(0, 12) : [];
   const sch = isObject(o.schedule) ? o.schedule : {};
+  if (o.schedule !== undefined && !isObject(o.schedule)) errors.push(fail('schedule', 'notObject'));
   const maxPerUser = Number.isInteger(sch.maxPerUser) && sch.maxPerUser > 0 && sch.maxPerUser <= 100 ? sch.maxPerUser : 5;
+  const timezone = str(sch.timezone) || null;
+  if (timezone && !validTimezone(timezone)) errors.push(fail('schedule.timezone', 'badTimezone', { value: timezone }));
+  const intField = (/** @type {string} */ key, /** @type {number} */ min, /** @type {number} */ max, /** @type {number} */ def) => {
+    const v = sch[key];
+    if (v === undefined) return def;
+    if (Number.isInteger(v) && v >= min && v <= max) return v;
+    errors.push(fail(`schedule.${key}`, 'badRange', { min, max }));
+    return def;
+  };
+  const minIntervalMinutes = intField('minIntervalMinutes', 1, 10080, 60);
+  const catchUpHours = intField('catchUpHours', 0, 168, 12);
   const fb = isObject(o.feedback) ? o.feedback : {};
-  const sec = isObject(o.secrets) ? o.secrets : {};
-  const secFiles = Array.isArray(sec.files) ? sec.files.map(str).filter(Boolean).slice(0, 20) : [];
-  if (o.secrets !== undefined && !isObject(o.secrets)) errors.push(fail('secrets', 'notObject'));
-  if (sec.files !== undefined && !Array.isArray(sec.files)) errors.push(fail('secrets.files', 'notArray'));
   if (o.userFolders !== undefined && typeof o.userFolders !== 'boolean') errors.push(fail('userFolders', 'notBoolean'));
+  const secrets = normalizeSecrets(o.secrets, errors);
   const userFolders = o.userFolders === true;
   if (userFolders && !writable.length) errors.push(fail('userFolders', 'userFoldersNeedWritable'));
   const retentionDays = Number.isInteger(o.retentionDays) && o.retentionDays >= 1 && o.retentionDays <= 3650 ? o.retentionDays : 30;
   const lim = normalizeLimits(o.limits);
   for (const key of lim.bad) errors.push(fail(key === '.' ? 'limits' : `limits.${key}`, key === '.' ? 'notObject' : 'badLimit'));
-  const minLength = Number.isInteger(sec.minLength) && sec.minLength >= 4 && sec.minLength <= 64 ? sec.minLength : 8;
 
   if (errors.length) return { ok: false, config: null, errors };
   return {
@@ -176,9 +202,9 @@ export function validateAppConfig(raw, { engineIds, projectDir }) {
       ui,
       writable,
       quickPrompts,
-      schedule: { enabled: flag(sch.enabled, false), maxPerUser },
+      schedule: { enabled: flag(sch.enabled, false), maxPerUser, timezone, minIntervalMinutes, catchUpHours },
       feedback: { chat: str(fb.chat) || null, escalate: str(fb.escalate) || null },
-      secrets: { files: secFiles, minLength },
+      secrets,
       userFolders,
       retentionDays,
       limits: lim.limits,

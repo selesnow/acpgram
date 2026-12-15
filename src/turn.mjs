@@ -8,10 +8,12 @@ import { t } from './i18n.mjs';
 import { onPermissionCallback } from './permission.mjs';
 import { dest, tg } from './telegram.mjs';
 import { extractTitle, extractTopicMarks } from './topics.mjs';
+import { extractScheduleMarks } from './schedule/marks.mjs';
+import { scheduleAccess } from './scheduleAccess.mjs';
 import { callAgent } from './turnAgent.mjs';
 import { guardBegin, guardEnd } from './appGuard.mjs';
 import { secretMasker } from './secretMask.mjs';
-import { denyIfOver, limitsOf } from './appLimits.mjs';
+import { costWatch, denyIfOver, limitsOf } from './appLimits.mjs';
 import { audit } from './appAudit.mjs';
 import { deliverTurn } from './turnDelivery.mjs';
 import { createTurnStream } from './turnStream.mjs';
@@ -21,8 +23,15 @@ import { dropPermissions, dropXRequests, engineOf, findState, getState, statesOf
 
 export { onGrokRequestCallback, onPermissionCallback };
 
-export async function runTurn(st, text, { files = [], quote = null } = {}) {
-  if (denyIfOver(st)) return; // лимит пользователя приложения исчерпан: запрос не принимается (синхронно — до st.busy)
+/**
+ * Ход агента. scheduled — запуск подписки (scheduler.mjs): {onDone(итог)} получает итог хода, а метки расписания в ответе
+ * такого запуска игнорируются (подписка не создаёт подписок).
+ */
+export async function runTurn(st, text, { files = [], quote = null, scheduled = null } = {}) {
+  if (denyIfOver(st)) { // лимит пользователя приложения исчерпан: запрос не принимается (синхронно — до st.busy)
+    scheduled?.onDone?.({ denied: true });
+    return;
+  }
   const to = st.to;
   const dbText = files.length ? [text, `📎 ${files.map((f) => f.name).join(', ')}`].filter(Boolean).join('\n') : text;
   const lang = langOf(st.userId);
@@ -41,7 +50,7 @@ export async function runTurn(st, text, { files = [], quote = null } = {}) {
   const getRequestId = () => requestId;
   const beginRequest = (sessionId) => (st.requestId = requestId = db.startRequest(sessionId, dbText));
   const startedAt = Date.now();
-  const stream = createTurnStream({ st, to, clean: engine.cleanText, engine, lang, startedAt, getRequestId, masker, turnMs: (limitsOf(st.userId).turnMinutes ?? 0) * 60_000 });
+  const stream = createTurnStream({ st, to, clean: engine.cleanText, engine, lang, startedAt, getRequestId, masker, turnMs: (limitsOf(st.userId).turnMinutes ?? 0) * 60_000, budgetCheck: costWatch(st.userId) });
   st.onUpdate = stream.onUpdate;
 
   let outcome;
@@ -67,15 +76,20 @@ export async function runTurn(st, text, { files = [], quote = null } = {}) {
 
     const titled = extractTitle(neutralizeTgTags(clean(stream.answer)));
     const topical = extractTopicMarks(titled.text);
-    const gitMarks = extractGitMarks(topical.text);
+    // метки расписания вырезаются всегда; предложение подписки — только тому, кому расписание разрешено, и не из запуска подписки
+    const scheduleMarks = extractScheduleMarks(topical.text);
+    const schedules = !scheduled && scheduleAccess(st.userId).ok ? scheduleMarks.marks : [];
+    const gitMarks = extractGitMarks(scheduleMarks.text);
     // у пользователя приложения Git закрыт: метки вырезаются из ответа, кнопок отправки и получения нет
     const gitted = isAppUser(st.userId) ? { ...gitMarks, actions: [] } : gitMarks;
     const asked = extractAsks(gitted.text);
     const sent = extractSendMarks(asked.text, { placeholders: true });
     const answerText = sent.text.replace(FILE_PLACEHOLDER, '').replace(ASK_PLACEHOLDER, '').trim();
-    shouldDrain = await deliverTurn({ st, to, text, dbText, lang, engine, naming, ...outcome, startedAt, steps: stream.steps, sent, asked, gitted, titled, topical, answerText, truncated: stream.truncated, requestId, masker, timedOut: stream.timedOut });
+    shouldDrain = await deliverTurn({ st, to, text, dbText, lang, engine, naming, ...outcome, startedAt, steps: stream.steps, sent, asked, gitted, titled, topical, schedules, answerText, truncated: stream.truncated, requestId, masker, timedOut: stream.timedOut, budgetStopped: stream.budgetStopped });
     if (masker?.found.size) noteMasked(st, masker.found, requestId);
     if (stream.timedOut) audit(st.userId, 'turn_timeout', { minutes: limitsOf(st.userId).turnMinutes ?? null }, requestId);
+    if (stream.budgetStopped) audit(st.userId, 'budget_denied', { key: 'costPerDayUsd', midTurn: true, limit: limitsOf(st.userId).costPerDayUsd ?? null }, requestId);
+    scheduled?.onDone?.({ stopReason: outcome.stopReason, error: masker && outcome.error ? masker.mask(outcome.error) : outcome.error, limited: Boolean(outcome.limited), requestId, timedOut: stream.timedOut, budgetStopped: stream.budgetStopped });
   } finally {
     st.busy = false;
     st.lastActive = Date.now();

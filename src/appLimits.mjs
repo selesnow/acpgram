@@ -4,6 +4,7 @@ import { checkLimits, effectiveLimits, normalizeLimits, waitMinutes } from './ap
 import { audit } from './appAudit.mjs';
 import { ADMIN_ID, db, isAppUser, langOf, log, say } from './ctx.mjs';
 import { t } from './i18n.mjs';
+import { statesOf } from './state.mjs';
 
 /** Переопределение лимитов у пользователя (разобранный JSON из users.limits). */
 export function userOverride(userId) {
@@ -19,20 +20,45 @@ export function userOverride(userId) {
 /** Действующие лимиты пользователя приложения (не пользователю приложения — пусто: лимитов нет). */
 export const limitsOf = (userId) => (isAppUser(userId) ? effectiveLimits(appConfig()?.limits ?? {}, userOverride(userId)) : {});
 
-/** Расход за скользящие час и сутки, как его ждёт checkLimits. */
-export function usageOf(userId, now = Date.now()) {
+/**
+ * Ходы пользователя, которые уже идут, но ещё не записаны в базу (запрос пишется, когда агент запустился). Без них
+ * два сообщения в разных темах прошли бы проверку оба: «замок» лимитов — считать их сразу, как диалог занят.
+ * Проверка (denyIfOver) и занятие диалога (st.busy в runTurn) идут синхронно, поэтому между ними никто не вклинится.
+ */
+export const inflightTurns = (userId) => statesOf(userId).filter((s) => s.busy && !s.requestId).length;
+
+/** Расход за скользящие час и сутки, как его ждёт checkLimits. inflight — начатые, но ещё не записанные ходы. */
+export function usageOf(userId, now = Date.now(), { inflight = 0 } = {}) {
   const row = (ms) => db.userUsage(userId, new Date(now - ms).toISOString());
   const ts = (r) => (r.first_at ? Date.parse(r.first_at) : null);
   const h = row(3600_000);
   const d = row(24 * 3600_000);
-  return { hour: { requests: h.requests, firstAt: ts(h) }, day: { requests: d.requests, tokens: d.tokens, cost: d.cost ?? null, firstAt: ts(d) } };
+  return { hour: { requests: h.requests + inflight, firstAt: ts(h) ?? (inflight ? now : null) }, day: { requests: d.requests + inflight, tokens: d.tokens, cost: d.cost ?? null, firstAt: ts(d) ?? (inflight ? now : null) } };
 }
 
 /** Текущее превышение лимита или null. */
 export const limitDenial = (userId, now = Date.now()) => {
   const limits = limitsOf(userId);
-  return Object.keys(limits).length ? checkLimits(limits, usageOf(userId, now)) : null;
+  return Object.keys(limits).length ? checkLimits(limits, usageOf(userId, now, { inflight: inflightTurns(userId) })) : null;
 };
+
+/**
+ * Проверка дневного бюджета по ходу работы агента. Лимит денег проверяется перед ходом, но один длинный ход может
+ * уйти далеко за него: движки, которые сообщают стоимость (Claude Code, OpenCode), присылают её накопленной по сессии
+ * в usage_update. Стоимость хода = накопленная − стоимость сессии до хода (a.costSoFar). Возобновлённая сессия, у которой
+ * прежняя стоимость неизвестна (costBaseUnknown), не проверяется. Токены по ходу работы не приходят — только в конце хода.
+ * @returns {((u: any, a: any) => boolean)|null} null — проверять нечего (нет лимита денег)
+ */
+export function costWatch(userId, now = Date.now()) {
+  const limit = limitsOf(userId).costPerDayUsd;
+  if (!limit) return null;
+  const spent = usageOf(userId, now).day.cost ?? 0;
+  return (u, a) => {
+    const total = u?.cost?.amount;
+    if (!Number.isFinite(total) || !a || a.costBaseUnknown) return false;
+    return spent + Math.max(0, total - (a.costSoFar ?? 0)) >= limit;
+  };
+}
 
 /** Сообщение пользователю: какой лимит исчерпан и когда освободится. */
 export function denialText(denial, lang, now = Date.now()) {

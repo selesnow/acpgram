@@ -16,6 +16,8 @@ import { createMasker } from './secrets.mjs';
 export const MAX_DEPTH = 2;
 export const MAX_TEXT_BYTES = 20 * 1024 * 1024;
 const MAX_UNPACKED_BYTES = 100 * 1024 * 1024;
+/** Сколько ждать проверку одного файла в отдельном потоке. */
+export const SCAN_TIMEOUT_MS = 30_000;
 
 /** Сжатые форматы, которые бот раскрыть не может: сигнатура → название. */
 /** @type {[Buffer, string][]} */
@@ -108,16 +110,24 @@ export const digestOf = (/** @type {Buffer} */ buffer) => createHash('sha256').u
 
 /**
  * Проверка в отдельном потоке: распаковка и поиск не останавливают бота. Секреты передаются в поток списком.
+ * Поток, который не ответил за timeoutMs, останавливается, а файл считается непроверенным (не отправляется): иначе
+ * зависшая проверка задержала бы доставку ответа навсегда.
  * @param {Buffer} buffer @param {string} name @param {{name: string, value: string}[]} entries
+ * @param {{timeoutMs?: number}} [o]
  * @returns {Promise<ScanResult>}
  */
-export function scanFileAsync(buffer, name, entries) {
+export function scanFileAsync(buffer, name, entries, { timeoutMs = SCAN_TIMEOUT_MS } = {}) {
   return new Promise((resolve) => {
     const w = new Worker(new URL(import.meta.url), { workerData: { acpgramScan: true, buffer, name, entries } });
     let done = false;
+    const timer = setTimeout(() => {
+      finish({ found: [], unchecked: true, why: `timeout:${name}` });
+      w.terminate().catch(() => {});
+    }, timeoutMs);
     const finish = (/** @type {ScanResult} */ r) => {
       if (done) return;
       done = true;
+      clearTimeout(timer);
       resolve(r);
     };
     w.once('message', (m) => finish(m.ok ? m.result : { found: [], unchecked: true, why: `error:${m.message}` }));

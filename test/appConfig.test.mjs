@@ -149,3 +149,31 @@ test('ошибки конфига: у каждого кода есть пере�
   const r = validateAppConfig({ name: 'x', engines: { mode: 'fixed', allowed: { nope: {} } } }, { engineIds, projectDir: tmp() });
   assert.deepEqual(r.errors.find((x) => x.code === 'unknownEngine'), { field: 'engines.allowed.nope', code: 'unknownEngine' });
 });
+
+test('schedule: умолчания и новые поля timezone, minIntervalMinutes, catchUpHours', () => {
+  const dir = tmp();
+  try {
+    const def = validateAppConfig(good(), { engineIds, projectDir: dir });
+    assert.deepEqual(def.config.schedule, { enabled: false, maxPerUser: 5, timezone: null, minIntervalMinutes: 60, catchUpHours: 12 });
+    const r = validateAppConfig({ ...good(), schedule: { enabled: true, maxPerUser: 3, timezone: 'Europe/Kyiv', minIntervalMinutes: 30, catchUpHours: 0 } }, { engineIds, projectDir: dir });
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.config.schedule, { enabled: true, maxPerUser: 3, timezone: 'Europe/Kyiv', minIntervalMinutes: 30, catchUpHours: 0 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('schedule: неверный пояс, диапазоны и тип раздела — структурированные ошибки', () => {
+  const dir = tmp();
+  try {
+    const r = validateAppConfig({ ...good(), schedule: { timezone: 'Mars/Base', minIntervalMinutes: 0, catchUpHours: 1000 } }, { engineIds, projectDir: dir });
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.errors.find((e) => e.field === 'schedule.timezone'), { field: 'schedule.timezone', code: 'badTimezone', vars: { value: 'Mars/Base' } });
+    assert.equal(r.errors.find((e) => e.field === 'schedule.minIntervalMinutes').code, 'badRange');
+    assert.equal(r.errors.find((e) => e.field === 'schedule.catchUpHours').code, 'badRange');
+    const bad = validateAppConfig({ ...good(), schedule: 5 }, { engineIds, projectDir: dir });
+    assert.ok(bad.errors.some((e) => e.field === 'schedule' && e.code === 'notObject'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

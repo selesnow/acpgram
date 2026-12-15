@@ -26,6 +26,7 @@ export const PENDING_INPUTS = Object.freeze({
   fileName: { ttl: FILE_WAIT_MS, secret: false },
   fileContent: { ttl: FILE_WAIT_MS, secret: false },
   fileUpload: { ttl: FILE_WAIT_MS, secret: false },
+  scheduleEdit: { ttl: WAIT_MS, secret: false },
 });
 
 export const PENDING_INPUT_KINDS = Object.freeze(Object.keys(PENDING_INPUTS));

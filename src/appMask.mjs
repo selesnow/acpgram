@@ -25,7 +25,7 @@ export const appStartOf = (/** @type {number} */ userId) => {
 
 /** Возможности интерфейса пользователя приложения: выбор движка и модели, личный вход, расписание. */
 export const appCapsOf = (/** @type {number} */ userId) =>
-  appCaps(appConfig(), userEngines(userId).map((e) => e.id));
+  appCaps(appConfig(), userEngines(userId).map((e) => e.id), { scheduleOpen: true });
 
 /** Предикат разрешённых команд пользователя: вычисляет возможности один раз на экран или меню. */
 export function commandAllowOf(/** @type {number} */ userId) {

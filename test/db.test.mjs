@@ -21,6 +21,12 @@ const EXPECTED_COLUMNS = {
   topics: ['user_id', 'thread_id', 'name', 'named', 'project', 'engine', 'acp_session_id', 'hidden', 'created_at', 'updated_at'],
   git_accounts: ['user_id', 'host', 'login', 'name', 'email', 'token', 'expires_at', 'added_at', 'refresh_token', 'access_until'],
   app_events: ['id', 'user_id', 'request_id', 'kind', 'detail', 'at'],
+  schedules: [
+    'id', 'user_id', 'chat_id', 'topic_id', 'title', 'cron', 'tz', 'prompt', 'engine', 'model', 'status', 'pause_reason',
+    'created_at', 'next_run_at', 'last_run_at', 'last_status', 'fail_count', 'attempt', 'retry',
+  ],
+  schedule_runs: ['id', 'schedule_id', 'request_id', 'due_at', 'started_at', 'finished_at', 'status', 'reason'],
+  schedule_drafts: ['id', 'user_id', 'chat_id', 'topic_id', 'title', 'cron', 'tz', 'prompt', 'edit_of', 'created_at'],
 };
 
 const columnNames = (db, table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
@@ -173,6 +179,76 @@ test('unfinishedRequests/interruptRequests: запросы после перез
     raw.close();
     assert.equal(saved.stop_reason, 'interrupted');
     assert.equal(saved.error, 'interrupted by bot restart');
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('миграция 35 → 36: появляются таблицы расписания, старые данные и версия на месте', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-db-35-'));
+  const path = join(dir, 'bot.db');
+  try {
+    const first = openDb(path);
+    first.close();
+    // база версии 35: таблиц расписания ещё нет
+    const raw35 = new DatabaseSync(path);
+    raw35.exec('DROP TABLE schedules; DROP TABLE schedule_runs; DROP TABLE schedule_drafts; PRAGMA user_version = 35;');
+    raw35.exec("INSERT INTO settings (key, value) VALUES ('keep', 'me')");
+    raw35.close();
+
+    const db = openDb(path);
+    const raw = new DatabaseSync(path);
+    for (const table of ['schedules', 'schedule_runs', 'schedule_drafts']) assert.deepEqual(columnNames(raw, table), EXPECTED_COLUMNS[table], table);
+    assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 36);
+    assert.equal(db.getSetting('keep'), 'me');
+    raw.close();
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('расписание: создание, захват срока одной операцией, запуски, лимит за сутки, удаление, очистка истории', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-db-sch-'));
+  const db = openDb(join(dir, 'bot.db'));
+  try {
+    const next = '2026-12-15T09:00:00.000Z';
+    const id = db.createSchedule({ userId: 7, chatId: 7, topicId: 11, title: 'Отчёт', cron: '0 9 * * *', tz: 'UTC', prompt: 'Сделай отчёт', engine: 'opencode', next });
+    assert.ok(id > 0);
+    assert.equal(db.countSchedules(7), 1);
+    assert.equal(db.getSchedule(id).status, 'active');
+    assert.equal(db.scheduleByTopic(7, 11).id, id);
+    assert.equal(db.dueSchedules('2026-12-15T08:59:59.000Z').length, 0);
+    assert.equal(db.dueSchedules('2026-12-15T09:00:00.000Z').length, 1);
+
+    // двойной захват одного срока невозможен
+    const later = '2026-12-16T09:00:00.000Z';
+    assert.equal(db.claimSchedule(id, next, later), true);
+    assert.equal(db.claimSchedule(id, next, later), false);
+    assert.equal(db.dueSchedules('2026-12-15T09:00:00.000Z').length, 0);
+
+    // пауза убирает подписку из очереди
+    db.updateSchedule(id, { status: 'paused', pause_reason: 'x', bogus: 1 });
+    assert.equal(db.getSchedule(id).pause_reason, 'x');
+    assert.equal(db.dueSchedules('2030-01-01T00:00:00.000Z').length, 0);
+
+    const run = db.addScheduleRun(id, next, 'ok');
+    db.finishScheduleRun(run, { status: 'error', reason: 'boom', requestId: 5 });
+    const [r] = db.scheduleRuns(id);
+    assert.deepEqual([r.status, r.reason, r.request_id], ['error', 'boom', 5]);
+    assert.equal(db.scheduleRunsSince('2000-01-01T00:00:00.000Z'), 1);
+    db.addScheduleRun(id, next, 'limit');
+    assert.equal(db.scheduleRunsSince('2000-01-01T00:00:00.000Z'), 1); // limit в сутки не считается
+
+    db.saveScheduleDraft({ id: 'abc', userId: 7, chatId: 7, topicId: null, title: 'T', cron: '0 9 * * *', tz: 'UTC', prompt: 'P' });
+    assert.equal(db.getScheduleDraft('abc').prompt, 'P');
+    db.deleteScheduleDraft('abc');
+    assert.equal(db.getScheduleDraft('abc'), null);
+
+    assert.equal(db.deleteSchedule(id), true);
+    assert.equal(db.scheduleRuns(id).length, 0);
+    assert.equal(db.getSchedule(id), null);
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });

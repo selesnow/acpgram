@@ -147,6 +147,21 @@ export const messages_settings = {
     ru: 'Сколько дней хранить историю запросов и закрытые сессии (0 — не удалять).',
     uk: 'Скільки днів зберігати історію запитів і закриті сесії (0 — не видаляти).',
   },
+  'cfg.desc.SCHEDULE_CONCURRENCY': {
+    en: 'How many subscription runs may work at the same time (the rest wait in line).',
+    ru: 'Сколько запусков подписок могут работать одновременно (остальные ждут в очереди).',
+    uk: 'Скільки запусків підписок можуть працювати одночасно (решта чекають у черзі).',
+  },
+  'cfg.desc.SCHEDULE_DAILY_MAX': {
+    en: 'Daily cap of subscription runs for the whole bot: protects against a mistake in a schedule.',
+    ru: 'Суточный потолок запусков подписок на весь бот: защита от ошибки в расписании.',
+    uk: 'Добовий стеля запусків підписок на весь бот: захист від помилки в розкладі.',
+  },
+  'cfg.desc.SCHEDULE_USERS': {
+    en: 'Subscriptions (scheduled agent tasks) for developers: off, administrator only, or everyone. Application users are configured in app.json.',
+    ru: 'Подписки (регулярные задачи агента) для разработчиков: выключены, только администратору или всем. Пользователи приложения настраиваются в app.json.',
+    uk: 'Підписки (регулярні завдання агента) для розробників: вимкнені, лише адміністратору або всім. Користувачі застосунку налаштовуються в app.json.',
+  },
   'cfg.desc.LOGS_KEEP': {
     en: 'Days to keep rotated debug logs (0 means keep forever).',
     ru: 'Сколько дней хранить архивы журнала (0 — не удалять).',

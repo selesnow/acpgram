@@ -41,7 +41,7 @@ test('audit: события пишутся только для пользова�
   assert.equal(db.userEvents(APP).length, 1);
   assert.equal(db.userEvents(APP)[0].kind, 'budget_denied');
   assert.equal(db.userEvents(DEV).length, 0);
-  assert.equal(AUDIT_KINDS.length, 7);
+  assert.equal(AUDIT_KINDS.length, 11);
   const raw = JSON.stringify(db.requestEvents(id));
   assert.equal(raw.includes('sk-'), false);
 });

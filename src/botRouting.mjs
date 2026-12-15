@@ -152,6 +152,7 @@ export const COMMANDS = [
   { name: 'stop', menu: true, button: true, run: stopCommand },
   { name: 'close', aliases: ['exit'], menu: true, button: true, run: closeCommand },
   { name: 'topics', menu: (d, admin) => admin || d.topicsSupport.enabled, button: true, run: (d, st) => d.handleTopics(st) },
+  { name: 'schedule', menu: (d, admin, app) => admin || Boolean(app) || Boolean(d.scheduleDevOpen?.()), run: (d, st) => d.handleSchedule(st) },
   { name: 'language', aliases: ['lang'], menu: true, button: true, run: languageCommand },
   { name: 'keyboard', menu: true, run: (d, st, arg) => sendReplyKeyboard(d, st, arg) },
   { name: 'help', menu: true, run: helpCommand },
@@ -210,7 +211,9 @@ async function handleTextWith(d, st, text, { quote = null, messageId = null } = 
       });
     }
   }
-  return sendToAgent(d, st, text, { quote });
+  // «✏️ Изменить» в карточке подписки: следующий текст — просьба агенту прислать исправленную метку
+  const scheduleEdit = d.scheduleEditText?.(st, text);
+  return sendToAgent(d, st, scheduleEdit ?? text, { quote });
 }
 
 /** Кнопка «Отправить агенту как есть» под вопросом об опечатке в команде. */
@@ -231,11 +234,11 @@ const menuForWith = (d, lang, admin) =>
   COMMANDS.filter((c) => (typeof c.menu === 'function' ? c.menu(d, admin) : c.menu) && (admin || !c.admin)).map((c) => ({ command: c.name, description: d.t(`menu.${c.name}`, lang) }));
 
 /** Префикс колбэка → команда, которой он принадлежит: по нему закрываются старые кнопки закрытых команд. */
-const GATED_PREFIXES = { nav: 'project', fl: 'files', gt: 'git', eng: 'engine', mdl: 'model', lg: 'login' };
+const GATED_PREFIXES = { nav: 'project', fl: 'files', gt: 'git', eng: 'engine', mdl: 'model', lg: 'login', sch: 'schedule' };
 
 /** Меню команд пользователя приложения: только разрешённые ему команды. */
 const menuForUser = (d, lang, allow) =>
-  COMMANDS.filter((c) => !c.admin && (typeof c.menu === 'function' ? c.menu(d, false) : c.menu) && allow(c.name)).map((c) => ({ command: c.name, description: d.t(`menu.${c.name}`, lang) }));
+  COMMANDS.filter((c) => !c.admin && (typeof c.menu === 'function' ? c.menu(d, false, true) : c.menu) && allow(c.name)).map((c) => ({ command: c.name, description: d.t(`menu.${c.name}`, lang) }));
 
 const menuKey = (userId) => `menu:${userId}`;
 
@@ -510,6 +513,7 @@ export const createBotRouting = (d) => {
     if (data.startsWith('perm:')) return d.onPermissionCallback(st, cb);
     if (data.startsWith('xq:') || data.startsWith('xp:')) return d.onGrokRequestCallback(st, cb);
     if (data.startsWith('ask:')) return d.onAskCallback(st, cb);
+    if (data.startsWith('sch:')) return d.onScheduleCallback(st, cb);
     if (data.startsWith('q:')) return d.onQueueCallback(st, cb);
     if (data === 'cmd:raw') return onRawCommandCallback(d, st, cb);
     if (data === 'wid:model' || data === 'wid:sessions') {

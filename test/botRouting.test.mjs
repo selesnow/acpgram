@@ -99,6 +99,8 @@ const depsFor = (overrides = {}) => {
     handleProject: rec('handleProject'),
     handleSessions: rec('handleSessions'),
     handleTopics: rec('handleTopics'),
+    handleSchedule: rec('handleSchedule'),
+    onScheduleCallback: rec('onScheduleCallback'),
     handleUnknownUser: rec('handleUnknownUser'),
     helpMarkup: () => ({ inline_keyboard: [[{ text: 'docs', url: 'https://docs.example' }]] }),
     isAdmin: (id) => id === ADMIN,
@@ -184,7 +186,7 @@ test('импорт botRouting.mjs: без опроса, .env, process.exit и с
 });
 
 test('COMMANDS и BOT_COMMANDS: порядок, флаги, псевдонимы', () => {
-  assert.deepEqual(COMMANDS.map((c) => c.name), ['active', 'users', 'invite', 'usage', 'settings', 'login', 'project', 'files', 'git', 'engine', 'model', 'new', 'sessions', 'stop', 'close', 'topics', 'language', 'keyboard', 'help', 'start']);
+  assert.deepEqual(COMMANDS.map((c) => c.name), ['active', 'users', 'invite', 'usage', 'settings', 'login', 'project', 'files', 'git', 'engine', 'model', 'new', 'sessions', 'stop', 'close', 'topics', 'schedule', 'language', 'keyboard', 'help', 'start']);
   assert.deepEqual(COMMANDS.filter((c) => c.admin).map((c) => c.name), ['active', 'users', 'invite', 'usage', 'settings']);
   assert.deepEqual(COMMANDS.find((c) => c.name === 'close').aliases, ['exit']);
   assert.deepEqual(COMMANDS.find((c) => c.name === 'language').aliases, ['lang']);
@@ -465,7 +467,7 @@ test('callback-кнопки: каждый префикс идёт своему �
     ['tpc:', 'onTopicsCallback'], ['tpl:', 'onTopicListCallback'], ['nav:', 'onNavCallback'],
     ['fl:', 'onFilesCallback'], ['gt:', 'onGitCallback'], ['perm:', 'onPermissionCallback'],
     ['ask:', 'onAskCallback'], ['q:', 'onQueueCallback'], ['ses:', 'onSessionCallback'],
-    ['eng:', 'onEngineCallback'], ['mdl:', 'onModelCallback'],
+    ['eng:', 'onEngineCallback'], ['mdl:', 'onModelCallback'], ['sch:', 'onScheduleCallback'],
   ];
   for (const [prefix, handler] of cases) {
     const { deps, calls } = depsFor();

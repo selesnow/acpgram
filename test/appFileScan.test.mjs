@@ -170,3 +170,11 @@ test('предпроверка: файл, изменённый после неё
   assert.equal(scan({ path: '/p/other.csv', name: 'other.csv', buffer: Buffer.from('x') }), 'unchecked');
   assert.equal(results.get('/p/good.csv').digest, digestOf(good.buffer));
 });
+
+test('проверка в отдельном потоке: не уложилась в таймаут — файл непроверенный, поток остановлен', async () => {
+  const { scanFileAsync } = await import('../src/app/fileScan.mjs');
+  const r = await scanFileAsync(Buffer.from('plain text'), 'slow.txt', [{ name: 'K_TOKEN', value: 'some-secret-value' }], { timeoutMs: 1 });
+  assert.equal(r.unchecked, true);
+  assert.match(r.why, /^timeout:slow\.txt$/);
+  assert.deepEqual(r.found, []);
+});

@@ -7,6 +7,7 @@ import { forceStopAfter } from './forceStop.mjs';
 import { stripSendMarks } from './files.mjs';
 import { sendRichDraft, sendThinkingDraft } from './telegram.mjs';
 import { stripTitle, stripTopicMarks } from './topics.mjs';
+import { stripScheduleMarks } from './schedule/marks.mjs';
 import { parseTool } from './tools.mjs';
 import { composeDraft, lastThoughtTitle, neutralizeTgTags } from './ui.mjs';
 
@@ -18,8 +19,9 @@ const MAX_ANSWER_CHARS = 1024 * 1024;
 const MAX_THOUGHT_BUF = 4096;
 const MAX_STEPS = 5000;
 
-export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRequestId, masker = null, turnMs = 0 }) {
+export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRequestId, masker = null, turnMs = 0, budgetCheck = null }) {
   let timedOut = false;
+  let budgetStopped = false;
   const mask = (s) => (masker && typeof s === 'string' ? masker.mask(s) : s);
   let answer = '';
   let answerTruncated = false;
@@ -69,7 +71,7 @@ export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRe
     if (!dirty && Date.now() - lastSent < HEARTBEAT_MS) return;
     dirty = false;
     lastSent = Date.now();
-    const d = composeDraft({ thought, steps: uiOf(st.userId).showSteps ? steps : [], plan, answer: stripAskMarks(stripGitMarks(stripTitle(stripTopicMarks(stripSendMarks(neutralizeTgTags(masker ? masker.maskStream(clean(answer)) : clean(answer))))))), elapsedMs: Date.now() - startedAt, lang });
+    const d = composeDraft({ thought, steps: uiOf(st.userId).showSteps ? steps : [], plan, answer: stripAskMarks(stripGitMarks(stripScheduleMarks(stripTitle(stripTopicMarks(stripSendMarks(neutralizeTgTags(masker ? masker.maskStream(clean(answer)) : clean(answer)))))))), elapsedMs: Date.now() - startedAt, lang });
     const draft = d.plain ? '(точки Telegram)' : d.markdown;
     if (draft !== lastText) dbg(`draft u${st.userId}`, draft);
     lastText = draft;
@@ -115,6 +117,14 @@ export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRe
       dirty = true;
     } else if (kind === 'usage_update') {
       lastUsage = u;
+      // дневной бюджет пользователя приложения исчерпан прямо во время хода (стоимость приходит по ходу работы):
+      // ход отменяется так же, как по turnMinutes
+      if (budgetCheck && !budgetStopped && budgetCheck(u, st.agent)) {
+        budgetStopped = true;
+        log('дневной бюджет исчерпан во время хода — отменяем | пользователь', st.userId);
+        st.agent?.cancel?.();
+        forceStopAfter(st, { ms: 15_000, kill: (a) => a.close() });
+      }
     } else if (kind === 'tool_call_update') {
       const tool = maskTool(parseTool(u, engine));
       const step = steps.find((s) => s.toolCallId === tool.toolCallId);
@@ -144,6 +154,9 @@ export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRe
     },
     get timedOut() {
       return timedOut;
+    },
+    get budgetStopped() {
+      return budgetStopped;
     },
     get truncated() {
       return answerTruncated;

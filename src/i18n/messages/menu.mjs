@@ -4,6 +4,7 @@ export const messages_menu = {
   'menu.stop': { en: 'Stop the running request', ru: 'Остановить выполняющийся запрос', uk: 'Зупинити запит, що виконується' },
   'menu.close': { en: 'Close the session and free the slot', ru: 'Закрыть сессию и освободить слот', uk: 'Закрити сесію та звільнити слот' },
   'menu.language': { en: 'Choose the interface language', ru: 'Выбрать язык интерфейса', uk: 'Обрати мову інтерфейсу' },
+  'menu.schedule': { en: 'Subscriptions: scheduled tasks for the agent', ru: 'Подписки: регулярные задачи для агента по расписанию', uk: 'Підписки: регулярні завдання для агента за розкладом' },
   'menu.keyboard': { en: 'Attach or hide (/keyboard off) the quick command keyboard', ru: 'Показать или отключить (/keyboard off) клавиатуру быстрых команд', uk: 'Показати або вимкнути (/keyboard off) клавіатуру швидких команд' },
   'menu.start': { en: 'Welcome and the current project', ru: 'Приветствие и текущий проект', uk: 'Привітання та поточний проєкт' },
   'menu.help': { en: 'Documentation with AI chat', ru: 'Документация с ИИ-чатом', uk: 'Документація з AI-чатом' },

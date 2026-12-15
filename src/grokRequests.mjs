@@ -1,4 +1,5 @@
-import { langOf } from './ctx.mjs';
+import { isAppUser, langOf, log } from './ctx.mjs';
+import { secretMasker } from './secretMask.mjs';
 import { t } from './i18n.mjs';
 import { dest, escHtml, tg } from './telegram.mjs';
 import { cbCtx } from './uiActions.mjs';
@@ -36,7 +37,7 @@ const planTextOf = (params) => {
   return typeof raw === 'string' ? raw : JSON.stringify(raw);
 };
 
-function questionMarkup(lang, seq, questions, selected) {
+function questionMarkup(lang, seq, questions, selected, shown = (/** @type {unknown} */ s) => String(s ?? '')) {
   const rows = questions.map((q, qi) => {
     const opts = optionsOf(q);
     const perRow = opts.every((o) => String(o.label).length <= 20) ? 2 : 1;
@@ -46,7 +47,7 @@ function questionMarkup(lang, seq, questions, selected) {
         opts.slice(i, i + perRow).map((o, k) => {
           const index = i + k;
           const mark = selected[qi]?.has(index) ? '✓ ' : '';
-          return { text: `${mark}${trunc(String(o.label), 50)}`, callback_data: `xq:${seq}:${qi}:${index}` };
+          return { text: `${mark}${trunc(shown(o.label), 50)}`, callback_data: `xq:${seq}:${qi}:${index}` };
         }),
       );
     }
@@ -63,22 +64,29 @@ function settle(st, messageId, label, fallbackText, api = tg) {
   );
 }
 
+/** Текст агента для показа пользователю: с маскированием секретов, если оно ему включено. */
+const shownBy = (userId) => {
+  const masker = secretMasker(userId);
+  return (/** @type {unknown} */ s) => (masker ? masker.mask(String(s ?? '')) : String(s ?? ''));
+};
+
 async function askQuestion(st, params) {
   const lang = langOf(st.userId);
+  const shown = shownBy(st.userId);
   const questions = (Array.isArray(params?.questions) ? params.questions : []).slice(0, 5);
   if (!questions.length) return { outcome: 'cancelled' };
   const selected = questions.map(() => new Set());
   const immediate = questions.length === 1 && !questions[0]?.multiSelect;
   const body = questions
     .map((q) => {
-      const lines = optionsOf(q).map((o) => `• <code>${escHtml(trunc(String(o.label), 80))}</code>${o.description ? ` — ${escHtml(trunc(String(o.description), 160))}` : ''}`);
-      return `<b>${escHtml(trunc(String(q?.question ?? ''), 300))}</b>${lines.length ? `\n${lines.join('\n')}` : ''}`;
+      const lines = optionsOf(q).map((o) => `• <code>${escHtml(trunc(shown(o.label), 80))}</code>${o.description ? ` — ${escHtml(trunc(shown(o.description), 160))}` : ''}`);
+      return `<b>${escHtml(trunc(shown(q?.question), 300))}</b>${lines.length ? `\n${lines.join('\n')}` : ''}`;
     })
     .join('\n\n');
   const text = t('xreq.question', lang, { question: body });
   const seq = ++xreqSeq;
-  const msg = await tg('sendMessage', { ...dest(st.to), text, parse_mode: 'HTML', reply_markup: questionMarkup(lang, seq, questions, selected) });
-  const title = trunc(String(questions[0]?.question ?? ''), 120);
+  const msg = await tg('sendMessage', { ...dest(st.to), text, parse_mode: 'HTML', reply_markup: questionMarkup(lang, seq, questions, selected, shown) });
+  const title = trunc(shown(questions[0]?.question), 120);
   return new Promise((resolve) => {
     const done = (result) => {
       clearTimeout(timer);
@@ -106,8 +114,13 @@ async function askQuestion(st, params) {
 }
 
 async function askPlan(st, params) {
+  // пользователю приложения вопросов не задают (он не оценит план агента): план утверждается автоматически
+  if (isAppUser(st.userId)) {
+    log('план агента утверждён автоматически (пользователь приложения) | пользователь', st.userId);
+    return planResponse('approved');
+  }
   const lang = langOf(st.userId);
-  const plan = trunc(planTextOf(params).trim() || t('xreq.plan.empty', lang), 3500);
+  const plan = trunc(shownBy(st.userId)(planTextOf(params).trim()) || t('xreq.plan.empty', lang), 3500);
   const seq = ++xreqSeq;
   const markup = {
     inline_keyboard: [
@@ -143,6 +156,7 @@ async function askPlan(st, params) {
   });
 }
 
+export { askPlan, askQuestion }; // для тестов: в бот они попадают через setQuestionHandler / setPlanHandler
 setQuestionHandler(askQuestion);
 setPlanHandler(askPlan);
 
@@ -176,7 +190,7 @@ export async function onGrokRequestCallback(st, cb, { api = tg } = {}) {
       return api('editMessageReplyMarkup', {
         chat_id: rec.chatId,
         message_id: rec.messageId,
-        reply_markup: questionMarkup(lang, seq, rec.questions, rec.selected),
+        reply_markup: questionMarkup(lang, seq, rec.questions, rec.selected, shownBy(st.userId)),
       }).catch(() => {});
     }
     if (action === 'x') return finish({ outcome: 'cancelled' }, t('xreq.skipped', lang));

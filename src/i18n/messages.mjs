@@ -17,6 +17,7 @@ import { messages_settings } from './messages/settings.mjs';
 import { messages_login } from './messages/login.mjs';
 import { messages_auth } from './messages/auth.mjs';
 import { messages_app } from './messages/app.mjs';
+import { messages_schedule } from './messages/schedule.mjs';
 
 const parts = [
   messages_common,
@@ -36,6 +37,7 @@ const parts = [
   messages_login,
   messages_auth,
   messages_app,
+  messages_schedule,
 ];
 
 /** @type {I18nMessages} */

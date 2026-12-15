@@ -12,6 +12,7 @@ import { errorRootOf, markReplyKeyboard, needReplyKeyboard, replyKeyboardOpts, t
 import { mediaIdsOf, sendFile, sendRich } from './telegram.mjs';
 import { renameTopic, titleFromRequest, topicName } from './topics.mjs';
 import { offerAgentTopics } from './topicsUi.mjs';
+import { offerScheduleCards } from './scheduleUi.mjs';
 import { finalExtras, finalMessages, replyKeyboard } from './ui.mjs';
 
 async function nameTopic(st, title) {
@@ -46,7 +47,7 @@ async function sendLooseFiles(st, files, lang) {
   }
 }
 
-export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, stopReason, error, usage, agent, startedAt, steps, sent, asked, gitted, titled, topical = { topics: [] }, answerText, limited, truncated, requestId, masker = null, timedOut = false }) {
+export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, stopReason, error, usage, agent, startedAt, steps, sent, asked, gitted, titled, topical = { topics: [] }, schedules = [], answerText, limited, truncated, requestId, masker = null, timedOut = false, budgetStopped = false }) {
   db.finishRequest(requestId, { stopReason, answer: answerText, error: masker && error ? masker.mask(error) : error, usage: usage ?? {} });
   if (st.suppress) {
     // ответ прерванного запроса не показываем. Очередь на момент остановки уже очистил stopUser:
@@ -55,7 +56,8 @@ export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, 
     return Boolean(st.queued);
   }
   let final = answerText ? sent.text.trim() : sent.paths.length && !limited ? `${t('turn.files', lang)}\n\n${sent.text.trim()}` : t('turn.empty', lang);
-  if (timedOut) final += `\n\n${t('limit.turnTimeout', lang)}`;
+  if (budgetStopped) final += `\n\n${t('limit.turnBudget', lang)}`;
+  else if (timedOut) final += `\n\n${t('limit.turnTimeout', lang)}`;
   else if (stopReason === 'cancelled') final += `\n\n${t('turn.stopped', lang)}`;
   if (truncated) final += `\n\n${t('turn.truncated', lang)}`;
   const cwd = agent?.cwd ?? st.project;
@@ -114,6 +116,7 @@ export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, 
   if (loose.length || placed.extra.length) await sendLooseFiles(st, [...loose, ...placed.extra], lang);
   if (!limited && gitted.actions.length) await offerGitActions(st, gitted.actions).catch((e) => log('git: предложение агента:', e.message));
   if (!limited && stopReason !== 'error' && topical.topics.length && topicsOn(st.userId)) await offerAgentTopics(st, topical.topics, lang).catch((e) => log('topics: предложение агента:', e.message));
+  if (!limited && stopReason !== 'error' && schedules.length) await offerScheduleCards(st, schedules).catch((e) => log('расписание: карточка подписки:', e.message));
   if (naming && !limited && stopReason !== 'error') await nameTopic(st, titled.title || titleFromRequest(text || dbText));
   return true;
 }

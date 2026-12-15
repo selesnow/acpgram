@@ -58,10 +58,10 @@ test('реестр перечитывается при смене файла', (
   const dir = tmp();
   try {
     const f = join(dir, '.env');
-    writeFileSync(f, 'K1=first-secret-value\n');
+    writeFileSync(f, 'K1_TOKEN=first-secret-value\n');
     const reg = createRegistry(() => ({ project: dir, env: {} }), { ttlMs: 0 });
     assert.equal(reg.masker().has('first-secret-value'), true);
-    writeFileSync(f, 'K2=second-secret-value\n');
+    writeFileSync(f, 'K2_TOKEN=second-secret-value\n');
     assert.equal(reg.masker().has('second-secret-value'), true);
     assert.equal(reg.masker().has('first-secret-value'), false);
   } finally {
@@ -75,8 +75,8 @@ test('app.json: secrets.files и minLength нормализуются, ошиб�
     mkdirSync(join(dir, 'work'));
     const base = { name: 'A', engines: { mode: 'fixed', default: 'gemini', allowed: { gemini: {} } } };
     const ok = validateAppConfig({ ...base, secrets: { files: ['~/.Renviron', 'cfg/.env'], minLength: 10 } }, { engineIds: ['gemini'], projectDir: dir });
-    assert.deepEqual(ok.config.secrets, { files: ['~/.Renviron', 'cfg/.env'], minLength: 10 });
-    assert.deepEqual(validateAppConfig(base, { engineIds: ['gemini'], projectDir: dir }).config.secrets, { files: [], minLength: 8 });
+    assert.deepEqual(ok.config.secrets, { files: ['~/.Renviron', 'cfg/.env'], minLength: 10, ignore: [] });
+    assert.deepEqual(validateAppConfig(base, { engineIds: ['gemini'], projectDir: dir }).config.secrets, { files: [], minLength: 8, ignore: [] });
     assert.equal(validateAppConfig({ ...base, secrets: { files: 'x' } }, { engineIds: ['gemini'], projectDir: dir }).ok, false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -92,7 +92,7 @@ test('looksLikePath: base64-ключ с «/» в начале — не путь,
   assert.equal(looksLikePath(String.raw`C:\data`, () => false), true);
 });
 
-test('.env бота: только переменные с секретными именами; .env приложения — все значения', () => {
+test('.env бота: только переменные с секретными именами; обычные настройки .env приложения не скрываются', () => {
   const dir = mkdtempSync(join(tmpdir(), 'acpsec-'));
   try {
     const botEnv = join(dir, 'bot.env');
@@ -101,7 +101,7 @@ test('.env бота: только переменные с секретными �
     mkdirSync(app);
     writeFileSync(join(app, '.env'), 'DB_HOST_NAME=internal-db-host-01\n');
     const names = collectSecrets({ project: app, envPath: botEnv, env: {} }).map((e) => e.name).sort();
-    assert.deepEqual(names, ['DB_HOST_NAME', 'TELEGRAM_BOT_TOKEN']);
+    assert.deepEqual(names, ['TELEGRAM_BOT_TOKEN']);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -117,11 +117,11 @@ test('реестр: без изменений файлов не перечиты
   const dir = mkdtempSync(join(tmpdir(), 'acpsec-'));
   try {
     const f = join(dir, '.env');
-    writeFileSync(f, 'K1=first-secret-value\n');
+    writeFileSync(f, 'K1_TOKEN=first-secret-value\n');
     const reg = createRegistry(() => ({ project: dir, env: {} }), { ttlMs: 60_000 });
     const a = reg.entries();
     assert.equal(reg.entries(), a, 'в пределах TTL — тот же список');
-    writeFileSync(f, 'K1=first-secret-value\nK2=second-secret-value\n');
+    writeFileSync(f, 'K1_TOKEN=first-secret-value\nK2_TOKEN=second-secret-value\n');
     assert.equal(reg.entries().length, 1, 'до истечения TTL изменения не видны');
     assert.equal(reg.reload().length, 2, 'reload — сразу');
   } finally {
@@ -137,4 +137,88 @@ test('isPlainUrl: обычный адрес — настройка; вебхук
   assert.equal(isPlainUrl('https://user:pass@db.example.com'), false);
   assert.equal(looksSecret('https://hooks.slack.com/services/T0AB12CD/B0XY34ZW/abcdEFGHijklMNOPqrstUVWX'), true);
   assert.equal(looksSecret('https://api.example.com/v1'), false);
+});
+
+// ---------- отбор секретов в .env приложения (регрессия код-ревью: скрывались хост, база и схема) ----------
+
+test('looksCredential: токены, ключи и адреса с паролем — да; хосты, схемы, пути и часовые пояса — нет', async () => {
+  const { looksCredential } = await import('../src/app/secrets.mjs');
+  for (const v of [
+    'sk-proj-AbCdEf0123456789xyzXYZ',
+    `ghp${'_'}A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8`, // собрано из частей: публичная сборка не должна видеть образец токена
+    'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.Sfl3Ab9',
+    'postgres://report:S3cretPass@db.corp.local:5432/dwh',
+    'jdbc:mysql://user:pw12345@host/db',
+    'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    `-----BEGIN RSA ${'PRIVATE'} KEY-----\nMIIE`,
+    '3f2a9c1d7e5b4a6c8d0e2f4a6b8c0d1e',
+  ]) assert.equal(looksCredential(v), true, v);
+  for (const v of [
+    'analytics-db.corp.local',
+    'sales_mart',
+    'reporting',
+    'Europe/Kyiv',
+    'https://api.example.com/v1',
+    'jdbc:postgresql://db.corp.local:5432/dwh',
+    'C:\\data\\exports',
+    'production_reporting_schema',
+    'Analytics Team Reports',
+  ]) assert.equal(looksCredential(v), false, v);
+});
+
+test('.env приложения: секретные имена и похожие на учётные данные значения — да, обычные настройки — нет', () => {
+  const dir = tmp();
+  try {
+    writeFileSync(
+      join(dir, '.env'),
+      [
+        'DB_HOST=analytics-db.corp.local',
+        'DB_NAME=reporting',
+        'DWH_SCHEMA=sales_mart',
+        'TIMEZONE=Europe/Kyiv',
+        'DB_PASSWORD=Qx7pz9LmKw',
+        'MYSQL_PASS=pass-word-123',
+        'DWH_URL=postgres://report:S3cretPass@db.corp.local:5432/dwh',
+        'SERVICE_ACCOUNT=sa_Abc123Def456Ghi789Jkl',
+        'GOOGLE_CREDENTIALS=c:/keys/sa.json',
+        '',
+      ].join('\n'),
+    );
+    const names = collectSecrets({ project: dir, env: {} }).map((e) => e.name).sort();
+    assert.deepEqual(names, ['DB_PASSWORD', 'DWH_URL', 'MYSQL_PASS', 'SERVICE_ACCOUNT']);
+    const masker = createMasker(collectSecrets({ project: dir, env: {} }));
+    const text = 'Выручка из таблицы sales_mart.orders в базе reporting на analytics-db.corp.local (Europe/Kyiv)';
+    assert.equal(masker.mask(text), text, 'обычные настройки в ответе не скрываются');
+    assert.equal(masker.has('report,sales_mart,reporting'), false, 'выгрузка с именами схем не блокируется');
+    assert.ok(masker.mask('пароль Qx7pz9LmKw').includes(MASK));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('secrets.files — все значения, secrets.ignore — имена, которые не скрываются никогда', () => {
+  const dir = tmp();
+  try {
+    writeFileSync(join(dir, 'vault.env'), 'DB_NAME=reporting-prod\nANY=plain-but-secret\n');
+    writeFileSync(join(dir, '.env'), 'API_KEY=public-demo-key-value\nDB_PASSWORD=Qx7pz9LmKw\n');
+    const names = collectSecrets({ project: dir, files: ['vault.env'], env: { PUBLIC_KEY: 'public-key-for-demo' }, ignore: ['api_key', 'PUBLIC_KEY'] })
+      .map((e) => e.name)
+      .sort();
+    assert.deepEqual(names, ['ANY', 'DB_NAME', 'DB_PASSWORD']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('app.json: secrets.ignore нормализуется, неверные имена отбрасываются, не массив — ошибка', () => {
+  const dir = tmp();
+  try {
+    const base = { name: 'A', engines: { mode: 'fixed', default: 'gemini', allowed: { gemini: {} } } };
+    const ok = validateAppConfig({ ...base, secrets: { ignore: ['API_KEY', 'bad name', ' TZ '] } }, { engineIds: ['gemini'], projectDir: dir });
+    assert.deepEqual(ok.config.secrets.ignore, ['API_KEY', 'TZ']);
+    const bad = validateAppConfig({ ...base, secrets: { ignore: 'API_KEY' } }, { engineIds: ['gemini'], projectDir: dir });
+    assert.ok(bad.errors.some((e) => e.field === 'secrets.ignore' && e.code === 'notArray'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

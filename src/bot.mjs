@@ -21,13 +21,16 @@ import { checkGit, gitCommand } from './git.mjs';
 import { GIT_AGENT_AUTH, tokenReminders } from './gitAccess.mjs';
 import { handleGit, onGitCallback, onGitInput } from './gitUi.mjs';
 import { handleSessions, onSessionCallback } from './sessionsUi.mjs';
-import { ADMIN_SANDBOX, closeSession, dropPermissions, endAgent, engineOf, errorRootOf, findState, getState, isAdmin, levelLabel, shutdownAll, startIdleReaper, topicsOn, topicsSupport, userPath } from './state.mjs';
+import { handleSchedule, onScheduleCallback, scheduleDevOpen, scheduleEditText, setScheduler } from './scheduleUi.mjs';
+import { createScheduler } from './scheduler.mjs';
+import { scheduleAccess } from './scheduleAccess.mjs';
+import { ADMIN_SANDBOX, closeSession, dropPermissions, endAgent, engineOf, errorRootOf, findState, getState, isAdmin, levelLabel, reserveSlot, shutdownAll, startIdleReaper, topicsOn, topicsSupport, userPath } from './state.mjs';
 import { handleTopics, newTopic, onTopicsCallback } from './topicsUi.mjs';
 import { cancelSettingsInput, handleSettings, onSettingsCallback, onSettingsInput, restartNotice, setRestartHandler } from './settingsUi.mjs';
 import { RESTART_EXIT_CODE, finishRestartWatch } from './configRestart.mjs';
 import { deleteTopic, isAutoTopicCommand, topicInfoOf } from './topics.mjs';
 import { setSyncKill } from './acp.mjs';
-import { downloadFile, sendRich, tg } from './telegram.mjs';
+import { dest, downloadFile, sendRich, tg } from './telegram.mjs';
 import { IMAGE_BLOCK_MAX, MAX_FILE_BYTES, cleanupFiles, describeAttachment, isImageMime, saveUpload, uploadsDir } from './files.mjs';
 import { archiveKind, extractArchiveAsync } from './archive.mjs';
 import { createAlbumBuffer } from './albums.mjs';
@@ -45,6 +48,8 @@ import { clearPendingInput } from './pendingInput.mjs';
 import { cleanupLogs, logError } from './log.mjs';
 import { maybeNotifyApp, maybeNotifySafety } from './warnings.mjs';
 import { guardStatus } from './appGuard.mjs';
+import { audit } from './appAudit.mjs';
+import { denialText, limitDenial } from './appLimits.mjs';
 import { configureBotRouting, handleUpdate, setupCommands, sweepUpdateLimits } from './botRouting.mjs';
 import { initApp } from './app/config.mjs';
 import { errorPlain } from './app/errorText.mjs';
@@ -56,6 +61,30 @@ const versionWarnLog = (engine, s) => {
   if (s.kind === 'unknown') return `${engine.label}: версия не определена — движок оставлен доступным (ENGINE_VERSION_POLICY=warn)`;
   return `${engine.label}: версия ${s.version ?? '?'} новее проверенной ${s.tested ?? '?'} — возможны сбои`;
 };
+
+/** Планировщик подписок (scheduler.mjs): запускает наступившие подписки тем же ходом агента, что и обычное сообщение. */
+const scheduler = createScheduler({
+  db,
+  now: Date.now,
+  access: (userId) => scheduleAccess(userId),
+  getState,
+  endAgent,
+  reserveSlot,
+  runTurn,
+  sendHeader: (st, text) => tg('sendMessage', { ...dest(st.to), text }),
+  isThreadGone: (e) => /message thread not found|thread not found|topic.*(?:deleted|not found)/i.test(String(e?.message ?? e)),
+  say,
+  limitDenial,
+  denialText,
+  audit,
+  t,
+  langOf,
+  adminId: ADMIN_ID,
+  concurrency: () => positiveEnv('SCHEDULE_CONCURRENCY', 2),
+  dailyMax: () => positiveEnv('SCHEDULE_DAILY_MAX', 200),
+  log,
+});
+setScheduler(scheduler);
 
 const UPLOADS_QUOTA_MB = positiveEnv('UPLOADS_QUOTA_MB', 0);
 const MIN_FREE_MB = positiveEnv('MIN_FREE_MB', 100);
@@ -109,6 +138,7 @@ configureBotRouting({
   handleLogin,
   handleModel,
   handleProject,
+  handleSchedule,
   handleSessions,
   handleSettings,
   handleTopics,
@@ -142,7 +172,10 @@ configureBotRouting({
   onPermissionCallback,
   onProjectNameInput,
   onQueueCallback,
+  onScheduleCallback,
   onSessionCallback,
+  scheduleDevOpen,
+  scheduleEditText,
   cancelSettingsInput,
   onSettingsCallback,
   onSettingsInput,
@@ -372,6 +405,7 @@ async function main() {
     `уровни: ${levelKeys().join('/')}`,
   ].join(' | '));
 
+  scheduler.start(); // подписки: догоняющие запуски и проверка раз в 30 секунд
   const restartText = restartNotice(finishRestartWatch({ dataDir: DATA_DIR }), langOf(ADMIN_ID));
   if (restartText) say(ADMIN_ID, restartText);
 
@@ -402,6 +436,7 @@ function shutdown() {
   if (stopping) return;
   stopping = true;
   setSyncKill();
+  scheduler.shutdown();
   shutdownAll('shutdown');
   killProbes();
   void closeApiKeyProxy();

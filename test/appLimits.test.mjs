@@ -145,3 +145,66 @@ test('denyIfOver синхронна: диалог занимается до пе
   assert.equal(r, false, 'не пользователь приложения — без отказа');
   assert.equal(typeof r, 'boolean', 'не Promise');
 });
+
+// ---------- замок лимитов и бюджет по ходу работы (регрессия код-ревью этапа 2) ----------
+
+test('замок: начатый, но ещё не записанный ход другой темы считается — второй ход сверх лимита не проходит', async () => {
+  const { getState } = await import('../src/state.mjs');
+  const { inflightTurns } = await import('../src/appLimits.mjs');
+  const USER = 79;
+  db.upsertUser({ user_id: USER, username: 'w', first_name: 'W', level: 'app', added_by: 1 });
+  db.setUserLimits(USER, { requestsPerHour: 1 });
+  const a = getState(USER, USER, 501);
+  const b = getState(USER, USER, 502);
+  assert.equal(limitDenial(USER), null, 'ничего не идёт — лимит свободен');
+  a.busy = true; // первый ход занял диалог, запрос в базу ещё не записан (агент запускается)
+  assert.equal(inflightTurns(USER), 1);
+  assert.equal(limitDenial(USER)?.key, 'requestsPerHour', 'второй ход в другой теме упирается в лимит сразу');
+  assert.ok(limitDenial(USER).retryAt > Date.now(), 'время освобождения известно и для незаписанного хода');
+  a.requestId = 1; // запрос записан — он уже в базе, повторно не считается
+  assert.equal(inflightTurns(USER), 0);
+  a.busy = false;
+  a.requestId = null;
+  assert.equal(b.busy, false);
+  assert.equal(usageOf(USER, Date.now(), { inflight: 2 }).hour.requests, 2);
+  db.setUserLimits(USER, null);
+});
+
+test('costWatch: стоимость хода по накопленной стоимости сессии, возобновлённая сессия и движок без стоимости не проверяются', async () => {
+  const { costWatch } = await import('../src/appLimits.mjs');
+  const USER = 80;
+  db.upsertUser({ user_id: USER, username: 'c', first_name: 'C', level: 'app', added_by: 1 });
+  assert.equal(costWatch(USER), null, 'нет лимита денег — проверять нечего');
+  db.setUserLimits(USER, { costPerDayUsd: 1 });
+  const session = db.startSession('s-cost', USER, USER, 'default', home, 'claude');
+  db.finishRequest(db.startRequest(session, 'q'), { stopReason: 'end_turn', answer: 'a', usage: { total: 10, cost: 0.6 } });
+  const watch = costWatch(USER);
+  assert.equal(watch({ cost: { amount: 0.3 } }, { costSoFar: 0 }), false, '0.6 + 0.3 < 1');
+  assert.equal(watch({ cost: { amount: 0.5 } }, { costSoFar: 0 }), true, '0.6 + 0.5 ≥ 1');
+  assert.equal(watch({ cost: { amount: 0.5 } }, { costSoFar: 0.3 }), false, 'ход стоил 0.2 — стоимость сессии до хода вычитается');
+  assert.equal(watch({ cost: { amount: 9 } }, { costSoFar: 0, costBaseUnknown: true }), false, 'возобновлённая сессия: база неизвестна');
+  assert.equal(watch({ used: 100 }, { costSoFar: 0 }), false, 'движок не прислал стоимость');
+  assert.equal(watch({ cost: { amount: 9 } }, null), false);
+  db.setUserLimits(USER, null);
+});
+
+test('turnStream: бюджет исчерпан по ходу работы — агент отменяется, budgetStopped выставляется один раз', async () => {
+  let cancelled = 0;
+  const st = { userId: 1, to: 1, busy: true, turnId: Symbol('t'), agent: { closed: false, cancel: () => cancelled++, close() {} } };
+  const stream = createTurnStream({
+    st, to: 1, clean: (s) => s, engine: { cleanText: (s) => s }, lang: 'ru', startedAt: Date.now(), getRequestId: () => null,
+    budgetCheck: (u) => (u.cost?.amount ?? 0) >= 2,
+  });
+  try {
+    stream.onUpdate({ sessionUpdate: 'usage_update', cost: { amount: 1 } });
+    assert.equal(stream.budgetStopped, false);
+    stream.onUpdate({ sessionUpdate: 'usage_update', cost: { amount: 2.5 } });
+    stream.onUpdate({ sessionUpdate: 'usage_update', cost: { amount: 3 } });
+    assert.equal(stream.budgetStopped, true);
+    assert.equal(cancelled, 1, 'отмена одна, сколько бы событий ни пришло');
+    assert.equal(stream.timedOut, false);
+  } finally {
+    stream.stop();
+    if (st.stopTimer) clearTimeout(st.stopTimer);
+  }
+});

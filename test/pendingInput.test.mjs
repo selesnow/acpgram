@@ -38,10 +38,11 @@ const EXPECTED_KINDS = [
   'fileUpload',
   'userRootNew',
   'userRootPath',
+  'scheduleEdit',
 ];
 
-test('pendingInput: в таблице ровно 21 вид ожидания', () => {
-  assert.equal(PENDING_INPUT_KINDS.length, 21);
+test('pendingInput: в таблице ровно 22 вида ожидания', () => {
+  assert.equal(PENDING_INPUT_KINDS.length, 22);
   assert.deepEqual([...PENDING_INPUT_KINDS].sort(), [...EXPECTED_KINDS].sort());
   for (const kind of PENDING_INPUT_KINDS) assert.equal(isPendingKind(kind), true, kind);
   assert.equal(isPendingKind('unknown'), false);

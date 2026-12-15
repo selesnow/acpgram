@@ -4,7 +4,7 @@
 import { db, isAppUser } from './ctx.mjs';
 
 /** Виды событий журнала. */
-export const AUDIT_KINDS = Object.freeze(['file_sent', 'file_blocked', 'guard_revert', 'secret_masked', 'budget_denied', 'turn_timeout', 'permit_rejected']);
+export const AUDIT_KINDS = Object.freeze(['file_sent', 'file_blocked', 'guard_revert', 'secret_masked', 'budget_denied', 'turn_timeout', 'permit_rejected', 'schedule_created', 'schedule_run', 'schedule_paused', 'schedule_deleted']);
 
 /**
  * @param {number} userId @param {(typeof AUDIT_KINDS)[number]} kind

@@ -9,7 +9,7 @@ import { t } from './i18n.mjs';
 
 const registry = createRegistry(() => {
   const sec = appConfig()?.secrets;
-  return { project: appProject(), files: sec?.files ?? [], minLength: sec?.minLength, envPath: ENV_PATH };
+  return { project: appProject(), files: sec?.files ?? [], minLength: sec?.minLength, ignore: sec?.ignore ?? [], envPath: ENV_PATH };
 });
 
 /** Маскирование для этого пользователя включено. */

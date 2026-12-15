@@ -1,9 +1,13 @@
 // @ts-check
 // Реестр секретов и маскирование их значений в тексте. Модуль чистый: не знает ни Telegram, ни базы, ни ролей.
 // Что именно считать секретом, решают источники:
-// - .env и .Renviron приложения и файлы из app.json → secrets.files — хранилища секретов приложения: берутся все значения;
-// - .env бота и переменные окружения бота — в них и обычные настройки (команды движков, режимы), поэтому берутся только
-//   переменные с «секретными» именами (как у AGENT_ENV_HIDE).
+// - файлы из app.json → secrets.files — явно названные хранилища секретов: берутся все значения;
+// - .env и .Renviron приложения — в них рядом с паролями лежат и обычные настройки (хост, база, схема, часовой пояс),
+//   которые встречаются в ответах и выгрузках. Поэтому берутся переменные с «секретными» именами и значения, похожие на
+//   учётные данные (адрес с «user:pass@», закрытый ключ, длинная строка вроде токена). Маскирование имён схем и таблиц
+//   портило бы ответы и блокировало выгрузки;
+// - .env бота и переменные окружения бота — только переменные с «секретными» именами.
+// secrets.ignore — имена переменных, которые не скрываются никогда.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -11,8 +15,8 @@ import { isAbsolute, join, resolve } from 'node:path';
 /** Метка по умолчанию (без языка): в боте используется перевод secret.mark на языке пользователя. */
 export const MASK = '‹secret hidden›';
 export const DEFAULT_MIN_LENGTH = 8;
-/** Имена переменных, которые считаются секретными (как у AGENT_ENV_HIDE). */
-export const SECRET_NAME = /(?:^|_)(TOKEN|SECRET|PASSWORD|PWD|PAT|KEY)$/i;
+/** Имена переменных, которые считаются секретными (как у AGENT_ENV_HIDE, плюс частые имена паролей и строк подключения). */
+export const SECRET_NAME = /(?:^|_)(TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|PAT|KEY|CREDENTIALS?|AUTH|DSN|CONN(?:ECTION)?_?STRING)$/i;
 const MAX_FILE_BYTES = 256 * 1024;
 const MIN_PARTIAL = 4;
 
@@ -74,6 +78,20 @@ export function looksSecret(/** @type {string} */ value, minLength = DEFAULT_MIN
   return true;
 }
 
+/**
+ * Значение похоже на учётные данные само по себе, без «секретного» имени переменной: закрытый ключ, адрес с
+ * «user:pass@» (в том числе jdbc:…), длинная строка без пробелов из букв разного регистра и цифр (токен, ключ API, JWT).
+ * Обычные настройки так не выглядят: хост «analytics-db.corp.local» — без заглавных и цифр, «sales_mart» — короткая.
+ */
+export function looksCredential(/** @type {string} */ value) {
+  const v = value.trim();
+  if (/^-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(v)) return true;
+  if (/^[a-z][a-z0-9+.:-]*:\/\/[^/@\s:]+:[^/@\s]+@/i.test(v)) return true;
+  if (v.length < 20 || /\s/.test(v) || v.includes('://') || !/^[A-Za-z0-9+/=_\-.~:]+$/.test(v)) return false;
+  const classes = [/[a-z]/, /[A-Z]/, /\d/].filter((r) => r.test(v)).length;
+  return classes === 3 || (v.length >= 32 && classes >= 2 && /\d/.test(v));
+}
+
 /** Все формы записи значения, которые стоит искать в тексте. */
 export function variantsOf(/** @type {string} */ value) {
   const set = new Set([value]);
@@ -92,21 +110,35 @@ function resolveSource(/** @type {string} */ p, /** @type {string|null} */ proje
 }
 
 /**
- * Файлы-источники: {path, all}. all — брать все значения (хранилище секретов приложения), иначе только секретные имена.
+ * Как отбирать значения из файла: all — все (явный файл секретов), auto — секретные имена и значения, похожие на
+ * учётные данные (.env и .Renviron приложения), names — только секретные имена (.env бота).
+ * @typedef {'all'|'auto'|'names'} SourceMode
+ */
+const MODE_RANK = { names: 0, auto: 1, all: 2 };
+
+/**
+ * Файлы-источники: {path, mode}. Один и тот же файл в нескольких ролях берётся в самом широком режиме.
  * @param {{project?: string|null, files?: string[], envPath?: string|null}} o
+ * @returns {{path: string, mode: SourceMode}[]}
  */
 export function sourceFiles({ project = null, files = [], envPath = null }) {
-  /** @type {Map<string, boolean>} */
+  /** @type {Map<string, SourceMode>} */
   const map = new Map();
-  const add = (/** @type {string} */ p, /** @type {boolean} */ all) => map.set(p, Boolean(map.get(p)) || all);
+  const add = (/** @type {string} */ p, /** @type {SourceMode} */ mode) => {
+    const was = map.get(p);
+    if (!was || MODE_RANK[mode] > MODE_RANK[was]) map.set(p, mode);
+  };
   if (project) {
-    add(join(project, '.env'), true);
-    add(join(project, '.Renviron'), true);
+    add(join(project, '.env'), 'auto');
+    add(join(project, '.Renviron'), 'auto');
   }
-  for (const f of files) add(resolveSource(f, project), true);
-  if (envPath) add(envPath, false);
-  return [...map].map(([path, all]) => ({ path, all }));
+  for (const f of files) add(resolveSource(f, project), 'all');
+  if (envPath) add(envPath, 'names');
+  return [...map].map(([path, mode]) => ({ path, mode }));
 }
+
+/** Запись из источника считается секретом в его режиме. */
+const pick = (/** @type {SourceMode} */ mode, /** @type {SecretEntry} */ e) => mode === 'all' || SECRET_NAME.test(e.name) || (mode === 'auto' && looksCredential(e.value));
 
 /** Отпечаток источников (пути, размер, время изменения) и окружения: меняется — реестр перечитывается. */
 export function signatureOf(/** @type {{path: string}[]} */ sources, /** @type {NodeJS.ProcessEnv} */ env) {
@@ -124,26 +156,27 @@ export function signatureOf(/** @type {{path: string}[]} */ sources, /** @type {
 
 /**
  * Собирает значения секретов.
- * @param {{project?: string|null, files?: string[], minLength?: number, envPath?: string|null, env?: NodeJS.ProcessEnv}} opts
+ * ignore — имена переменных, которые не скрываются никогда (без учёта регистра).
+ * @param {{project?: string|null, files?: string[], minLength?: number, envPath?: string|null, env?: NodeJS.ProcessEnv, ignore?: string[]}} opts
  * @returns {SecretEntry[]}
  */
-export function collectSecrets({ project = null, files = [], minLength = DEFAULT_MIN_LENGTH, envPath = null, env = process.env }) {
+export function collectSecrets({ project = null, files = [], minLength = DEFAULT_MIN_LENGTH, envPath = null, env = process.env, ignore = [] }) {
   /** @type {SecretEntry[]} */
   const found = [];
-  for (const { path, all } of sourceFiles({ project, files, envPath })) {
+  for (const { path, mode } of sourceFiles({ project, files, envPath })) {
     try {
       const info = statSync(path);
       if (!info.isFile() || info.size > MAX_FILE_BYTES) continue;
-      const entries = parseEnvText(readFileSync(path, 'utf8'));
-      found.push(...(all ? entries : entries.filter((e) => SECRET_NAME.test(e.name))));
+      found.push(...parseEnvText(readFileSync(path, 'utf8')).filter((e) => pick(mode, e)));
     } catch {
       /* файла нет или он недоступен: источник пропускается */
     }
   }
   for (const [name, value] of Object.entries(env)) if (value && SECRET_NAME.test(name)) found.push({ name, value });
+  const skip = new Set(ignore.map((n) => n.toUpperCase()));
   const seen = new Set();
   return found.filter((e) => {
-    if (!looksSecret(e.value, minLength) || seen.has(e.value)) return false;
+    if (skip.has(e.name.toUpperCase()) || !looksSecret(e.value, minLength) || seen.has(e.value)) return false;
     seen.add(e.value);
     return true;
   });
@@ -199,7 +232,7 @@ export function createMasker(entries, { mask: label = MASK } = {}) {
 /**
  * Реестр с кэшем. Раз в ttlMs снимается отпечаток источников (только stat файлов); файлы перечитываются, лишь когда
  * отпечаток изменился, или принудительно (reload — кнопка «Перечитать конфиг»).
- * @param {() => {project?: string|null, files?: string[], minLength?: number, envPath?: string|null, env?: NodeJS.ProcessEnv}} getOpts
+ * @param {() => {project?: string|null, files?: string[], minLength?: number, envPath?: string|null, env?: NodeJS.ProcessEnv, ignore?: string[]}} getOpts
  */
 export function createRegistry(getOpts, { ttlMs = 5000 } = {}) {
   /** @type {{key: string, signature: string, entries: SecretEntry[], at: number}|null} */
@@ -207,7 +240,7 @@ export function createRegistry(getOpts, { ttlMs = 5000 } = {}) {
   const refresh = (force = false) => {
     const opts = getOpts();
     const env = opts.env ?? process.env;
-    const key = JSON.stringify([opts.project ?? null, opts.files ?? [], opts.minLength ?? DEFAULT_MIN_LENGTH, opts.envPath ?? null]);
+    const key = JSON.stringify([opts.project ?? null, opts.files ?? [], opts.minLength ?? DEFAULT_MIN_LENGTH, opts.envPath ?? null, opts.ignore ?? []]);
     const fresh = cache && cache.key === key;
     if (!force && fresh && Date.now() - cache.at < ttlMs) return cache.entries;
     const signature = signatureOf(sourceFiles(opts), env);

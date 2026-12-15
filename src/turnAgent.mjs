@@ -10,6 +10,8 @@ import { appConfig, ensureUserFolders, userWritable } from './app/config.mjs';
 import { appNotes } from './app/notes.mjs';
 import { ClosedError, LimitError, ProjectError, endAgent, ensureAgent, errorRootOf, topicsOn } from './state.mjs';
 import { TITLE_NOTE, TOPIC_NOTE } from './topics.mjs';
+import { SCHEDULE_NOTE } from './schedule/marks.mjs';
+import { scheduleAccess } from './scheduleAccess.mjs';
 
 const OUTBOX_NOTE_EVERY = 10;
 
@@ -52,6 +54,8 @@ export async function callAgent({ st, text, files, quote, lang, naming, stream, 
       const notes = isAppUser(st.userId) ? [ASK_NOTE, ...appNotes({ writable: userWritable(st.userId), personal: Boolean(appConfig()?.userFolders) })] : [ASK_NOTE, SECRETS_NOTE, gitNote(st.userId)];
       if (a.engine.generatedFiles) notes.push(generatedFileNote(outbox));
       if (topicsOn(st.userId)) notes.push(TOPIC_NOTE);
+      const sch = scheduleAccess(st.userId);
+      if (sch.ok) notes.push(`${SCHEDULE_NOTE} The user's time zone is ${sch.tz}.`);
       const blocks = buildPromptBlocks({ text, files, caps: a.caps, outbox: noteNow ? outbox : null, quote, notes: noteNow ? notes.filter(Boolean) : [] });
       if (naming) blocks.push({ type: 'text', text: TITLE_NOTE });
       try {
