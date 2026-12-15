@@ -74,6 +74,11 @@ export const messages_app = {
     ru: '🔐 Файл не отправлен пользователю {user}: в нём найдены секретные значения (переменные: {names}). Файл: {file}',
     uk: '🔐 Файл не надіслано користувачу {user}: у ньому знайдено секретні значення (змінні: {names}). Файл: {file}',
   },
+  'app.err.ownedByOther': {
+    en: 'this project is already used by another AcpGram instance «{instance}» (data: {home}); one project can belong to one bot only — pick another APP_PROJECT or stop that instance, then press “Reload config”',
+    ru: 'этим проектом уже занят другой экземпляр AcpGram «{instance}» (данные: {home}); у одного проекта может быть только один бот — задайте другой APP_PROJECT или остановите тот экземпляр, затем нажмите «Перечитать конфиг»',
+    uk: 'цей проєкт уже зайнятий іншим екземпляром AcpGram «{instance}» (дані: {home}); у одного проєкту може бути лише один бот — задайте інший APP_PROJECT або зупиніть той екземпляр, потім натисніть «Перечитати конфіг»',
+  },
   'app.err.notBoolean': { en: 'true or false is expected', ru: 'ожидается true или false', uk: 'очікується true або false' },
   'app.err.userFoldersNeedWritable': { en: 'userFolders requires a non-empty writable list', ru: 'для userFolders нужен непустой список writable', uk: 'для userFolders потрібен непорожній список writable' },
   'app.err.badTimezone': { en: '«{value}» is not a valid IANA time zone (for example Europe/Kyiv)', ru: '«{value}» — не часовой пояс IANA (например, Europe/Kyiv)', uk: '«{value}» — не часовий пояс IANA (наприклад, Europe/Kyiv)' },

@@ -1,7 +1,9 @@
 // Имя приложения и пути установки — в одном месте.
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveInstance } from './instance.mjs';
 
 export const APP = {
   /** Идентификатор: имя службы (nssm, systemd), каталог установки. */
@@ -45,3 +47,17 @@ export function positiveEnv(name, fallback, env = process.env) {
 export const HOME_DIR = resolveHomeDir();
 export const ENV_PATH = join(HOME_DIR, '.env');
 export const DATA_DIR = join(HOME_DIR, 'data');
+
+/** Читает .env экземпляра; нет файла или ошибка чтения — пустой текст. */
+const readEnvText = () => {
+  try {
+    return existsSync(ENV_PATH) ? readFileSync(ENV_PATH, 'utf8') : '';
+  } catch {
+    return '';
+  }
+};
+
+const resolved = resolveInstance({ env: process.env, envText: readEnvText() });
+if (resolved.error) console.warn(`ACPGRAM_INSTANCE: недопустимое имя «${resolved.error}» — экземпляр по умолчанию (допустимы a-z, 0-9, дефис, до 32 символов)`);
+/** Имя экземпляра (ACPGRAM_INSTANCE) или null — экземпляр по умолчанию. */
+export const INSTANCE = resolved.name;

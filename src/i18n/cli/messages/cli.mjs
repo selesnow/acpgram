@@ -11,9 +11,11 @@ export const cliMessages_cli = {
   acpgram service restart  restart the service (after an update; a hung one is force-stopped)
   acpgram service stop     stop the service (it starts again after a reboot)
   acpgram service status | uninstall
+  acpgram instances        bots (instances) on this server and their services
   acpgram update           update to the latest version
   acpgram version          version
 
+Several bots on one server: put --home <folder> or --instance <name> before any command, e.g. acpgram --instance sales service restart.
 Service options: --name <name>, --dry-run, --system (Windows: run as LocalSystem, no terminal).
 https://github.com/{repo}`,
     ru: `AcpGram — Telegram-шлюз к AI-агентам разработки (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code, Grok Build CLI)
@@ -24,9 +26,11 @@ https://github.com/{repo}`,
   acpgram service restart  перезапустить службу (после обновления; зависшую — добивает)
   acpgram service stop     остановить службу (после перезагрузки запустится снова)
   acpgram service status | uninstall
+  acpgram instances        боты (экземпляры) на этом сервере и их службы
   acpgram update           обновить до последней версии
   acpgram version          версия
 
+Несколько ботов на одном сервере: добавьте --home <папка> или --instance <имя> к любой команде, например acpgram --instance sales service restart.
 Параметры службы: --name <имя>, --dry-run, --system (Windows: от LocalSystem без терминала).
 https://github.com/{repo}`,
     uk: `AcpGram — Telegram-шлюз до AI-агентів розробки (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode, Qwen Code, Grok Build CLI)
@@ -37,11 +41,47 @@ https://github.com/{repo}`,
   acpgram service restart  перезапустити службу (після оновлення; завислу — добиває)
   acpgram service stop     зупинити службу (після перезавантаження запуститься знову)
   acpgram service status | uninstall
+  acpgram instances        боти (екземпляри) на цьому сервері та їхні служби
   acpgram update           оновити до останньої версії
   acpgram version          версія
 
+Кілька ботів на одному сервері: додайте --home <тека> або --instance <ім’я> до будь-якої команди, наприклад acpgram --instance sales service restart.
 Параметри служби: --name <ім’я>, --dry-run, --system (Windows: від LocalSystem без терміналу).
 https://github.com/{repo}`,
+  },
+  // ---------- несколько экземпляров на одном сервере ----------
+  'inst.noValue': { en: '{flag} needs a value', ru: 'У {flag} должно быть значение', uk: 'У {flag} має бути значення' },
+  'inst.both': { en: 'Use either --home or --instance, not both', ru: 'Укажите либо --home, либо --instance, но не оба', uk: 'Вкажіть або --home, або --instance, але не обидва' },
+  'inst.twice': { en: '{flag} is given more than once', ru: '{flag} указан больше одного раза', uk: '{flag} указано більше одного разу' },
+  'inst.unknown': {
+    en: 'Unknown instance «{name}». Known: {list}',
+    ru: 'Неизвестный экземпляр «{name}». Известные: {list}',
+    uk: 'Невідомий екземпляр «{name}». Відомі: {list}',
+  },
+  'inst.none': {
+    en: 'No instances registered yet. They are added by `acpgram setup` and `acpgram service install`.',
+    ru: 'Экземпляров в реестре пока нет. Они добавляются командами `acpgram setup` и `acpgram service install`.',
+    uk: 'Екземплярів у реєстрі поки немає. Вони додаються командами `acpgram setup` і `acpgram service install`.',
+  },
+  'inst.default': { en: '(default)', ru: '(по умолчанию)', uk: '(за замовчуванням)' },
+  'inst.row': {
+    en: '{name}\n  data:    {home}\n  service: {service} — {state}',
+    ru: '{name}\n  данные:  {home}\n  служба:  {service} — {state}',
+    uk: '{name}\n  дані:    {home}\n  служба:  {service} — {state}',
+  },
+  'inst.state.running': { en: 'running', ru: 'работает', uk: 'працює' },
+  'inst.state.stopped': { en: 'stopped', ru: 'остановлена', uk: 'зупинена' },
+  'inst.state.absent': { en: 'not installed', ru: 'не установлена', uk: 'не встановлена' },
+  'inst.state.unknown': { en: 'state unknown', ru: 'состояние неизвестно', uk: 'стан невідомий' },
+  'inst.tokenShared': {
+    en: '  ⚠️ the same Telegram token as {names}: only one of them can poll updates (409 Conflict) — give each bot its own token',
+    ru: '  ⚠️ тот же токен Telegram, что у {names}: получать обновления может только один (409 Conflict) — выдайте каждому боту свой токен',
+    uk: '  ⚠️ той самий токен Telegram, що й у {names}: отримувати оновлення може лише один (409 Conflict) — видайте кожному боту свій токен',
+  },
+  'inst.nameTaken': {
+    en: 'The instance name «{name}» is already used by {home}. Pick another name (ACPGRAM_INSTANCE).',
+    ru: 'Имя экземпляра «{name}» уже занято: {home}. Выберите другое (ACPGRAM_INSTANCE).',
+    uk: 'Ім’я екземпляра «{name}» уже зайняте: {home}. Виберіть інше (ACPGRAM_INSTANCE).',
   },
   'cli.unknown': { en: 'Unknown command: {cmd}\n\n{help}', ru: 'Неизвестная команда: {cmd}\n\n{help}', uk: 'Невідома команда: {cmd}\n\n{help}' },
   'cli.npmUpdate': {

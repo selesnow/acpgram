@@ -1,18 +1,23 @@
 // Регистрация бота как службы: автозапуск с системой и перезапуск при сбое.
 //   Windows — служба через nssm (нужны права администратора), Linux — systemd --user, macOS — launchd (LaunchAgent).
 // acpgram service install | restart | stop | status | uninstall  (или npm run service:…; флаги: --name <имя>, --dry-run, --system)
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { join, posix } from 'node:path';
+import { parseEnv } from 'node:util';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { APP, DATA_DIR, HOME_DIR, MAIN_PATH } from './app.mjs';
+import { APP, DATA_DIR, HOME_DIR, INSTANCE, MAIN_PATH } from './app.mjs';
+import { instanceNames } from './instance.mjs';
+import { removeInstance, tokenHash, upsertInstance } from './instances.mjs';
 import { tc } from './cli-i18n.mjs';
 import { decodeOutput, deleteFlagArgs, diagnoseCreate, findOnPath, isGarbled, parseDeleteFlag, parseOemCp, parseTasklistPid, resolveProgram, serviceErrorCode, serviceExists, serviceState } from './winsvc.mjs';
 import { regQuery } from './winReg.mjs';
 
 const PLATFORM = process.platform;
 const NODE_ARGS = ['--disable-warning=ExperimentalWarning'];
+/** Имена службы текущего экземпляра (без ACPGRAM_INSTANCE — прежние: acpgram, io.github.acpgram). */
+const NAMES = instanceNames(INSTANCE);
 
 // ---------- описания служб (чистые функции, проверяются тестами) ----------
 
@@ -32,7 +37,7 @@ const sdEnv = (s) => {
 };
 
 /** Unit-файл systemd --user. path — PATH, с которым бот найдёт агентов (как у пользователя, установившего службу). */
-export function systemdUnit({ node, main = MAIN_PATH, dir = HOME_DIR, path = process.env.PATH ?? '', description = APP.description } = {}) {
+export function systemdUnit({ node, main = MAIN_PATH, dir = HOME_DIR, home = dir, path = process.env.PATH ?? '', description = APP.description } = {}) {
   return [
     '[Unit]',
     `Description=${description}`,
@@ -44,6 +49,7 @@ export function systemdUnit({ node, main = MAIN_PATH, dir = HOME_DIR, path = pro
     `ExecStart=${[node, ...NODE_ARGS, main].map(sdQuote).join(' ')}`,
     `Environment=${sdEnv(`PATH=${path}`)}`,
     'Environment=ACPGRAM_SERVICE=1',
+    `Environment=${sdEnv(`ACPGRAM_HOME=${home}`)}`,
     'Restart=on-failure',
     'RestartSec=5',
     '# agents run in their own process groups: the bot stops them itself on shutdown',
@@ -58,7 +64,7 @@ export function systemdUnit({ node, main = MAIN_PATH, dir = HOME_DIR, path = pro
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** plist LaunchAgent (macOS). */
-export function launchdPlist({ node, main = MAIN_PATH, dir = HOME_DIR, path = process.env.PATH ?? '', label = APP.launchdLabel } = {}) {
+export function launchdPlist({ node, main = MAIN_PATH, dir = HOME_DIR, home = dir, path = process.env.PATH ?? '', label = APP.launchdLabel } = {}) {
   const log = posix.join(dir, 'data', 'service.log'); // только macOS — пути POSIX
 
   const args = [node, ...NODE_ARGS, main].map((a) => `    <string>${xml(a)}</string>`).join('\n');
@@ -73,7 +79,7 @@ ${args}
   </array>
   <key>WorkingDirectory</key><string>${xml(dir)}</string>
   <key>EnvironmentVariables</key>
-  <dict><key>PATH</key><string>${xml(path)}</string><key>ACPGRAM_SERVICE</key><string>1</string></dict>
+  <dict><key>PATH</key><string>${xml(path)}</string><key>ACPGRAM_SERVICE</key><string>1</string><key>ACPGRAM_HOME</key><string>${xml(home)}</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>5</integer>
@@ -89,7 +95,7 @@ ${args}
  * account — {user, password} учётной записи, от которой работает служба (там авторизованы агенты); без него — LocalSystem.
  * @returns {string[][]} аргументы для nssm
  */
-export function nssmCommands({ name = APP.id, node, main = MAIN_PATH, dir = HOME_DIR, account = null, label = APP.label, description = APP.description } = {}) {
+export function nssmCommands({ name = APP.id, node, main = MAIN_PATH, dir = HOME_DIR, home = dir, account = null, label = APP.label, description = APP.description } = {}) {
   const log = join(dir, 'data', 'service.log');
   return [
     // аргументы — отдельно и в кавычках: путь к боту может содержать пробелы, а nssm install склеивает их без кавычек
@@ -101,7 +107,8 @@ export function nssmCommands({ name = APP.id, node, main = MAIN_PATH, dir = HOME
     ['set', name, 'Start', 'SERVICE_AUTO_START'],
     ['set', name, 'AppExit', 'Default', 'Restart'],
     // служба поднимает бот после перезапуска из /settings (см. configRestart.mjs)
-    ['set', name, 'AppEnvironmentExtra', 'ACPGRAM_SERVICE=1'],
+    // AppEnvironmentExtra заменяет весь список — все переменные одним вызовом; ACPGRAM_HOME привязывает службу к своей папке данных
+    ['set', name, 'AppEnvironmentExtra', 'ACPGRAM_SERVICE=1', `ACPGRAM_HOME=${home}`],
     ['set', name, 'AppRestartDelay', '5000'],
     ['set', name, 'AppStdout', log],
     ['set', name, 'AppStderr', log],
@@ -282,7 +289,7 @@ const logHint = () => {
 };
 
 /** Перезапуск службы: после обновления или смены настроек. Зависшую службу добивает. */
-async function restartService({ name = APP.id } = {}) {
+async function restartService({ name = NAMES.service, launchdLabel = NAMES.launchdLabel } = {}) {
   if (PLATFORM === 'win32') {
     const pre = winPrecheck({});
     if (!pre.ok) return pre;
@@ -301,7 +308,7 @@ async function restartService({ name = APP.id } = {}) {
     return { ok: r.running };
   }
   if (PLATFORM === 'linux') return { ok: run('systemctl', ['--user', 'restart', name]).status === 0 };
-  if (PLATFORM === 'darwin') return { ok: run('launchctl', ['kickstart', '-k', `gui/${process.getuid?.() ?? ''}/${APP.launchdLabel}`]).status === 0 };
+  if (PLATFORM === 'darwin') return { ok: run('launchctl', ['kickstart', '-k', `gui/${process.getuid?.() ?? ''}/${launchdLabel}`]).status === 0 };
   return { ok: false };
 }
 
@@ -354,10 +361,10 @@ export async function chooseWindowsAccount({ prompt, allowSystem, user = windows
 }
 
 export function applyNssmCommands({
-  nssm, name, node, account, dry, commands = nssmCommands, run: runFn = run,
+  nssm, name, node, account, dry, home = HOME_DIR, label = NAMES.displayName, commands = nssmCommands, run: runFn = run,
   probe: probeFn = probe, marked: markedFn = isMarkedForDelete, log = console.log,
 } = {}) {
-  for (const args of commands({ name, node, account })) {
+  for (const args of commands({ name, node, account, dir: home, home, label })) {
     // Пароль учётной записи (['set', name, 'ObjectName', user, password]) в вывод не попадает. nssm получает его
     // аргументом — других способов выдать право «вход в качестве службы» без сторонних утилит нет; виден он только
     // администраторам и этому пользователю, пока работает nssm (доли секунды).
@@ -369,7 +376,7 @@ export function applyNssmCommands({
     if (args[0] === 'install') {
       const p = probeFn(name);
       const marked = p.exists === true && markedFn(name);
-      const keyNameTaken = p.exists === false && runFn('sc.exe', ['GetKeyName', APP.label], { quiet: true }).status === 0;
+      const keyNameTaken = p.exists === false && runFn('sc.exe', ['GetKeyName', label], { quiet: true }).status === 0;
       const d = diagnoseCreate({ exists: p.exists, marked, keyNameTaken, nssmStatus: r.status, name });
       log(tc('svc.createFailed', { text: d.text }));
       if (d.code === 1072) log(markedForDeleteHint(name));
@@ -423,13 +430,13 @@ export async function startInstalledService({ nssm, name, account, prompt, dry, 
   return { ok: true, installed: true };
 }
 
-function installLinuxService({ name, dry, node }) {
+function installLinuxService({ name, dry, node, home }) {
   const dirUnit = join(homedir(), '.config', 'systemd', 'user');
   const file = join(dirUnit, `${name}.service`);
   console.log(`  → ${file}`);
   if (!dry) {
     mkdirSync(dirUnit, { recursive: true });
-    writeFileSync(file, systemdUnit({ node }));
+    writeFileSync(file, systemdUnit({ node, dir: home, home }));
   }
   // restart — чтобы при повторной установке подхватился обновлённый unit
   for (const args of [['--user', 'daemon-reload'], ['--user', 'enable', name], ['--user', 'restart', name]]) {
@@ -441,15 +448,15 @@ function installLinuxService({ name, dry, node }) {
   return { ok: true };
 }
 
-async function installMacService({ dry, node }) {
-  const file = join(homedir(), 'Library', 'LaunchAgents', `${APP.launchdLabel}.plist`);
+async function installMacService({ dry, node, home, launchdLabel }) {
+  const file = join(homedir(), 'Library', 'LaunchAgents', `${launchdLabel}.plist`);
   console.log(`  → ${file}`);
   if (!dry) {
     mkdirSync(join(homedir(), 'Library', 'LaunchAgents'), { recursive: true });
-    writeFileSync(file, launchdPlist({ node }));
+    writeFileSync(file, launchdPlist({ node, dir: home, home, label: launchdLabel }));
   }
   const domain = `gui/${process.getuid?.() ?? ''}`;
-  run('launchctl', ['bootout', `${domain}/${APP.launchdLabel}`], { dry }); // если уже был загружен
+  run('launchctl', ['bootout', `${domain}/${launchdLabel}`], { dry }); // если уже был загружен
   // сразу после bootout launchd ещё выгружает агента — bootstrap может вернуть «Input/output error»; повторяем
   let r;
   for (let i = 0; i < 5; i++) {
@@ -458,11 +465,11 @@ async function installMacService({ dry, node }) {
     await sleep(1000);
   }
   if (r.status !== 0) return fail(`  ❌ ${r.stderr || r.stdout}`);
-  console.log(tc('svc.macRunning', { label: APP.launchdLabel, path: join(DATA_DIR, 'service.log') }));
+  console.log(tc('svc.macRunning', { label: launchdLabel, path: join(home, 'data', 'service.log') }));
   return { ok: true };
 }
 
-async function installWindowsService({ name, dry, prompt, allowSystem, node }) {
+async function installWindowsService({ name, dry, prompt, allowSystem, node, home, label }) {
   const pre = winPrecheck({ dry, install: true });
   if (!pre.ok) return pre;
   const { nssm } = pre;
@@ -470,7 +477,7 @@ async function installWindowsService({ name, dry, prompt, allowSystem, node }) {
   if (existing.done) return existing.result;
   const account = await chooseWindowsAccount({ prompt, allowSystem });
   if (account.done) return account.result;
-  const applied = applyNssmCommands({ nssm, name, node, account: account.account, dry });
+  const applied = applyNssmCommands({ nssm, name, node, account: account.account, dry, home, label });
   if (applied.done) return applied.result;
   return startInstalledService({ nssm, name, account: account.account, prompt, dry });
 }
@@ -480,18 +487,39 @@ async function installWindowsService({ name, dry, prompt, allowSystem, node }) {
  * Без диалога на Windows служба ставится от LocalSystem только с allowSystem, иначе — ошибка с подсказкой.
  * @returns {Promise<{ok: boolean}>}
  */
-export async function installService({ name = APP.id, dry = false, prompt = null, allowSystem = false } = {}) {
+export async function installService({ instance = INSTANCE, home = HOME_DIR, name, dry = false, prompt = null, allowSystem = false, registry = undefined } = {}) {
   const node = process.execPath;
-  if (!dry) mkdirSync(DATA_DIR, { recursive: true });
+  const names = instanceNames(instance);
+  const svc = name ?? names.service; // --name — явное переопределение имени службы
+  if (!dry) mkdirSync(join(home, 'data'), { recursive: true });
 
-  if (PLATFORM === 'win32') return installWindowsService({ name, dry, prompt, allowSystem, node });
-  if (PLATFORM === 'linux') return installLinuxService({ name, dry, node });
-  if (PLATFORM === 'darwin') return installMacService({ name, dry, node });
-  return fail(tc('svc.unsupportedOs', { platform: PLATFORM }));
+  let r;
+  if (PLATFORM === 'win32') r = await installWindowsService({ name: svc, dry, prompt, allowSystem, node, home, label: names.displayName });
+  else if (PLATFORM === 'linux') r = installLinuxService({ name: svc, dry, node, home });
+  else if (PLATFORM === 'darwin') r = await installMacService({ dry, node, home, launchdLabel: names.launchdLabel });
+  else return fail(tc('svc.unsupportedOs', { platform: PLATFORM }));
+  // служба установлена (даже если сразу не запустилась) — экземпляр попадает в реестр
+  if (!dry && (r.ok || r.installed)) registerInstance({ instance, home, service: svc, path: registry });
+  return r;
+}
+
+/** Запись в реестр экземпляров: имя, папка, служба и хеш токена из .env этого экземпляра. Ошибка записи установку не ломает. */
+function registerInstance({ instance, home, service, path }) {
+  try {
+    let hash = null;
+    try {
+      hash = tokenHash(parseEnv(readFileSync(join(home, '.env'), 'utf8')).TELEGRAM_BOT_TOKEN);
+    } catch {
+      /* .env ещё нет */
+    }
+    upsertInstance({ name: instance, home, service, tokenHash: hash }, path);
+  } catch (e) {
+    console.log(`  ⚠️ instances.json: ${e instanceof Error ? e.message : e}`);
+  }
 }
 
 /** Останавливает службу, не удаляя её (после перезагрузки она запустится снова). Зависшую на Windows добивает. */
-async function stopServiceCommand({ name = APP.id, dry = false } = {}) {
+async function stopServiceCommand({ name = NAMES.service, launchdLabel = NAMES.launchdLabel, dry = false } = {}) {
   if (PLATFORM === 'win32') {
     const pre = winPrecheck({ dry });
     if (!pre.ok) return pre;
@@ -511,7 +539,7 @@ async function stopServiceCommand({ name = APP.id, dry = false } = {}) {
     PLATFORM === 'linux'
       ? run('systemctl', ['--user', 'stop', name], { dry })
       : PLATFORM === 'darwin'
-        ? run('launchctl', ['bootout', `gui/${process.getuid?.() ?? ''}/${APP.launchdLabel}`], { dry })
+        ? run('launchctl', ['bootout', `gui/${process.getuid?.() ?? ''}/${launchdLabel}`], { dry })
         : null;
   if (!r) return fail(tc('svc.unsupportedOs', { platform: PLATFORM }));
   if (r.status !== 0) return fail(`  ❌ ${r.stderr || r.stdout}`);
@@ -519,7 +547,19 @@ async function stopServiceCommand({ name = APP.id, dry = false } = {}) {
   return { ok: true };
 }
 
-async function uninstallService({ name = APP.id, dry = false } = {}) {
+async function uninstallService({ name = NAMES.service, launchdLabel = NAMES.launchdLabel, home = HOME_DIR, dry = false } = {}) {
+  const r = await uninstallPlatform({ name, launchdLabel, dry });
+  if (!dry && r.ok) {
+    try {
+      removeInstance(home);
+    } catch {
+      /* реестр не критичен */
+    }
+  }
+  return r;
+}
+
+async function uninstallPlatform({ name, launchdLabel, dry }) {
   if (PLATFORM === 'win32') {
     const pre = winPrecheck({ dry });
     if (!pre.ok) return pre;
@@ -545,14 +585,14 @@ async function uninstallService({ name = APP.id, dry = false } = {}) {
     return { ok: true };
   }
   if (PLATFORM === 'darwin') {
-    run('launchctl', ['bootout', `gui/${process.getuid?.() ?? ''}/${APP.launchdLabel}`], { dry });
-    if (!dry) rmSync(join(homedir(), 'Library', 'LaunchAgents', `${APP.launchdLabel}.plist`), { force: true });
+    run('launchctl', ['bootout', `gui/${process.getuid?.() ?? ''}/${launchdLabel}`], { dry });
+    if (!dry) rmSync(join(homedir(), 'Library', 'LaunchAgents', `${launchdLabel}.plist`), { force: true });
     return { ok: true };
   }
   return { ok: false };
 }
 
-function serviceStatus({ name = APP.id } = {}) {
+function serviceStatus({ name = NAMES.service, launchdLabel = NAMES.launchdLabel } = {}) {
   if (PLATFORM === 'win32') {
     const nssm = findNssm();
     if (!nssm) return { status: 1, stdout: '', stderr: tc('svc.nssmNotFound') };
@@ -562,7 +602,7 @@ function serviceStatus({ name = APP.id } = {}) {
     return r;
   }
   if (PLATFORM === 'linux') return run('systemctl', ['--user', 'status', name, '--no-pager']);
-  if (PLATFORM === 'darwin') return run('launchctl', ['print', `gui/${process.getuid?.() ?? ''}/${APP.launchdLabel}`]);
+  if (PLATFORM === 'darwin') return run('launchctl', ['print', `gui/${process.getuid?.() ?? ''}/${launchdLabel}`]);
   return { status: 1, stdout: '', stderr: tc('svc.unsupported') };
 }
 
@@ -570,7 +610,7 @@ function serviceStatus({ name = APP.id } = {}) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const [cmd, ...rest] = process.argv.slice(2);
   const i = rest.indexOf('--name');
-  const name = i >= 0 ? rest[i + 1] : APP.id;
+  const name = i >= 0 ? rest[i + 1] : NAMES.service;
   const dry = rest.includes('--dry-run');
   let r;
   if (cmd === 'install') {

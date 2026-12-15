@@ -4,6 +4,7 @@
 // cfg:i:<KEY> — ввести число; cfg:x — отмена ввода; cfg:R — экран перезапуска; cfg:rn — перезапустить сейчас;
 // cfg:rw — ждать свободных агентов (переключатель); cfg:rv — отменить изменения.
 import { parseEnv } from 'node:util';
+import { readRegistry } from './instances.mjs';
 import { langOf, log, say } from './ctx.mjs';
 import { t } from './i18n.mjs';
 import { activeSessions } from './state.mjs';
@@ -87,10 +88,24 @@ export const cancelMarkup = (key, lang) => ({ inline_keyboard: [[{ text: t('btn.
 /** Вариант недоступен на этой системе (например, bubblewrap вне Linux): бот на нём не запустится. */
 const unavailable = (s, choice) => Boolean(s.linuxOnly && choice && process.platform !== 'linux');
 
-export function cardView(s, lang) {
+/** Сколько экземпляров AcpGram записано в реестре этой учётной записи (чужие .env не читаем); ошибка чтения — 0. */
+export function instanceCount() {
+  try {
+    return readRegistry(undefined, () => {}).length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Карточка настройки. instances — число экземпляров на сервере: у MAX_AGENTS при нескольких экземплярах
+ * подсказка, что лимиты складываются (лимит действует на каждый экземпляр отдельно).
+ */
+export function cardView(s, lang, { instances = instanceCount() } = {}) {
   const value = savedValue(s);
   const changed = runningValue(s) !== value;
-  const note = s.linuxOnly && process.platform !== 'linux' ? `\n\n${t('cfg.linuxOnly', lang)}` : '';
+  const hint = s.key === 'MAX_AGENTS' && instances > 1 ? `\n\n${t('cfg.instancesHint', lang, { n: instances, now: value, total: instances * Number(value) })}` : '';
+  const note = (s.linuxOnly && process.platform !== 'linux' ? `\n\n${t('cfg.linuxOnly', lang)}` : '') + hint;
   const text = t('cfg.card', lang, { key: s.key, desc: t(`cfg.desc.${s.key}`, lang), now: valueText(s, value, lang), def: valueText(s, defaultOf(s), lang) }) + note + (changed ? `\n\n${t('cfg.cardChanged', lang)}` : '');
   const mark = (on) => (on ? '✓ ' : '');
   let rows;

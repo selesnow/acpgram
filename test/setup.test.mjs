@@ -7,11 +7,12 @@ import { test } from 'node:test';
 import { parseEnv } from 'node:util';
 import { ENV_PATH, resolveHomeDir } from '../src/app.mjs';
 import { homedir } from 'node:os';
-import { applySetupDefaults, copyLegacyDb, envValue, findLegacyHome, legacyHomeDirs, pickAdmin, readEnvFile, globalBinDir, npmCommand, opencodeKeysToAsk, sendTestMessage, serializeEnv, setupAdmin, setupApiKeys, setupToken, setupWorkspaces, startSetupService, suggestDefaultEngine, writeEnvFile } from '../src/setup.mjs';
+import { applySetupDefaults, copyLegacyDb, envValue, findLegacyHome, legacyHomeDirs, pickAdmin, readEnvFile, globalBinDir, npmCommand, opencodeKeysToAsk, sendTestMessage, serializeEnv, setupAdmin, setupApiKeys, setupInstance, setupToken, setupWorkspaces, startSetupService, suggestDefaultEngine, writeEnvFile } from '../src/setup.mjs';
 import { LOGON_FAILURE, applyNssmCommands, chooseWindowsAccount, findNssm, launchdPlist, nssmCommands, prepareWindowsInstall, startInstalledService, systemdUnit, winMessage, windowsAccount } from '../src/service.mjs';
 import { serviceErrorCode, serviceState } from '../src/winsvc.mjs';
 import { parseVersion, versionAtLeast } from '../src/engines.mjs';
 import { setCliLang, tc } from '../src/cli-i18n.mjs';
+import { tokenHash } from '../src/instances.mjs';
 
 const captureConsole = async (fn) => {
   const lines = [];
@@ -627,4 +628,84 @@ test('setupAdmin: ожидание автора сообщения и подтв
   } finally {
     globalThis.fetch = fetch;
   }
+});
+
+// ---------- несколько экземпляров на одном сервере ----------
+
+const askSeq = (...answers) => {
+  const asked = [];
+  return { asked, ask: async (q, def) => (asked.push({ q, def }), answers.shift()) };
+};
+
+test('setupInstance: первый экземпляр — без вопроса и без ACPGRAM_INSTANCE', async () => {
+  const p = askSeq();
+  const env = { TELEGRAM_BOT_TOKEN: '1:a' };
+  assert.equal(await setupInstance(p, env, { home: '/bots/a', registry: [], serviceTaken: async () => false }), null);
+  assert.equal(p.asked.length, 0);
+  assert.ok(!('ACPGRAM_INSTANCE' in env));
+});
+
+test('setupInstance: уже есть другой экземпляр — спрашивает имя (по умолчанию из папки) и пишет в env', async () => {
+  const p = askSeq('');
+  const env = { ACPGRAM_INSTANCE: '' };
+  const registry = [{ name: 'main', home: '/bots/main', service: 'acpgram-main' }];
+  const lines = await captureConsole(async () => {
+    assert.equal(await setupInstance(p, env, { home: '/bots/Sales Bot', registry, serviceTaken: async () => false }), 'sales-bot');
+  });
+  assert.equal(p.asked.length, 1);
+  assert.equal(p.asked[0].def, 'sales-bot');
+  assert.equal(env.ACPGRAM_INSTANCE, 'sales-bot');
+  assert.ok(lines.includes(tc('setup.instanceNote')));
+});
+
+test('setupInstance: занятое и неверное имя спрашиваются заново', async () => {
+  const p = askSeq('MAIN', 'bad name', 'hr');
+  const env = {};
+  const registry = [{ name: 'main', home: '/bots/main', service: 'acpgram-main' }];
+  const lines = await captureConsole(async () => {
+    assert.equal(await setupInstance(p, env, { home: '/bots/x', registry, serviceTaken: async () => false }), 'hr');
+  });
+  assert.equal(p.asked.length, 3);
+  assert.ok(lines.includes(tc('inst.nameTaken', { name: 'main', home: '/bots/main' })));
+  assert.ok(lines.includes(tc('setup.instanceBad')));
+});
+
+test('setupInstance: реестр пуст, но служба acpgram уже есть — тоже спрашивает', async () => {
+  const p = askSeq('second');
+  const env = {};
+  await captureConsole(async () => {
+    assert.equal(await setupInstance(p, env, { home: '/bots/b', registry: [], serviceTaken: async () => true }), 'second');
+  });
+});
+
+test('setupInstance: установка до экземпляров (своя служба acpgram, папки нет в реестре) — без вопроса и без имени', async () => {
+  // обновлённая установка: служба acpgram — её собственная (папка по умолчанию); вопрос имени дал бы вторую службу с тем же токеном
+  const p = askSeq();
+  const env = {};
+  assert.equal(await setupInstance(p, env, { home: '/bots/old', registry: [], serviceTaken: async () => true, defaultHome: true }), null);
+  assert.equal(p.asked.length, 0);
+  assert.equal('ACPGRAM_INSTANCE' in env, false);
+});
+
+test('setupInstance: повторный запуск для уже зарегистрированной папки не спрашивает и оставляет имя', async () => {
+  const registry = [
+    { name: 'main', home: '/bots/main', service: 'acpgram-main' },
+    { name: 'sales', home: '/bots/sales', service: 'acpgram-sales' },
+  ];
+  const p = askSeq();
+  const env = {};
+  assert.equal(await setupInstance(p, env, { home: '/bots/sales', registry, serviceTaken: async () => true }), 'sales');
+  assert.equal(env.ACPGRAM_INSTANCE, 'sales');
+  assert.equal(p.asked.length, 0);
+});
+
+test('setupInstance: тот же токен у другого экземпляра — предупреждение', async () => {
+  const registry = [{ name: 'main', home: '/bots/main', service: 's', tokenHash: tokenHash('1:same') }];
+  const lines = await captureConsole(() => setupInstance(askSeq('second'), { TELEGRAM_BOT_TOKEN: '1:same' }, { home: '/bots/b', registry, serviceTaken: async () => false }));
+  assert.ok(lines.includes(tc('setup.instanceTokenShared', { names: 'main' })));
+});
+
+test('serializeEnv: ACPGRAM_INSTANCE записывается с комментарием', () => {
+  const text = serializeEnv({ TELEGRAM_BOT_TOKEN: '1:a', ACPGRAM_INSTANCE: 'sales' }, { date: '2026-01-01', lang: 'ru' });
+  assert.match(text, /# Имя экземпляра.*\nACPGRAM_INSTANCE=sales\n/);
 });

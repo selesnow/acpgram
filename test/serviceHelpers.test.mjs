@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { setCliLang, tc } from '../src/cli-i18n.mjs';
-import { LOGON_FAILURE, applyNssmCommands, chooseWindowsAccount, fail, prepareWindowsInstall, startInstalledService, winPrecheck } from '../src/service.mjs';
+import { LOGON_FAILURE, applyNssmCommands, chooseWindowsAccount, fail, launchdPlist, nssmCommands, prepareWindowsInstall, startInstalledService, systemdUnit, winPrecheck } from '../src/service.mjs';
+import { instanceNames } from '../src/instance.mjs';
 
 setCliLang('ru');
 
@@ -308,4 +309,50 @@ test('service.mjs CLI: неизвестная команда печатает us
   const r = spawnSync(process.execPath, [SERVICE, 'bogus'], { encoding: 'utf8', timeout: 20_000, env: { ...process.env, ACPGRAM_LANG: 'ru' } });
   assert.equal(r.status, 1, `${r.stderr}\n${r.stdout}`);
   assert.ok(r.stdout.includes(tc('svc.usage')));
+});
+
+test('systemdUnit: ACPGRAM_HOME в окружении службы, пробелы, % и кириллица экранируются', () => {
+  const unit = systemdUnit({ node: '/usr/bin/node', main: '/opt/a/main.mjs', dir: '/srv/bots/sales', path: '/bin' });
+  assert.match(unit, /^Environment=ACPGRAM_HOME=\/srv\/bots\/sales$/m);
+  assert.match(unit, /^Environment=ACPGRAM_SERVICE=1$/m);
+  const odd = systemdUnit({ node: '/n', main: '/m', dir: '/srv/мои боты/50%', home: '/srv/мои боты/50%', path: '/bin' });
+  assert.match(odd, /^Environment="ACPGRAM_HOME=\/srv\/мои боты\/50%%"$/m);
+  assert.match(odd, /^WorkingDirectory=\/srv\/мои боты\/50%%$/m);
+});
+
+test('launchdPlist: ACPGRAM_HOME и метка экземпляра; по умолчанию прежняя метка', () => {
+  const names = instanceNames('sales');
+  const plist = launchdPlist({ node: '/n', main: '/m', dir: '/Users/u/bots & co', label: names.launchdLabel });
+  assert.match(plist, /<key>Label<\/key><string>io\.github\.acpgram\.sales<\/string>/);
+  assert.match(plist, /<key>ACPGRAM_HOME<\/key><string>\/Users\/u\/bots &amp; co<\/string>/);
+  assert.match(launchdPlist({ node: '/n', main: '/m', dir: '/d' }), /<key>Label<\/key><string>io\.github\.acpgram<\/string>/);
+});
+
+test('nssmCommands: ACPGRAM_HOME одним вызовом с ACPGRAM_SERVICE, DisplayName из экземпляра', () => {
+  const names = instanceNames('sales');
+  const dir = String.raw`C:\bots\мои боты\sales`;
+  const cmds = nssmCommands({ name: names.service, node: 'node', main: String.raw`C:\app\main.mjs`, dir, label: names.displayName });
+  const env = cmds.filter((c) => c[2] === 'AppEnvironmentExtra');
+  assert.equal(env.length, 1, 'AppEnvironmentExtra заменяет весь список — вызов один');
+  assert.deepEqual(env[0], ['set', 'acpgram-sales', 'AppEnvironmentExtra', 'ACPGRAM_SERVICE=1', `ACPGRAM_HOME=${dir}`]);
+  assert.deepEqual(cmds.find((c) => c[2] === 'DisplayName'), ['set', 'acpgram-sales', 'DisplayName', 'AcpGram (sales)']);
+  assert.deepEqual(cmds.find((c) => c[2] === 'AppDirectory'), ['set', 'acpgram-sales', 'AppDirectory', dir]);
+});
+
+test('nssmCommands: экземпляр по умолчанию — прежние имя и DisplayName', () => {
+  const cmds = nssmCommands({ node: 'node', main: 'm', dir: String.raw`C:\d` });
+  assert.deepEqual(cmds[0], ['install', 'acpgram', 'node']);
+  assert.deepEqual(cmds.find((c) => c[2] === 'DisplayName'), ['set', 'acpgram', 'DisplayName', 'AcpGram']);
+  assert.deepEqual(cmds.find((c) => c[2] === 'AppEnvironmentExtra'), ['set', 'acpgram', 'AppEnvironmentExtra', 'ACPGRAM_SERVICE=1', String.raw`ACPGRAM_HOME=C:\d`]);
+});
+
+test('applyNssmCommands: home и label доходят до генератора команд', () => {
+  let seen;
+  applyNssmCommands({
+    nssm: 'nssm', name: 's', node: 'n', account: null, dry: true, home: '/h', label: 'L',
+    commands: (p) => ((seen = p), []),
+  });
+  assert.equal(seen.home, '/h');
+  assert.equal(seen.dir, '/h');
+  assert.equal(seen.label, 'L');
 });

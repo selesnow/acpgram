@@ -9,6 +9,7 @@ import { normalizeQuickPrompts } from './quickPrompts.mjs';
 import { validTimezone } from '../schedule/cron.mjs';
 import { normalizeDomain } from '../profile.mjs';
 import { normalizeHygiene } from './hygiene.mjs';
+import { claimOwner, readOwner, releaseOwner, touchOwner } from './owner.mjs';
 
 export const APP_CONFIG_PATH = join('.acpgram', 'app.json');
 export const ENGINE_MODES = Object.freeze(['fixed', 'choice']);
@@ -288,8 +289,8 @@ export function loadAppConfig(projectDir, { engineIds }) {
 
 // ---------- текущее состояние ----------
 
-/** @type {{project: string|null, root: string|null, result: AppResult|null, loadedAt: number|null}} */
-const state = { project: null, root: null, result: null, loadedAt: null };
+/** @type {{project: string|null, root: string|null, result: AppResult|null, loadedAt: number|null, engineIds: string[]|null}} */
+const state = { project: null, root: null, result: null, loadedAt: null, engineIds: null };
 
 /**
  * Включает режим приложения для папки (или выключает при пустом значении) и сразу читает конфиг.
@@ -297,8 +298,19 @@ const state = { project: null, root: null, result: null, loadedAt: null };
  */
 export function initApp(projectDir, { engineIds }) {
   const dir = str(projectDir);
+  const previous = state.project;
   state.project = dir ? resolve(dir) : null;
+  state.engineIds = engineIds;
+  // проект сменился или приложение выключили — прежний замок отпускаем
+  if (previous && previous !== state.project) releaseAppOwner(previous);
   state.result = state.project ? loadAppConfig(state.project, { engineIds }) : null;
+  // конфиг в порядке, но проектом уже владеет другой экземпляр бота: приложение не готово (fail-closed)
+  if (state.project && state.result?.ok && owner) {
+    const c = claimOwner(state.project, owner);
+    if ('owner' in c) {
+      state.result = { ok: false, config: null, errors: [fail('project', 'ownedByOther', { instance: c.owner.instance ?? '—', home: c.owner.home })] };
+    }
+  }
   state.root = null;
   if (state.project) {
     try {
@@ -309,6 +321,42 @@ export function initApp(projectDir, { engineIds }) {
   }
   state.loadedAt = state.project ? Date.now() : null;
   return appStatus();
+}
+
+/** @type {{home: string, instance: string|null}|null} кто мы: папка данных и имя экземпляра; null — замок проекта не используется */
+let owner = null;
+
+/** Включает замок проекта приложения для этого экземпляра (бот вызывает при старте; в тестах не вызывается). */
+export function setAppOwner(/** @type {{home: string, instance: string|null}|null} */ identity) {
+  owner = identity;
+}
+
+/** Приложение не готово только потому, что проектом владеет другой экземпляр. */
+const waitingForOwner = () => {
+  const r = state.result;
+  return Boolean(r && r.ok === false && r.errors.length && r.errors.every((e) => e.code === 'ownedByOther'));
+};
+
+/**
+ * Heartbeat замка (бот вызывает раз в 5 минут). Заодно два перехода без участия администратора:
+ * - ждали чужой замок, а его владелец остановился или пропал — перепроверяем и забираем проект;
+ * - замок перехватил другой экземпляр (наш heartbeat долго не обновлялся, например сон машины) — перепроверяем и уходим
+ *   в «не готово», иначе на одном репозитории работали бы два стража.
+ * Конфиг при этом перечитывается — как кнопкой «Перечитать конфиг».
+ * @returns {boolean} замок наш и обновлён
+ */
+export function touchAppOwner(now = Date.now()) {
+  if (!owner || !state.project) return false;
+  if (touchOwner(state.project, { home: owner.home, now })) return true;
+  const holder = readOwner(state.project);
+  const lost = Boolean(state.result?.ok && holder);
+  if ((waitingForOwner() || lost) && state.engineIds) initApp(state.project, { engineIds: state.engineIds });
+  return false;
+}
+
+/** Освобождает замок проекта (остановка бота, смена проекта). */
+export function releaseAppOwner(project = state.project) {
+  return Boolean(owner && project && releaseOwner(project, owner.home));
 }
 
 /** Перечитывает конфиг без перезапуска бота (кнопка в /settings). */

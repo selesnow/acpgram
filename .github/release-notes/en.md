@@ -1,2 +1,4 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
 - [low] **Queue buttons fixed:** the “Message queued” notice now always loses its Run/Cancel buttons and gets its final status, even if the message is replaced, cancelled or sent while the notice is still being delivered.
+- [normal] **Several bots on one server:** give each bot its own name (`ACPGRAM_INSTANCE`) and service (`acpgram-<name>`), pick it with `--instance` / `--home`, and list all of them with `acpgram instances`. The setup wizard asks for the name when another bot is already installed.
+- [low] **Shared Telegram token:** if two bots use the same token, the administrator is told once instead of the bot silently failing; an application project can belong to one bot only.

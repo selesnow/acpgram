@@ -49,6 +49,11 @@ export const messages_settings = {
     ru: '⚙️ {key}\n\n{desc}\n\nСейчас: {now}\nПо умолчанию: {def}\n\nВступит в силу после перезапуска бота.',
     uk: '⚙️ {key}\n\n{desc}\n\nЗараз: {now}\nЗа замовчуванням: {def}\n\nДіятиме після перезапуску бота.',
   },
+  'cfg.instancesHint': {
+    en: 'ℹ️ This server runs {n} AcpGram instances. The limit applies to each instance separately, so the load adds up: with the same value everywhere that is up to {total} agents at once. Rule of thumb: one agent takes about 300–600 MB of RAM.',
+    ru: 'ℹ️ На этом сервере {n} экземпляров AcpGram. Лимит действует на каждый экземпляр отдельно, поэтому нагрузка складывается: при таком же значении везде это до {total} агентов одновременно. Ориентир: один агент занимает около 300–600 МБ ОЗУ.',
+    uk: 'ℹ️ На цьому сервері {n} екземплярів AcpGram. Ліміт діє на кожен екземпляр окремо, тому навантаження складається: за такого ж значення скрізь це до {total} агентів одночасно. Орієнтир: один агент займає близько 300–600 МБ ОЗУ.',
+  },
   'cfg.cardChanged': {
     en: 'Changed, not applied yet: the bot needs a restart.',
     ru: 'Изменено, но не применено: нужен перезапуск бота.',

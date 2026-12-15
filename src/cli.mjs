@@ -3,6 +3,8 @@
 //   acpgram [start]            запустить бота (первый запуск без .env — мастер настройки)
 //   acpgram setup              мастер настройки
 //   acpgram service <install|restart|stop|status|uninstall> [--name <имя>] [--dry-run] [--system]
+//   acpgram instances          экземпляры (несколько ботов на одном сервере) и их службы
+//   acpgram --home <папка> | --instance <имя> <команда>   выбрать экземпляр
 //   acpgram update             обновить до последнего релиза (повторный запуск установщика)
 //   acpgram version | help
 import { spawnSync } from 'node:child_process';
@@ -32,6 +34,8 @@ export function route(argv) {
     case 'service':
       if (!['install', 'restart', 'stop', 'uninstall', 'status'].includes(rest[0])) return { error: 'acpgram service install | restart | stop | status | uninstall' };
       return { run: 'service.mjs', args: rest };
+    case 'instances':
+      return { instances: true };
     case 'update':
       return { update: true };
     case 'version':
@@ -83,8 +87,18 @@ const isMain = () => {
 };
 
 if (isMain()) {
-  const r = route(process.argv.slice(2));
+  // --home / --instance выбирают экземпляр: папка данных попадает в окружение дочернего процесса (до импорта app.mjs)
+  let argv = process.argv.slice(2);
+  let childEnv = process.env;
+  let instanceError = null;
+  if (argv.some((a) => /^--(home|instance)(=|$)/.test(a))) {
+    const picked = (await import('./instanceCli.mjs')).instanceArgs(argv);
+    if (picked.error) instanceError = picked.error;
+    else ({ argv, env: childEnv } = picked);
+  }
+  const r = instanceError ? { error: instanceError } : route(argv);
   if (r.print) console.log(r.print);
+  else if (r.instances) console.log((await import('./instanceCli.mjs')).instancesReport());
   else if (r.error) {
     console.error(r.error);
     process.exitCode = 2;
@@ -95,7 +109,7 @@ if (isMain()) {
     const before = version();
     if (r.update) console.log(tc('cli.updating', { before }));
     const [cmd, args] = r.update ? updateCommand() : [process.execPath, [...NODE_FLAGS, fileURLToPath(new URL(`./${r.run}`, import.meta.url)), ...r.args]];
-    const env = r.update ? updateEnv() : process.env;
+    const env = r.update ? updateEnv(childEnv) : childEnv;
     let res = spawnSync(cmd, args, { stdio: 'inherit', env });
     // Защита Windows (правила ASR Защитника, антивирус) может запрещать node.exe запускать PowerShell — EPERM / EACCES.
     // Тогда — через cmd.exe: родителем PowerShell будет cmd.exe, а не node.exe. (Новый acpgram.cmd вообще обновляет

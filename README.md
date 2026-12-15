@@ -189,6 +189,36 @@ In the container the agent sees only the mounted projects folder (`PROJECTS_DIR`
 - Volumes: `bot-data` (also holds Qwen Code settings and sessions in `homes/<id>/.qwen`, Grok sessions and memory in `homes/<id>/.grok`, and Copilot sessions and settings in `homes/<id>/.copilot`), `gemini-home`, `claude-home`, `codex-home`, `opencode-home` survive container re-creation; `docker compose down -v` removes them. Grok runs with `GROK_DISABLE_AUTOUPDATER=1` and Copilot with `COPILOT_AUTO_UPDATE=false` in Docker.
 - An engine that starts but is not authenticated is shown as "login needed" in `/engine`.
 
+### Several bots on one server
+
+You need this when one server hosts several applications (application mode: "one installation — one application") or a working and a test bot. An **instance** is one bot: its own Telegram token, its own data folder (`.env`, `data/`: database, outbox, logs, personal sign-ins) and its own service. The code can be installed once (npm `-g` or a single clone): instances differ only by the data folder.
+
+```bash
+acpgram --home C:\bots\sales setup                 # the wizard asks for an instance name (sales) and writes ACPGRAM_INSTANCE to .env
+acpgram --instance sales service install            # service acpgram-sales, display name "AcpGram (sales)"
+acpgram --instance sales service restart | stop | status | uninstall
+acpgram instances                                   # all instances, their folders, services and state
+```
+
+- **Instance name** — `ACPGRAM_INSTANCE` in `.env` (a–z, 0–9, hyphen, up to 32 characters). The names are derived from it: service `acpgram-<name>` (nssm, systemd), launchd label `io.github.acpgram.<name>`, display name `AcpGram (<name>)`. Without a name it is the default instance: everything as before (`acpgram`). The wizard asks for the name by itself when the registry already holds another instance or the `acpgram` service is taken.
+- **Choosing an instance on the command line.** `--home <folder>` selects by data folder, `--instance <name>` by the registry (the unnamed bot is `--instance default`); the flag can go anywhere in the command, both at once are rejected. The service knows its own folder (`ACPGRAM_HOME` is stored in its environment), so the working directory does not matter.
+- **Registry** — `~/.acpgram/instances.json` (name, folder, service, a short token hash; the tokens themselves are never stored). `acpgram setup` and `acpgram service install` write it; it is shared by an OS account: a service running as LocalSystem sees its own registry, not yours.
+- **Isolated:** `.env`, the database, outbox, logs, personal sign-ins (`auth: personal`) in `data/homes/<id>`, the git guard quarantine, the API key proxy (random port, loopback only).
+- **Shared on purpose:** the shared engine sign-in in the OS account home folder (`~/.claude`, `~/.codex`, `~/.gemini`, `auth: shared`) and engine caches. If applications need different accounts, use personal sign-in or separate OS accounts for the services.
+- **One token — one bot.** Two instances with the same Telegram token cannot work: each gets `409 Conflict` on `getUpdates`. The bot logs it and tells the administrator once, retries with pauses of 30 → 60 → 120 → 300 s, and `acpgram instances` and the wizard warn about shared tokens in advance.
+- **One `APP_PROJECT` — one bot.** An application project is held by a lock `<project>/.git/acpgram-owner.json` (data folder, pid and time, refreshed every 5 minutes). While another live instance owns the project, the application is not ready (app users are not admitted, the administrator sees the reason); once the owner stops, press "Reload config". The lock only works when the project has a `.git` folder.
+- **Limits.** `MAX_AGENTS` and the other limits apply **per instance**, the server load is their sum. Rule of thumb: one agent takes 300–600 MB of RAM (Node engines); leave about 2 GB for the system and the bots.
+
+| Server RAM | Total `MAX_AGENTS` across all instances |
+|---|---|
+| 4 GB | 3–6 |
+| 8 GB | 10–20 |
+| 16 GB | 23–45 |
+| 32 GB | 50–100 |
+
+  With several instances, `/settings` → "Limits" shows a reminder under `MAX_AGENTS` that the limits add up.
+- **Docker** is an alternative: a separate container (and data volume) per instance, each with its own `.env`.
+
 ## Bot commands
 
 | Command | Who | What |
@@ -512,6 +542,7 @@ Application status, config reload and turning the mode off are under `/settings`
 | `TELEGRAM_BOT_TOKEN` | yes | bot token |
 | `ALLOWED_USER_ID` | yes | Telegram ID of the main admin |
 | `PROJECTS_ROOT` | no | projects root: projects can be chosen only inside it (team server). Without it any folder on the machine can be chosen, the home folder by default (personal install) |
+| `ACPGRAM_INSTANCE` | no | instance name for several bots on one server (a–z, 0–9, hyphen, up to 32): service `acpgram-<name>`. Without it — the default instance. See "Several bots on one server" |
 | `AGENT_SANDBOX` | no | `bwrap` — agent sandbox (Linux only, needs the `bubblewrap` package): a teammate's agent sees only their projects folder, their files and their own home folder. See "Agent sandbox" |
 | `ADMIN_SANDBOX` | no | `1` — sandbox the administrator too in folders inside `PROJECTS_ROOT` (only with `AGENT_SANDBOX=bwrap`; off by default) |
 | `SECRET_MASK` | no | `all` — hide secret values (`.env`, `.Renviron`, secret-looking environment variables) in agent answers not only for app users but also for developers and the administrator. Off by default |

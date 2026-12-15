@@ -140,3 +140,16 @@ test('маркер перезапуска собирает изменённые 
   assert.ok(marker.keys.includes('MAX_AGENTS'));
   assert.equal(finishRestartWatch({ dataDir: DATA_DIR }), null);
 });
+
+test('карточка MAX_AGENTS: при нескольких экземплярах — подсказка, что лимиты складываются; иначе без неё', () => {
+  writeFileSync(ENV_PATH, ORIGINAL);
+  const s = settingByKey('MAX_AGENTS');
+  const one = ui.cardView(s, 'ru', { instances: 1 });
+  assert.doesNotMatch(one.text, /экземпляров AcpGram/);
+  const three = ui.cardView(s, 'ru', { instances: 3 });
+  assert.match(three.text, /На этом сервере 3 экземпляров AcpGram/);
+  assert.match(three.text, /до 6 агентов одновременно/);
+  assert.match(three.text, /300–600 МБ/);
+  // другие настройки подсказку не получают
+  assert.doesNotMatch(ui.cardView(settingByKey('IDLE_MINUTES'), 'ru', { instances: 3 }).text, /экземпляров AcpGram/);
+});

@@ -1,6 +1,16 @@
 // @ts-check
 // Домен словаря: ошибки, предупреждения, состояние
 export const messages_errors = {
+  'bot.webhookConflict': {
+    en: '⚠️ A webhook is set for this bot token (409 Conflict), so the bot cannot receive messages by polling. If no other service needs this webhook, run `acpgram setup` again (it removes the webhook) or call deleteWebhook in the Bot API; the bot retries on its own.',
+    ru: '⚠️ Для этого токена бота включён webhook (409 Conflict), поэтому бот не может получать сообщения опросом. Если webhook не нужен другому сервису, снова запустите `acpgram setup` (он удалит webhook) или вызовите deleteWebhook в Bot API; бот повторяет попытки сам.',
+    uk: '⚠️ Для цього токена бота ввімкнено webhook (409 Conflict), тому бот не може отримувати повідомлення опитуванням. Якщо webhook не потрібен іншому сервісу, знову запустіть `acpgram setup` (він видалить webhook) або викличте deleteWebhook у Bot API; бот повторює спроби сам.',
+  },
+  'bot.tokenConflict': {
+    en: '⚠️ This bot token is already being polled by another process (409 Conflict), so the bot cannot receive messages. Most likely a second AcpGram instance uses the same token. Give each bot its own token from @BotFather or stop the other process; the bot retries on its own.',
+    ru: '⚠️ Этот токен бота уже опрашивает другой процесс (409 Conflict), поэтому бот не получает сообщения. Скорее всего, тот же токен задан во втором экземпляре AcpGram. Выдайте каждому боту свой токен у @BotFather или остановите другой процесс; бот повторяет попытки сам.',
+    uk: '⚠️ Цей токен бота вже опитує інший процес (409 Conflict), тому бот не отримує повідомлень. Найімовірніше, той самий токен задано в другому екземплярі AcpGram. Видайте кожному боту свій токен у @BotFather або зупиніть інший процес; бот повторює спроби сам.',
+  },
   // ---- ошибки нижнего слоя (i18nError): процесс агента и запросы к Telegram ----
   'err.agentSpawn': { en: 'could not start {command}: {msg}', ru: 'не удалось запустить {command}: {msg}', uk: 'не вдалося запустити {command}: {msg}' },
   'err.agentExit': { en: '{engine} exited (code {code})', ru: '{engine} завершился (код {code})', uk: '{engine} завершився (код {code})' },

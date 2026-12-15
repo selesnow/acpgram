@@ -46,8 +46,9 @@ import { nearCommand, quoteOf, unsupportedKind } from './incoming.mjs';
 import { onWidgetQuery } from './widgetsUi.mjs';
 import { DOCS_URL, docsMenuButton, helpMarkup, removeReplyKeyboard, replyCommandOf, replyKeyboard, startView } from './ui.mjs';
 import { fmtDate } from './uiActions.mjs';
-import { positiveEnv } from './app.mjs';
+import { HOME_DIR, INSTANCE, positiveEnv } from './app.mjs';
 import { createQueue } from './queue.mjs';
+import { conflictKind, createConflictTracker, isConflict } from './pollConflict.mjs';
 import { directorySize, fitsUpload, freeBytes } from './quota.mjs';
 import { forceStopAfter } from './forceStop.mjs';
 import { looksLikeSecret } from './pending.mjs';
@@ -58,7 +59,7 @@ import { guardStatus } from './appGuard.mjs';
 import { audit } from './appAudit.mjs';
 import { denialText, limitDenial } from './appLimits.mjs';
 import { configureBotRouting, handleUpdate, setupCommands, sweepUpdateLimits } from './botRouting.mjs';
-import { initApp } from './app/config.mjs';
+import { appStatus, initApp, releaseAppOwner, setAppOwner, touchAppOwner } from './app/config.mjs';
 import { errorPlain } from './app/errorText.mjs';
 import { appStartOf, commandAllowed, commandAllowOf } from './appMask.mjs';
 
@@ -336,6 +337,17 @@ async function main() {
       : `⚠️ PROJECTS_ROOT не задан: проектом может быть любая папка на машине, по умолчанию домашняя (${HOME})`,
   );
   // режим приложения: включается только заданным APP_PROJECT; без него бот работает как раньше
+  // замок проекта: два экземпляра на одном APP_PROJECT дали бы двух git-стражей, откатывающих записи друг друга
+  setAppOwner({ home: HOME_DIR, instance: INSTANCE });
+  setInterval(() => {
+    // heartbeat может сам забрать освободившийся проект или уйти в «не готово», если замок перехватили, — сообщаем об этом
+    const was = appStatus().ready;
+    touchAppOwner();
+    const now = appStatus();
+    if (now.ready === was) return;
+    log(now.ready ? `замок проекта приложения получен — режим приложения снова доступен: ${now.project}` : `⚠️ проектом приложения завладел другой экземпляр — пользователи приложения не допускаются: ${now.errors.map(errorPlain).join('; ')}`);
+    if (!now.ready) maybeNotifyApp();
+  }, 5 * 60_000).unref();
   const app = initApp(process.env.APP_PROJECT, { engineIds: Object.keys(ENGINES) });
   if (app.enabled) log(app.ready ? `режим приложения: ${app.project}` : `⚠️ режим приложения включён (${app.project}), но .acpgram/app.json не прошёл проверку — пользователи приложения не допускаются: ${app.errors.map(errorPlain).join('; ')}`);
   if (USER_WORKSPACES) log('личные пространства включены по умолчанию: сотрудник без своей настройки работает в папке <корень>/<Telegram ID>, администратор видит весь корень');
@@ -373,8 +385,27 @@ async function main() {
     (g) => g && log(g.ok ? 'git-страж проекта приложения: активен' : `⚠️ git-страж проекта приложения выключен: ${g.reason}`),
     (e) => log('git-страж:', e.message),
   );
+  // 409 Conflict: тот же токен опрашивает другой процесс (второй экземпляр, забытый тестовый запуск) — не падаем и не молчим
+  const conflict = createConflictTracker();
+  const onConflict = (e) => {
+    const c = conflict.onConflict();
+    const webhook = conflictKind(e) === 'webhook';
+    if (c.log) log(`⚠️ ${webhook ? 'у токена бота включён webhook — getUpdates недоступен' : 'токен бота уже используется другим процессом'} (409 Conflict): ${e.message}. Повтор через ${c.waitMs / 1000} с`);
+    if (c.notify) say(ADMIN_ID, t(webhook ? 'bot.webhookConflict' : 'bot.tokenConflict', langOf(ADMIN_ID)));
+    return c.waitMs;
+  };
   // пропускаем накопившиеся до запуска обновления
-  const old = await tg('getUpdates', { offset: -1, timeout: 0 });
+  let old;
+  for (;;) {
+    try {
+      old = await tg('getUpdates', { offset: -1, timeout: 0 });
+      conflict.onSuccess();
+      break;
+    } catch (e) {
+      if (!isConflict(e)) throw e;
+      await new Promise((r) => setTimeout(r, onConflict(e)));
+    }
+  }
   let offset = old.length ? old[old.length - 1].update_id + 1 : 0;
   startIdleReaper();
   // принятые и исходящие файлы хранятся FILES_KEEP_DAYS дней: чистим при старте и раз в сутки
@@ -438,10 +469,15 @@ async function main() {
       // длинный опрос 30 с + запас: если соединение тихо оборвалось, через 45 с переподключаемся (а не через ~5 минут)
       updates = await tg('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'callback_query', 'stopped_message_generation', 'widget_query'] }, { timeoutMs: 45_000 });
     } catch (e) {
+      if (isConflict(e)) {
+        await new Promise((r) => setTimeout(r, onConflict(e)));
+        continue;
+      }
       log('getUpdates:', e.message);
       await new Promise((r) => setTimeout(r, 3000));
       continue;
     }
+    conflict.onSuccess();
     for (const u of updates) {
       offset = u.update_id + 1;
       // запросы разных пользователей не блокируют друг друга
@@ -459,6 +495,7 @@ function shutdown() {
   if (stopping) return;
   stopping = true;
   setSyncKill();
+  releaseAppOwner();
   scheduler.shutdown();
   shutdownAll('shutdown');
   killProbes();

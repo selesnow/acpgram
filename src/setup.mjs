@@ -3,16 +3,18 @@
 // .env → база → тестовое сообщение администратору → по желанию регистрация службы.
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
-import { APP, DATA_DIR, ENV_PATH, HOME_DIR } from './app.mjs';
+import { APP, DATA_DIR, ENV_PATH, HOME_DIR, resolveHomeDir } from './app.mjs';
 import { getCliLang, tc } from './cli-i18n.mjs';
 import { protectWindowsPath } from './protect.mjs';
 import { ENGINES, checkEngines } from './engines.mjs';
 import { prompter } from './prompt.mjs';
 import { findOnPath } from './winsvc.mjs';
+import { instanceNames, normalizeInstance, suggestInstance } from './instance.mjs';
+import { checkConflicts, homeKey, readRegistry, tokenHash, upsertInstance } from './instances.mjs';
 
 export { opencodeKeysToAsk } from './engines/helpers/opencode.mjs';
 
@@ -42,6 +44,7 @@ export function envValue(v) {
 const LAYOUT = [
   ['TELEGRAM_BOT_TOKEN', 'env.c.token'],
   ['ALLOWED_USER_ID', 'env.c.admin'],
+  ['ACPGRAM_INSTANCE', 'env.c.instance'],
   ['PROJECTS_ROOT', 'env.c.root'],
   ['USER_WORKSPACES', 'env.c.workspaces'],
   ['AGENT_SANDBOX', 'env.c.sandbox'],
@@ -305,6 +308,85 @@ export async function setupBotSettings(p, env, me) {
   }
 }
 
+/**
+ * Папка данных — та, что была бы без ACPGRAM_HOME (папка установки или ~/.acpgram). Служба «acpgram», поставленная до
+ * появления экземпляров, работает именно с ней: для такой папки служба — своя, а не чужая.
+ */
+const isDefaultHome = (home = HOME_DIR) => homeKey(home) === homeKey(resolveHomeDir({ ...process.env, ACPGRAM_HOME: '' }));
+
+/** Занято ли имя службы экземпляра по умолчанию («acpgram») — служба другой установки. */
+async function defaultServiceTaken() {
+  const { serviceStateOf } = await import('./instanceCli.mjs');
+  const state = serviceStateOf({ name: null, service: instanceNames(null).service });
+  return state === 'running' || state === 'stopped';
+}
+
+/**
+ * Имя экземпляра для нескольких ботов на одном сервере. Первый экземпляр (в реестре никого, служба acpgram свободна)
+ * имя не получает — всё как раньше. Если в реестре есть другие экземпляры или служба acpgram уже занята, спрашиваем имя
+ * (по умолчанию — из имени папки данных) и проверяем его на конфликты. Записывает ACPGRAM_INSTANCE в env.
+ * @returns {Promise<string|null>} имя экземпляра или null — экземпляр по умолчанию
+ */
+export async function setupInstance(p, env, { home = HOME_DIR, registry = readRegistry(), serviceTaken = defaultServiceTaken, defaultHome = isDefaultHome(home) } = {}) {
+  const key = homeKey(home);
+  const own = registry.find((e) => homeKey(e.home) === key);
+  const others = registry.filter((e) => homeKey(e.home) !== key);
+  let name = null;
+  try {
+    name = normalizeInstance(env.ACPGRAM_INSTANCE);
+  } catch {
+    /* неверное имя в .env — спросим заново */
+  }
+  const hash = tokenHash(env.TELEGRAM_BOT_TOKEN);
+  const conflict = (n) => checkConflicts({ name: n, home, registry, tokenHash: hash });
+  if (name == null && own) name = own.name ?? null;
+  const taken = name != null && !conflict(name).ok;
+  // служба «acpgram» мешает только чужой папке: установка, обновлённая с версии без экземпляров (её ещё нет в реестре),
+  // при повторном setup не должна получить имя и вторую службу с тем же токеном
+  const needAsk = taken || (name == null && !own && (others.length > 0 || (!defaultHome && (await serviceTaken()))));
+  if (needAsk) {
+    console.log(tc('setup.instanceNote'));
+    const used = new Set(others.map((e) => e.name));
+    const suggested = suggestInstance(basename(resolve(home)));
+    for (;;) {
+      const def = suggested && !used.has(suggested) ? suggested : undefined;
+      const answer = await p.ask(tc('setup.instanceAsk'), def);
+      let picked;
+      try {
+        picked = normalizeInstance(answer || def);
+      } catch {
+        warn(tc('setup.instanceBad'));
+        continue;
+      }
+      if (!picked) {
+        warn(tc('setup.instanceBad'));
+        continue;
+      }
+      const c = conflict(picked);
+      if (!c.ok) {
+        warn(tc(c.key, { name: picked, home: c.other?.home ?? '' }));
+        continue;
+      }
+      name = picked;
+      break;
+    }
+  }
+  if (name) env.ACPGRAM_INSTANCE = name;
+  else delete env.ACPGRAM_INSTANCE;
+  const shared = conflict(name).warn;
+  if (shared.length) warn(tc('setup.instanceTokenShared', { names: shared.map((w) => w.other.name ?? tc('inst.default')).join(', ') }));
+  return name;
+}
+
+/** После записи .env: экземпляр попадает в реестр (имя, папка, служба, хеш токена). Ошибка реестра мастер не прерывает. */
+export function registerSetupInstance(env, name, { home = HOME_DIR } = {}) {
+  try {
+    upsertInstance({ name, home, service: instanceNames(name).service, tokenHash: tokenHash(env.TELEGRAM_BOT_TOKEN) });
+  } catch (e) {
+    warn(tc('setup.registryFail', { msg: e.message }));
+  }
+}
+
 export async function setupAdmin(p, env, me) {
   // 2. администратор
   step(2, tc('setup.s2'));
@@ -504,12 +586,13 @@ export async function sendTestMessage(env, adminId) {
   }
 }
 
-export async function startSetupService(p, fromStart, install = null) {
+export async function startSetupService(p, fromStart, install = null, instance = null) {
   // 7. служба
   step(7, tc('setup.s7'));
+  console.log(tc('setup.instanceSummary', { service: instanceNames(instance).service, home: HOME_DIR, log: join(HOME_DIR, 'data', 'service.log') }));
   if (await p.yes(tc('setup.serviceAsk'), !fromStart)) {
     const runInstall = install ?? (await import('./service.mjs')).installService;
-    const r = await runInstall({ prompt: p });
+    const r = await runInstall({ prompt: p, instance, home: HOME_DIR });
     if (r.ok) return { ok: true, service: true };
     warn(r.installed ? tc('setup.serviceStartFail') : tc('setup.serviceFail'));
   } else console.log(tc('setup.manual'));
@@ -529,14 +612,16 @@ export async function runSetup({ fromStart = false } = {}) {
 
     await migrateLegacySetup(p, env);
     const me = await setupToken(p, env);
+    const instance = await setupInstance(p, env);
     await setupBotSettings(p, env, me);
     const adminId = await setupAdmin(p, env, me);
     await setupRoot(p, env);
     const available = await setupEngines(p, env);
     await setupApiKeys(p, env, available);
     if (!(await saveEnvAndDb(env))) return { ok: false, service: false };
+    registerSetupInstance(env, instance);
     await sendTestMessage(env, adminId);
-    return await startSetupService(p, fromStart);
+    return await startSetupService(p, fromStart, null, instance);
   } finally {
     p.close();
   }

@@ -25,6 +25,11 @@ export const cliMessages_setup = {
   },
   'env.c.token': { en: 'Bot token from @BotFather (a secret: do not publish or commit the file)', ru: 'Токен бота от @BotFather (секрет: файл не публикуйте и не коммитьте)', uk: 'Токен бота від @BotFather (секрет: файл не публікуйте і не комітьте)' },
   'env.c.admin': { en: 'Telegram ID of the main administrator', ru: 'Telegram ID главного администратора', uk: 'Telegram ID головного адміністратора' },
+  'env.c.instance': {
+    en: 'Instance name: several bots on one server (service acpgram-<name>); not needed for the only bot',
+    ru: 'Имя экземпляра: несколько ботов на одном сервере (служба acpgram-<имя>); для единственного бота не нужно',
+    uk: 'Ім’я екземпляра: кілька ботів на одному сервері (служба acpgram-<ім’я>); для єдиного бота не потрібне',
+  },
   'env.c.root': {
     en: 'Projects root (optional): without it any folder can be a project, the home folder by default',
     ru: 'Корень проектов (необязательно): без него проектом может быть любая папка, по умолчанию домашняя',
@@ -332,6 +337,36 @@ export const cliMessages_setup = {
     en: 'the test message was not sent: {msg} (message the bot /start and check the ID)',
     ru: 'тестовое сообщение не отправлено: {msg} (напишите боту /start и проверьте ID)',
     uk: 'тестове повідомлення не надіслано: {msg} (напишіть боту /start і перевірте ID)',
+  },
+  'setup.instanceNote': {
+    en: '  This server already has another AcpGram bot (or its service). Give this one a name: it sets the service name (acpgram-<name>); each bot keeps its own data folder and its own Telegram token.',
+    ru: '  На этом сервере уже есть другой бот AcpGram (или его служба). Дайте этому имя: оно задаёт имя службы (acpgram-<имя>); у каждого бота своя папка данных и свой токен Telegram.',
+    uk: '  На цьому сервері вже є інший бот AcpGram (або його служба). Дайте цьому ім’я: воно задає ім’я служби (acpgram-<ім’я>); у кожного бота своя тека даних і свій токен Telegram.',
+  },
+  'setup.instanceAsk': {
+    en: '  Instance name (a-z, 0-9, hyphen, up to 32)',
+    ru: '  Имя экземпляра (a-z, 0-9, дефис, до 32 символов)',
+    uk: '  Ім’я екземпляра (a-z, 0-9, дефіс, до 32 символів)',
+  },
+  'setup.instanceBad': {
+    en: 'The name may contain only a-z, 0-9 and hyphen (not at the start or end), up to 32 characters.',
+    ru: 'Имя может состоять только из a-z, 0-9 и дефиса (не в начале и не в конце), до 32 символов.',
+    uk: 'Ім’я може складатися лише з a-z, 0-9 і дефіса (не на початку й не в кінці), до 32 символів.',
+  },
+  'setup.instanceTokenShared': {
+    en: 'The same Telegram token is already used by {names}: only one of them can poll updates (409 Conflict). Use a separate token (@BotFather) for each bot.',
+    ru: 'Этот же токен Telegram уже используется у {names}: получать обновления может только один (409 Conflict). Выдайте каждому боту отдельный токен (@BotFather).',
+    uk: 'Цей самий токен Telegram уже використовується в {names}: отримувати оновлення може лише один (409 Conflict). Видайте кожному боту окремий токен (@BotFather).',
+  },
+  'setup.instanceSummary': {
+    en: '  Service: {service}\n  Data: {home}\n  Log: {log}',
+    ru: '  Служба: {service}\n  Данные: {home}\n  Лог: {log}',
+    uk: '  Служба: {service}\n  Дані: {home}\n  Лог: {log}',
+  },
+  'setup.registryFail': {
+    en: 'Could not update the instance list (instances.json): {msg}',
+    ru: 'Не удалось обновить список экземпляров (instances.json): {msg}',
+    uk: 'Не вдалося оновити список екземплярів (instances.json): {msg}',
   },
   'setup.s7': { en: 'Launch', ru: 'Запуск', uk: 'Запуск' },
   'setup.serviceAsk': {

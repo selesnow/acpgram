@@ -146,6 +146,7 @@ writeFileSync(process.env.FAKE_OUT, JSON.stringify({ result, calls: globalThis._
       ...process.env,
       PATH: '',
       ACPGRAM_HOME: home,
+      ACPGRAM_REGISTRY: join(tmp, 'instances.json'),
       ACPGRAM_LANG: 'ru',
       FAKE_TMP: tmp,
       PROJECTS_ROOT: '',
@@ -347,9 +348,15 @@ test('runSetup: порядок шагов, сохранение .env, тесто
 result.setup = await S.runSetup({});
 result.envFile = existsSync(process.env.ACPGRAM_HOME + '/.env') ? readFileSync(process.env.ACPGRAM_HOME + '/.env', 'utf8') : '';
 result.db = existsSync(process.env.ACPGRAM_HOME + '/data/bot.db');
+result.registry = existsSync(process.env.ACPGRAM_REGISTRY) ? readFileSync(process.env.ACPGRAM_REGISTRY, 'utf8') : '';
 `);
   assert.deepEqual(result.setup, { ok: true, service: false }, stdout);
   assert.equal(result.db, true);
+  const registry = JSON.parse(result.registry).instances;
+  assert.equal(registry.length, 1, 'экземпляр зарегистрирован');
+  assert.equal(registry[0].name, null);
+  assert.equal(registry[0].service, 'acpgram');
+  assert.ok(!result.registry.includes('SECRET'), 'токена в реестре нет');
   assert.match(result.envFile, /TELEGRAM_BOT_TOKEN=123:SECRET/);
   assert.match(result.envFile, /ALLOWED_USER_ID=42/);
   assert.ok(result.envFile.toLowerCase().includes(('PROJECTS_ROOT=' + h.root).toLowerCase()), result.envFile);
