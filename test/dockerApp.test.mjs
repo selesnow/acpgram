@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-const compose = readFileSync(new URL('../docker/app/docker-compose.yml', import.meta.url), 'utf8');
+const compose = readFileSync(new URL('../docker/app/docker-compose.yml', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
 
 test('docker/app: проект на чтение, запись — только папка writable, данные бота отдельным томом', () => {
   assert.match(compose, /^services:\n {2}acpgram:/m);
