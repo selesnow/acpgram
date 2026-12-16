@@ -18,7 +18,7 @@ const DEV_DEFAULTS = Object.freeze({ maxPerUser: 5, minIntervalMinutes: 60, catc
  * ok: true — можно (с лимитами); ok: false, reason: off (расписание выключено) | inactive (нет доступа) | appDown (приложение не готово).
  * @param {number} userId
  * tz — личный пояс из /profile, иначе пояс приложения или сервера; personal: true — пояс личный.
- * @returns {{ok: true, kind: 'app'|'dev', tz: string, personal: boolean, maxPerUser: number, minIntervalMinutes: number, catchUpHours: number}|{ok: false, reason: 'off'|'inactive'|'appDown'}}
+ * @returns {{ok: true, kind: 'app'|'dev', tz: string, personal: boolean, maxPerUser: number, minIntervalMinutes: number, catchUpHours: number, pinScripts: boolean}|{ok: false, reason: 'off'|'inactive'|'appDown'}}
  */
 export function scheduleAccess(userId, env = process.env) {
   const isAdmin = userId === ADMIN_ID;
@@ -28,12 +28,12 @@ export function scheduleAccess(userId, env = process.env) {
     const c = appConfig();
     if (!appReady() || !c) return { ok: false, reason: 'appDown' };
     if (!c.schedule.enabled) return { ok: false, reason: 'off' };
-    const { maxPerUser, minIntervalMinutes, catchUpHours, timezone } = c.schedule;
+    const { maxPerUser, minIntervalMinutes, catchUpHours, timezone, pinScripts } = c.schedule;
     const own = personalTz(userId);
-    return { ok: true, kind: 'app', tz: own || timezone || serverTimezone(), personal: Boolean(own), maxPerUser, minIntervalMinutes, catchUpHours };
+    return { ok: true, kind: 'app', tz: own || timezone || serverTimezone(), personal: Boolean(own), maxPerUser, minIntervalMinutes, catchUpHours, pinScripts };
   }
   const mode = scheduleUsersMode(env);
   if (mode === 'off' || (mode === 'admin' && !isAdmin)) return { ok: false, reason: 'off' };
   const own = personalTz(userId);
-  return { ok: true, kind: 'dev', tz: own || serverTimezone(), personal: Boolean(own), ...DEV_DEFAULTS };
+  return { ok: true, kind: 'dev', tz: own || serverTimezone(), personal: Boolean(own), ...DEV_DEFAULTS, pinScripts: String(env.SCHEDULE_PIN ?? '').trim() === '1' };
 }

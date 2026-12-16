@@ -35,6 +35,14 @@ const iso = (/** @type {number} */ ms) => new Date(ms).toISOString();
  * @property {() => number} concurrency
  * @property {() => number} dailyMax
  * @property {(...a: any[]) => void} log
+ * Закреплённые скрипты (этап 5B), все необязательны — без них подписки работают только через агента:
+ * @property {(scheduleId: number) => any} [pinOf] закреплённый скрипт подписки или null
+ * @property {(pin: any) => {ok: boolean, reason?: string}} [verifyPin] копия на месте и хеш совпал
+ * @property {(s: any, pin: any, o: {st: any, manual: boolean}) => Promise<{status: 'ok'|'error', requestId?: number|null, error?: string}>} [runPinned]
+ * @property {(s: any, pin: any, error: string) => {unpinned: boolean}} [notePinFailure] сбой скрипта: счётчик подряд, открепление
+ * @property {(s: any, pin: any) => void} [notePinSuccess]
+ * @property {(s: any, pin: any) => void} [notePinTamper] копия скрипта изменена: открепить, журнал, администратору
+ * @property {(s: any, st: any, header: any) => void} [offerPin] кнопка «Закрепить» на заголовке удачного запуска
  */
 
 /** Куда писать пользователю: в тему подписки или в общий чат. */
@@ -93,7 +101,7 @@ export function createScheduler(d) {
    * Один запуск подписки. manual — «Запустить сейчас»: срок по cron не трогается, повторов и пауз нет.
    * Возвращает {status}: ok | error | skipped | limit | busy | claimed | running | deleted | paused | deferred.
    */
-  async function runSchedule(/** @type {any} */ s, { manual = false } = {}) {
+  async function runSchedule(/** @type {any} */ s, { manual = false, scriptOnly = false } = {}) {
     if (running.has(s.id)) return { status: 'running' };
     const now = d.now();
     const due = manual ? iso(now) : s.next_run_at;
@@ -105,13 +113,13 @@ export function createScheduler(d) {
     const entry = { runId: /** @type {number|null} */ (null) };
     running.set(s.id, entry);
     try {
-      return await execute(s, due, manual, entry);
+      return await execute(s, due, manual, entry, scriptOnly);
     } finally {
       running.delete(s.id);
     }
   }
 
-  async function execute(/** @type {any} */ s, /** @type {string} */ due, /** @type {boolean} */ manual, /** @type {{runId: number|null}} */ entry) {
+  async function execute(/** @type {any} */ s, /** @type {string} */ due, /** @type {boolean} */ manual, /** @type {{runId: number|null}} */ entry, scriptOnly = false) {
     const now = d.now();
     const l = lang(s);
 
@@ -145,6 +153,18 @@ export function createScheduler(d) {
       record(s, due, 'limit', denial.key);
       d.say(targetOf(s), d.t('sch.limitSkipped', l, { title: s.title, text: d.denialText(denial, l, now) }));
       return { status: 'limit' };
+    }
+
+    // закреплённый скрипт (5B): подписка выполняется без модели; сбой или несовпадение хеша — этот же запуск делает агент
+    let prompt = s.prompt;
+    const pin = d.pinOf?.(s.id) ?? null;
+    if (scriptOnly && !pin) return { status: 'nopin' };
+    if (pin && d.runPinned && d.verifyPin) {
+      const pinned = await runPinnedStep(s, pin, due, manual, entry, scriptOnly);
+      if (pinned.done) return pinned.result;
+      prompt = `${s.prompt}
+
+[AcpGram] The pinned script failed: ${pinned.error}. Do the task yourself.`;
     }
 
     const st = d.getState(s.user_id, s.chat_id, s.topic_id);
@@ -185,8 +205,10 @@ export function createScheduler(d) {
     // пока отправляется заголовок, тема считается занятой: сообщение пользователя в эти мгновения встанет в очередь
     // и уйдёт после запуска, а не начнёт второй ход в том же диалоге (runTurn сам выставляет busy синхронно)
     st.busy = true;
+    /** @type {any} */
+    let header = null;
     try {
-      await d.sendHeader(st, d.t('sch.runHeader', l, { title: s.title, at: formatLocal(Date.parse(due), s.tz) }));
+      header = await d.sendHeader(st, d.t('sch.runHeader', l, { title: s.title, at: formatLocal(Date.parse(due), s.tz) }));
     } catch (e) {
       st.busy = false;
       if (shared) st.resumeId = keepSession;
@@ -208,7 +230,7 @@ export function createScheduler(d) {
     // между снятием busy и runTurn нет await: runTurn выставляет busy синхронно, до первого ожидания
     st.busy = false;
     try {
-      await d.runTurn(st, s.prompt, { scheduled: { onDone: (/** @type {any} */ r) => (result = r) } });
+      await d.runTurn(st, prompt, { scheduled: { onDone: (/** @type {any} */ r) => (result = r) } });
     } catch (e) {
       result = { stopReason: 'error', error: e?.message ?? String(e) };
     } finally {
@@ -219,7 +241,63 @@ export function createScheduler(d) {
       }
     }
     if (stopped) return { status: 'error' }; // бот останавливается: запись о запуске внесёт shutdown()
-    return finish(s, entry.runId, result, manual);
+    const out = finish(s, entry.runId, result, manual);
+    if (out.status === 'ok' && header && !d.pinOf?.(s.id)) d.offerPin?.(s, st, header);
+    return out;
+  }
+
+  /**
+   * Запуск закреплённого скрипта. done — запуск завершён (успех, либо «только скрипт» с ошибкой), иначе подписку выполнит агент,
+   * error — что сказать ему о сбое. Сбои считаются подряд: два — и скрипт откреплён (E5).
+   * @returns {Promise<{done: true, result: any} | {done: false, error: string}>}
+   */
+  async function runPinnedStep(/** @type {any} */ s, /** @type {any} */ pin, /** @type {string} */ due, /** @type {boolean} */ manual, /** @type {{runId: number|null}} */ entry, /** @type {boolean} */ scriptOnly) {
+    const l = lang(s);
+    const st = d.getState(s.user_id, s.chat_id, s.topic_id);
+    const check = /** @type {NonNullable<SchedulerDeps['verifyPin']>} */ (d.verifyPin)(pin);
+    entry.runId = d.db.addScheduleRun(s.id, due, 'running', null);
+    d.audit(s.user_id, 'schedule_run', { id: s.id, manual, pinned: true });
+    /** @type {{status: 'ok'|'error', requestId?: number|null, error?: string}} */
+    let r;
+    if (!check.ok && check.reason === 'hash') {
+      // копию в данных бота кто-то изменил: это не сбой скрипта, а событие безопасности — открепляем сразу, без второй попытки
+      d.notePinTamper?.(s, pin);
+      d.db.finishScheduleRun(entry.runId, { status: 'error', reason: 'pinned: copy changed' });
+      return { done: false, error: 'the pinned copy was changed, so it was not run' };
+    }
+    if (!check.ok) r = { status: 'error', error: `script copy ${check.reason ?? 'invalid'}` };
+    else {
+      try {
+        await d.sendHeader(st, d.t('sch.runHeader', l, { title: s.title, at: formatLocal(Date.parse(due), s.tz) }));
+      } catch (e) {
+        if (d.isThreadGone(e)) {
+          d.audit(s.user_id, 'schedule_deleted', { id: s.id, reason: 'topic' });
+          d.db.deleteSchedule(s.id);
+          d.say(s.chat_id, d.t('sch.topicGone', l, { title: s.title }));
+          return { done: true, result: { status: 'deleted' } };
+        }
+        d.log('подписки: заголовок запуска не доставлен:', e?.message);
+      }
+      try {
+        r = await /** @type {NonNullable<SchedulerDeps['runPinned']>} */ (d.runPinned)(s, pin, { st, manual });
+      } catch (e) {
+        r = { status: 'error', error: /** @type {any} */ (e)?.message ?? String(e) };
+      }
+    }
+    if (stopped) return { done: true, result: { status: 'error' } };
+    if (r.status === 'ok') {
+      d.notePinSuccess?.(s, pin);
+      return { done: true, result: finish(s, entry.runId, { stopReason: 'end_turn', requestId: r.requestId ?? null }, manual) };
+    }
+    const error = String(r.error ?? 'error').slice(0, 500);
+    d.db.finishScheduleRun(entry.runId, { status: 'error', reason: `pinned: ${error}`.slice(0, 300) });
+    const note = d.notePinFailure?.(s, pin, error) ?? { unpinned: false };
+    if (note.unpinned) d.say(targetOf(s), d.t('sch.pin.autoUnpinned', l, { title: s.title }), { reply_markup: { inline_keyboard: [[{ text: d.t('sch.btn.pin', l), callback_data: `sch:pin:${s.id}` }]] } });
+    if (scriptOnly) {
+      d.say(targetOf(s), d.t('sch.pin.testFail', l, { error }));
+      return { done: true, result: { status: 'error', reason: error } };
+    }
+    return { done: false, error };
   }
 
   /** Итог запуска: история, счётчики неудач, повтор и пауза. */
@@ -348,9 +426,9 @@ export function createScheduler(d) {
     runSchedule,
     isRunning: (/** @type {number} */ id) => running.has(id),
     /** «Запустить сейчас». */
-    runNow: (/** @type {number} */ id) => {
+    runNow: (/** @type {number} */ id, { scriptOnly = false } = {}) => {
       const s = d.db.getSchedule(id);
-      return s ? runSchedule(s, { manual: true }) : Promise.resolve({ status: 'deleted' });
+      return s ? runSchedule(s, { manual: true, scriptOnly }) : Promise.resolve({ status: 'deleted' });
     },
     pause: (/** @type {number} */ id, reason = 'user') => {
       const s = d.db.getSchedule(id);

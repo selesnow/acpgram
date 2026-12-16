@@ -4,6 +4,7 @@ import { inOtherUserFolder } from './app/config.mjs';
 import { audit } from './appAudit.mjs';
 import { prescanFiles, prescannedScanner } from './app/fileScan.mjs';
 import { uiOf } from './appMask.mjs';
+import { appConfig } from './app/config.mjs';
 import { ADMIN_ID, db, dbg, isAppUser, langOf, log, say } from './ctx.mjs';
 import { FILE_PLACEHOLDER, MAX_FILES_PER_TURN, attachFiles, outboxDir, resolveSendable } from './files.mjs';
 import { offerGitActions } from './gitUi.mjs';
@@ -48,6 +49,29 @@ async function sendLooseFiles(st, files, lang) {
   }
 }
 
+/** Вид подвала: в группе ход работы скрыт, чтобы не шуметь. */
+const uiForTurn = (st) => (st.group ? { ...uiOf(st.userId), showSteps: false } : uiOf(st.userId));
+
+/** Reply-клавиатура под ответом: в группе её нет. */
+const replyKeyboardFor = (st, hasAsks, lang) => (!hasAsks && !st.group && needReplyKeyboard(st.userId, st.topic) ? replyKeyboard(lang, replyKeyboardOpts(st.userId)) : undefined);
+
+/** Темы бота: в группе не создаются. */
+const topicsAllowed = (st) => !st.group && topicsOn(st.userId);
+
+/**
+ * В рабочей группе файлы по желанию разработчика уходят в личный чат автора запроса (app.json → groups.filesInPrivate):
+ * из ответа в группе они убираются. Вне группы всё как есть.
+ */
+function groupFiles(st, limited, placedFull, final) {
+  if (!st.group || limited || appConfig()?.groups?.filesInPrivate !== true) return { placed: placedFull, privateFiles: [] };
+  return { placed: { text: final.replace(FILE_PLACEHOLDER, ''), media: {}, extra: [] }, privateFiles: [...Object.values(placedFull.media), ...placedFull.extra] };
+}
+
+async function sendPrivateFiles(st, files, lang) {
+  await sendLooseFiles({ to: st.userId, userId: st.userId }, files, lang);
+  await say(st.to, t('group.filesPrivate', lang, { n: files.length }));
+}
+
 export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, stopReason, error, usage, agent, startedAt, steps, sent, asked, gitted, titled, topical = { topics: [] }, schedules = [], answerText, limited, truncated, requestId, masker = null, timedOut = false, budgetStopped = false, prevTurnAt = null }) {
   db.finishRequest(requestId, { stopReason, answer: answerText, error: masker && error ? masker.mask(error) : error, usage: usage ?? {} });
   if (st.suppress) {
@@ -72,7 +96,7 @@ export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, 
     const results = await prescanFiles(files, masker.entries);
     scan = prescannedScanner(results, (names, f) => noteBlockedFile(st, names, f.name, requestId));
   }
-  const placed = limited
+  const placedFull = limited
     ? { text: final.replace(FILE_PLACEHOLDER, ''), media: {}, extra: [] }
     : attachFiles(final, sent.paths, {
         cwd,
@@ -85,14 +109,15 @@ export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, 
           if (reason !== 'secret') audit(st.userId, 'file_blocked', { file: basename(p), reason }, requestId);
         },
       });
-  if (!limited) for (const f of [...Object.values(placed.media), ...placed.extra]) audit(st.userId, 'file_sent', { file: f.name ?? basename(f.path), size: f.size }, requestId);
+  const { placed, privateFiles } = groupFiles(st, limited, placedFull, final);
+  if (!limited) for (const f of [...Object.values(placedFull.media), ...placedFull.extra]) audit(st.userId, 'file_sent', { file: f.name ?? basename(f.path), size: f.size }, requestId);
   // подпись входа в подвале ответа — только у движков со своим текстом (authNoteKey); строка «🔑 Вход» в /engine есть у всех,
   // кто объявил authStatus
   const auth = engine?.authNoteKey ? (engine.authStatus?.({ userId: st.userId }) ?? null) : null;
-  const extras = limited ? '' : finalExtras({ steps, elapsedMs: Date.now() - startedAt, project: isAppUser(st.userId) ? null : userPath(st.userId, st.project, lang), engine: engine.short, auth, authKey: engine.authNoteKey, usage, lang, ui: uiOf(st.userId) });
+  const extras = limited ? '' : finalExtras({ steps, elapsedMs: Date.now() - startedAt, project: isAppUser(st.userId) ? null : userPath(st.userId, st.project, lang), engine: engine.short, auth, authKey: engine.authNoteKey, usage, lang, ui: uiForTurn(st) });
   const loose = [];
   const hasAsks = !limited && asked.asks.length > 0;
-  const kbMarkup = !hasAsks && needReplyKeyboard(st.userId, st.topic) ? replyKeyboard(lang, replyKeyboardOpts(st.userId)) : undefined;
+  const kbMarkup = replyKeyboardFor(st, hasAsks, lang);
   const extra = answerExtras({ st, lang, kbMarkup, usage, prevTurnAt, stopReason, answerText, limited, hasAsks, requestId });
   const body = placeAsks(st, placed.text, limited ? [] : asked.asks) + extra.note;
   const parts = finalMessages(body, extras);
@@ -116,8 +141,9 @@ export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, 
   const inAnswer = Object.entries(placed.media).filter(([, f]) => !loose.includes(f)).map(([, f]) => f.name ?? f.path);
   if (inAnswer.length) log('файлы в ответе:', inAnswer.join(', '), '| пользователь', st.userId);
   if (loose.length || placed.extra.length) await sendLooseFiles(st, [...loose, ...placed.extra], lang);
+  if (privateFiles.length) await sendPrivateFiles(st, privateFiles, lang);
   if (!limited && gitted.actions.length) await offerGitActions(st, gitted.actions).catch((e) => log('git: предложение агента:', e.message));
-  if (!limited && stopReason !== 'error' && topical.topics.length && topicsOn(st.userId)) await offerAgentTopics(st, topical.topics, lang).catch((e) => log('topics: предложение агента:', e.message));
+  if (!limited && stopReason !== 'error' && topical.topics.length && topicsAllowed(st)) await offerAgentTopics(st, topical.topics, lang).catch((e) => log('topics: предложение агента:', e.message));
   if (!limited && stopReason !== 'error' && schedules.length) await offerScheduleCards(st, schedules).catch((e) => log('расписание: карточка подписки:', e.message));
   if (naming && !limited && stopReason !== 'error') await nameTopic(st, titled.title || titleFromRequest(text || dbText));
   return true;

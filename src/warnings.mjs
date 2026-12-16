@@ -32,12 +32,13 @@ export function maybeNotifySafety({
   personalWorkspaces = allRestricted(),
   aclRisk = envAclRisk(ENV_PATH),
   proxy = proxyEnabled(process.env),
+  hardening = [],
   lang = langOf(ADMIN_ID),
   send = (text) => say(ADMIN_ID, text),
 } = {}) {
   const raw = parse(database.getSetting(KEY));
   const seen = Array.isArray(raw) ? raw.filter((id) => SAFETY_WARNING_IDS.includes(id)) : [];
-  const ids = safetyWarningIds({ sandbox, activeUsers, adminSandbox, personalWorkspaces, aclRisk, proxy });
+  const ids = safetyWarningIds({ sandbox, activeUsers, adminSandbox, personalWorkspaces, aclRisk, proxy, hardening });
   const fresh = newWarningIds(ids, seen);
   if (!fresh.length) return [];
   database.setSetting(KEY, JSON.stringify([...new Set([...seen, ...fresh])]));

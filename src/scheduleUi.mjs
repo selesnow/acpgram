@@ -6,6 +6,7 @@ import { t } from './i18n.mjs';
 import { audit } from './appAudit.mjs';
 import { secretMasker } from './secretMask.mjs';
 import { scheduleAccess, scheduleUsersMode } from './scheduleAccess.mjs';
+import { pinEnabled, unpinSchedule } from './pinnedWire.mjs';
 import { describeCron, formatLocal, minInterval, nextRun, parseCron } from './schedule/cron.mjs';
 import { clearPendingInput, isPendingExpired, setPendingInput } from './pendingInput.mjs';
 import { engineOf, isAdmin, topicsOn } from './state.mjs';
@@ -18,6 +19,15 @@ let scheduler = null;
 export const setScheduler = (s) => {
   scheduler = s;
 };
+
+/** Закрепление скрипта (pinnedWire.pinSchedule): подключается при старте бота. */
+let pinner = null;
+export const setPinner = (fn) => {
+  pinner = fn;
+};
+/** Подписки, для которых сейчас идёт закрепление: второе нажатие не запускает второй служебный ход. */
+const pinning = new Set();
+const RUNTIME_LABEL = { node: 'Node.js', rscript: 'R', python: 'Python' };
 
 const PAGE = 15;
 const iso = (ms) => new Date(ms).toISOString();
@@ -176,7 +186,11 @@ function cardView(st, s, lang) {
     trunc(s.prompt, 900),
   ];
   const rows = [];
+  const pin = db.getPinnedScript(s.id);
+  if (pin) lines.splice(lines.indexOf(''), 0, t('sch.pin.line', lang, { runtime: RUNTIME_LABEL[pin.runtime] ?? pin.runtime, n: pin.failures }));
   if (own) rows.push([{ text: t('sch.btn.run', lang), callback_data: `sch:r:${s.id}` }]);
+  if (pin) rows.push([{ text: t('sch.btn.unpin', lang), callback_data: `sch:up:${s.id}` }, ...(own ? [{ text: t('sch.btn.testPin', lang), callback_data: `sch:tp:${s.id}` }] : [])]);
+  else if (own && pinEnabled(s.user_id)) rows.push([{ text: t('sch.btn.pin', lang), callback_data: `sch:pin:${s.id}` }]);
   rows.push([
     s.status === 'active'
       ? { text: t('sch.btn.pause', lang), callback_data: `sch:p:${s.id}` }
@@ -262,6 +276,38 @@ export async function onScheduleCallback(st, cb) {
       }).catch((e) => log('подписка: запуск вручную:', e.message));
       return undefined;
     }
+    case 'pin': {
+      if (!own || !pinner || !pinEnabled(row.user_id)) return ack(t('sch.stale', lang));
+      if (db.getPinnedScript(row.id)) return ack(t('sch.pin.already', lang));
+      if (pinning.has(row.id) || scheduler?.isRunning(row.id)) return ack(t('sch.runBusy', lang));
+      pinning.add(row.id);
+      await ack(t('sch.pin.started', lang));
+      void pinner(row, st.userId)
+        .then(async (r) => {
+          if (r.ok) {
+            await say(st.to, t('sch.pin.done', lang, { title: row.title }));
+            return;
+          }
+          const names = r.names?.length ? ` (${r.names.join(', ')})` : '';
+          await say(st.to, `${t(`sch.pin.err.${r.error}`, lang)}${names}`);
+        })
+        .catch((e) => log('подписка: закрепление:', e.message))
+        .finally(() => pinning.delete(row.id));
+      return undefined;
+    }
+    case 'up': {
+      if (!db.getPinnedScript(row.id)) return ack(t('sch.stale', lang));
+      await ack();
+      unpinSchedule(row.id, { userId: row.user_id, by: st.userId });
+      return show(row);
+    }
+    case 'tp': {
+      if (!own || !scheduler || !db.getPinnedScript(row.id)) return ack(t('sch.stale', lang));
+      if (scheduler.isRunning(row.id)) return ack(t('sch.runBusy', lang));
+      await ack(t('sch.runStarted', lang));
+      void scheduler.runNow(row.id, { scriptOnly: true }).catch((e) => log('подписка: проверка скрипта:', e.message));
+      return undefined;
+    }
     case 'd':
       await ack();
       return edit(t('sch.deleteAsk', lang, { title: row.title }), {
@@ -269,6 +315,7 @@ export async function onScheduleCallback(st, cb) {
       });
     case 'y': {
       await ack();
+      unpinSchedule(row.id);
       db.deleteSchedule(row.id);
       audit(row.user_id, 'schedule_deleted', { id: row.id, by: st.userId });
       log('подписка удалена', row.id, '| пользователь', row.user_id, '| кем', st.userId);

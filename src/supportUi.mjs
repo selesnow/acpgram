@@ -84,7 +84,8 @@ export async function sendEscalation(st, description = '') {
     await say(st.to, t('support.fail', lang));
     return false;
   }
-  db.addEscalation(st.userId, ids.at(-1) ?? null, description);
+  const feedbackId = db.addEscalation(st.userId, ids.at(-1) ?? null, description);
+  if (feedbackId && sent.chatId && sent.messageId) db.setFeedbackMessage(feedbackId, sent.chatId, sent.messageId); // ответ разработчика реплаем найдёт карточку
   audit(st.userId, 'escalated', { withText: Boolean(description), exchanges: ids.length }, ids.at(-1) ?? null);
   log('обращение к человеку | пользователь', st.userId, '| обменов', ids.length, sent.fallback ? '| адресат недоступен, ушло администратору' : '');
   if (ids.length) {

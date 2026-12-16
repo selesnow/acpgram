@@ -7,9 +7,21 @@ import { dirname } from 'node:path';
 import { logError } from './log.mjs';
 
 const now = () => new Date().toISOString();
+/** Строка таблицы scripts → объект, outputs — массив (повреждённое поле — пустой). */
+function parseScript(row) {
+  if (!row) return null;
+  let outputs = [];
+  try {
+    outputs = JSON.parse(String(row.outputs ?? '[]'));
+  } catch {
+    /* повреждённое поле: скрипт без файлов результата */
+  }
+  return { ...row, outputs: Array.isArray(outputs) ? outputs : [] };
+}
+
 const cut = (s, n) => (s == null ? null : String(s).slice(0, n));
 
-export const SCHEMA_VERSION = 37;
+export const SCHEMA_VERSION = 41;
 
 const SCHEMA_COLUMNS = {
   sessions: ['id', 'acp_session_id', 'user_id', 'chat_id', 'mode', 'cwd', 'engine', 'started_at', 'ended_at', 'end_reason'],
@@ -24,7 +36,7 @@ const SCHEMA_COLUMNS = {
   permissions: [
     'id', 'request_id', 'tool_call_id', 'title', 'options', 'chosen_option', 'outcome', 'asked_at', 'answered_at',
   ],
-  users: ['user_id', 'username', 'first_name', 'level', 'added_by', 'added_at', 'status', 'revoked_at', 'engines', 'models', 'root_mode', 'root_path', 'auth_modes', 'limits'],
+  users: ['user_id', 'username', 'first_name', 'level', 'added_by', 'added_at', 'status', 'revoked_at', 'engines', 'models', 'root_mode', 'root_path', 'auth_modes', 'limits', 'via_group'],
   invites: ['code', 'level', 'created_by', 'created_at', 'expires_at', 'used_by', 'used_at'],
   access_requests: ['user_id', 'username', 'first_name', 'requested_at', 'status', 'decided_at'],
   topics: ['user_id', 'thread_id', 'name', 'named', 'project', 'engine', 'acp_session_id', 'hidden', 'created_at', 'updated_at'],
@@ -38,7 +50,10 @@ const SCHEMA_COLUMNS = {
   schedule_runs: ['id', 'schedule_id', 'request_id', 'due_at', 'started_at', 'finished_at', 'status', 'reason'],
   schedule_drafts: ['id', 'user_id', 'chat_id', 'topic_id', 'title', 'cron', 'tz', 'prompt', 'edit_of', 'created_at'],
   profiles: ['user_id', 'email', 'tz', 'updated_at', 'updated_by'],
-  feedback: ['id', 'user_id', 'request_id', 'rating', 'comment', 'kind', 'created_at'],
+  feedback: ['id', 'user_id', 'request_id', 'rating', 'comment', 'kind', 'created_at', 'tg_chat', 'tg_message'],
+  groups: ['chat_id', 'title', 'status', 'added_by', 'approved_by', 'created_at', 'updated_at'],
+  templates: ['id', 'owner_id', 'label', 'text', 'source_request', 'created_at', 'created_by'],
+  scripts: ['id', 'owner_kind', 'owner_id', 'runtime', 'entry', 'sha256', 'outputs', 'src_dir', 'pinned_at', 'pinned_by', 'failures'],
 };
 
 /** Поля подписки, которые можно менять через updateSchedule. */
@@ -175,7 +190,8 @@ export function openDb(path = 'data/bot.db') {
       root_mode  TEXT,                -- папка проектов: shared | id | custom (NULL — по общей настройке)
       root_path  TEXT,                -- при custom: путь от корня проектов
       auth_modes TEXT,                -- JSON {движок: personal | shared}: вход в движок (NULL — по настройке движка)
-      limits     TEXT                 -- JSON: переопределение лимитов пользователя приложения (NULL — общие лимиты app.json)
+      limits     TEXT,                -- JSON: переопределение лимитов пользователя приложения (NULL — общие лимиты app.json)
+      via_group  INTEGER              -- группа, по членству в которой получен доступ (этап 5D); NULL — приглашён администратором
     );
 
     -- одноразовые ссылки-приглашения
@@ -311,10 +327,52 @@ export function openDb(path = 'data/bot.db') {
       rating     INTEGER,
       comment    TEXT,
       kind       TEXT NOT NULL DEFAULT 'rating',
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      tg_chat    INTEGER,             -- карточка обращения в чате разработчиков (двусторонний /support, этап 5D)
+      tg_message INTEGER
     );
     CREATE INDEX IF NOT EXISTS idx_feedback_user ON feedback(user_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_feedback_request ON feedback(request_id);
+
+    -- рабочие группы, где бот отвечает по упоминанию (этап 5D): pending — ждёт решения администратора, active, disabled
+    CREATE TABLE IF NOT EXISTS groups (
+      chat_id     INTEGER PRIMARY KEY,
+      title       TEXT,
+      status      TEXT NOT NULL DEFAULT 'pending',
+      added_by    INTEGER,
+      approved_by INTEGER,
+      created_at  TEXT NOT NULL,
+      updated_at  TEXT NOT NULL
+    );
+
+    -- шаблоны из удачных запросов (этап 5C): owner_id NULL — общий шаблон для всех пользователей приложения
+    CREATE TABLE IF NOT EXISTS templates (
+      id             INTEGER PRIMARY KEY AUTOINCREMENT,
+      owner_id       INTEGER,
+      label          TEXT NOT NULL,
+      text           TEXT NOT NULL,
+      source_request INTEGER,
+      created_at     TEXT NOT NULL,
+      created_by     INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_templates_owner ON templates(owner_id);
+
+    -- проверенные скрипты, которые выполняются без модели (этапы 5B и 5E): у подписки (owner_kind = schedule) и у шаблона-кнопки
+    -- (template); копия скрипта лежит в DATA_DIR/pinned/<id скрипта>
+    CREATE TABLE IF NOT EXISTS scripts (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      owner_kind  TEXT NOT NULL,        -- schedule | template
+      owner_id    INTEGER NOT NULL,     -- id подписки или шаблона
+      runtime     TEXT NOT NULL,        -- node | rscript | python
+      entry       TEXT NOT NULL,        -- имя файла внутри папки скрипта (без путей)
+      sha256      TEXT NOT NULL,        -- хеш копии entry в данных бота; несовпадение — запуск через агента
+      outputs     TEXT,                 -- JSON: относительные пути файлов-результатов (до 5)
+      src_dir     TEXT,                 -- папка, где агент написал скрипт: она же папка вывода (доступна на запись)
+      pinned_at   TEXT NOT NULL,
+      pinned_by   INTEGER NOT NULL,
+      failures    INTEGER NOT NULL DEFAULT 0,
+      UNIQUE (owner_kind, owner_id)
+    );
 
     CREATE INDEX IF NOT EXISTS idx_requests_session ON requests(session_id);
     CREATE INDEX IF NOT EXISTS idx_tool_calls_request ON tool_calls(request_id);
@@ -360,8 +418,23 @@ export function openDb(path = 'data/bot.db') {
   addColumns('users', [['auth_modes', 'TEXT']]);
   // v1.46: переопределение лимитов пользователя приложения — JSON (NULL — общие лимиты app.json)
   addColumns('users', [['limits', 'TEXT']]);
+  // v1.53: доступ по членству в рабочей группе; привязка карточки обращения к сообщению в чате разработчиков
+  addColumns('users', [['via_group', 'INTEGER']]);
+  addColumns('feedback', [
+    ['tg_chat', 'INTEGER'],
+    ['tg_message', 'INTEGER'],
+  ]);
   // v1.47: идущий запуск подписки — повтор после ошибки (второго повтора не будет)
   addColumns('schedules', [['retry', 'INTEGER NOT NULL DEFAULT 0']]);
+  // v1.54: закреплённые скрипты подписок (pinned_scripts, 5B) переезжают в общую таблицу scripts. id сохраняется равным id подписки:
+  // копия скрипта лежит в DATA_DIR/pinned/<id> и остаётся на месте
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pinned_scripts'").get()) {
+    db.exec(`
+      INSERT OR IGNORE INTO scripts (id, owner_kind, owner_id, runtime, entry, sha256, outputs, src_dir, pinned_at, pinned_by, failures)
+        SELECT schedule_id, 'schedule', schedule_id, runtime, entry, sha256, outputs, src_dir, pinned_at, pinned_by, failures FROM pinned_scripts;
+      DROP TABLE pinned_scripts;
+    `);
+  }
   // v1.19: тему можно убрать из списка тем проекта (Telegram не сообщает боту об удалении темы)
   addColumns('topics', [['hidden', 'INTEGER NOT NULL DEFAULT 0']]);
   // v1.30: вход по ссылке и коду — у GitLab такой токен живёт 2 часа и обновляется токеном обновления
@@ -377,13 +450,14 @@ export function openDb(path = 'data/bot.db') {
     getUser: db.prepare('SELECT * FROM users WHERE user_id = ?'),
     listUsers: db.prepare("SELECT * FROM users ORDER BY (status = 'active') DESC, added_at"),
     upsertUser: db.prepare(
-      `INSERT INTO users (user_id, username, first_name, level, added_by, added_at, status) VALUES (?,?,?,?,?,?, 'active')
+      `INSERT INTO users (user_id, username, first_name, level, added_by, added_at, status, via_group) VALUES (?,?,?,?,?,?, 'active', ?)
        ON CONFLICT(user_id) DO UPDATE SET username = excluded.username, first_name = excluded.first_name, level = excluded.level,
-       added_by = excluded.added_by, status = 'active', revoked_at = NULL`,
+       added_by = excluded.added_by, status = 'active', revoked_at = NULL, via_group = excluded.via_group`,
     ),
     setUserLevel: db.prepare('UPDATE users SET level = ? WHERE user_id = ?'),
     touchUser: db.prepare('UPDATE users SET username = ?, first_name = ? WHERE user_id = ?'),
     revokeUser: db.prepare("UPDATE users SET status = 'revoked', revoked_at = ? WHERE user_id = ? AND status = 'active'"),
+    clearViaGroup: db.prepare('UPDATE users SET via_group = NULL WHERE user_id = ?'),
     createInvite: db.prepare('INSERT INTO invites (code, level, created_by, created_at, expires_at) VALUES (?,?,?,?,?)'),
     useInvite: db.prepare('UPDATE invites SET used_by = ?, used_at = ? WHERE code = ? AND used_at IS NULL AND expires_at > ?'),
     getInvite: db.prepare('SELECT * FROM invites WHERE code = ?'),
@@ -501,6 +575,41 @@ export function openDb(path = 'data/bot.db') {
     // захват запуска одной операцией: next_run_at сдвигается до начала хода, второй захват того же срока вернёт changes = 0
     claimSchedule: db.prepare("UPDATE schedules SET next_run_at = ? WHERE id = ? AND status = 'active' AND next_run_at = ?"),
     deleteSchedule: db.prepare('DELETE FROM schedules WHERE id = ?'),
+    getGroup: db.prepare('SELECT * FROM groups WHERE chat_id = ?'),
+    listGroups: db.prepare('SELECT * FROM groups ORDER BY created_at'),
+    upsertGroup: db.prepare(
+      `INSERT INTO groups (chat_id, title, status, added_by, created_at, updated_at) VALUES (?,?,?,?,?,?)
+       ON CONFLICT(chat_id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at,
+         status = CASE WHEN groups.status = 'disabled' THEN excluded.status ELSE groups.status END,
+         added_by = COALESCE(excluded.added_by, groups.added_by)`,
+    ),
+    setGroupStatus: db.prepare('UPDATE groups SET status = ?, approved_by = ?, updated_at = ? WHERE chat_id = ?'),
+    deleteGroup: db.prepare('DELETE FROM groups WHERE chat_id = ?'),
+    setGroupTitle: db.prepare('UPDATE groups SET title = ?, updated_at = ? WHERE chat_id = ?'),
+    moveGroupUsers: db.prepare('UPDATE users SET via_group = ? WHERE via_group = ?'),
+    moveGroupRow: db.prepare('UPDATE groups SET chat_id = ?, title = COALESCE(?, title), updated_at = ? WHERE chat_id = ?'),
+    groupUsers: db.prepare("SELECT * FROM users WHERE via_group = ? AND status = 'active' ORDER BY added_at"),
+    setFeedbackMessage: db.prepare('UPDATE feedback SET tg_chat = ?, tg_message = ? WHERE id = ?'),
+    feedbackByMessage: db.prepare("SELECT * FROM feedback WHERE kind = 'escalation' AND tg_chat = ? AND tg_message = ? ORDER BY id DESC LIMIT 1"),
+    getTemplate: db.prepare('SELECT * FROM templates WHERE id = ?'),
+    listTemplatesOf: db.prepare('SELECT * FROM templates WHERE owner_id = ? ORDER BY id'),
+    listSharedTemplates: db.prepare('SELECT * FROM templates WHERE owner_id IS NULL ORDER BY id'),
+    listAllTemplates: db.prepare('SELECT * FROM templates ORDER BY owner_id IS NOT NULL, owner_id, id'),
+    countTemplatesOf: db.prepare('SELECT COUNT(*) AS n FROM templates WHERE owner_id = ?'),
+    countSharedTemplates: db.prepare('SELECT COUNT(*) AS n FROM templates WHERE owner_id IS NULL'),
+    insertTemplate: db.prepare('INSERT INTO templates (owner_id, label, text, source_request, created_at, created_by) VALUES (?,?,?,?,?,?)'),
+    renameTemplate: db.prepare('UPDATE templates SET label = ? WHERE id = ?'),
+    deleteTemplate: db.prepare('DELETE FROM templates WHERE id = ?'),
+    getScript: db.prepare('SELECT * FROM scripts WHERE owner_kind = ? AND owner_id = ?'),
+    getScriptById: db.prepare('SELECT * FROM scripts WHERE id = ?'),
+    saveScript: db.prepare(
+      `INSERT INTO scripts (owner_kind, owner_id, runtime, entry, sha256, outputs, src_dir, pinned_at, pinned_by, failures) VALUES (?,?,?,?,?,?,?,?,?,0)
+       ON CONFLICT(owner_kind, owner_id) DO UPDATE SET runtime = excluded.runtime, entry = excluded.entry, sha256 = excluded.sha256, outputs = excluded.outputs,
+         src_dir = excluded.src_dir, pinned_at = excluded.pinned_at, pinned_by = excluded.pinned_by, failures = 0`,
+    ),
+    deleteScript: db.prepare('DELETE FROM scripts WHERE owner_kind = ? AND owner_id = ?'),
+    setScriptFailures: db.prepare('UPDATE scripts SET failures = ? WHERE id = ?'),
+    scriptOwners: db.prepare('SELECT owner_id FROM scripts WHERE owner_kind = ?'),
     deleteScheduleRuns: db.prepare('DELETE FROM schedule_runs WHERE schedule_id = ?'),
     insertScheduleRun: db.prepare('INSERT INTO schedule_runs (schedule_id, due_at, started_at, status, reason) VALUES (?,?,?,?,?)'),
     finishScheduleRun: db.prepare('UPDATE schedule_runs SET finished_at = ?, status = ?, reason = ?, request_id = COALESCE(?, request_id) WHERE id = ?'),
@@ -566,7 +675,7 @@ export function openDb(path = 'data/bot.db') {
     // --- доступ сотрудников ---
     getUser: safe((id) => q.getUser.get(id) ?? null),
     listUsers: () => safe(() => q.listUsers.all())() ?? [],
-    upsertUser: safe((u) => q.upsertUser.run(u.user_id, u.username ?? null, u.first_name ?? null, u.level, u.added_by ?? null, now())),
+    upsertUser: safe((u) => q.upsertUser.run(u.user_id, u.username ?? null, u.first_name ?? null, u.level, u.added_by ?? null, now(), u.via_group ?? null)),
     setUserLevel: safe((id, level) => q.setUserLevel.run(level, id)),
     touchUser: safe((id, username, firstName) => q.touchUser.run(username ?? null, firstName ?? null, id)),
     revokeUser: safe((id) => {
@@ -577,6 +686,8 @@ export function openDb(path = 'data/bot.db') {
       }
       return result;
     }),
+    /** Привязка к группе снимается: отозванный администратором вручную сам через группу не вернётся. */
+    clearViaGroup: safe((id) => q.clearViaGroup.run(id)),
     createInvite: safe((code, level, createdBy, expiresAt) => q.createInvite.run(code, level, createdBy, now(), expiresAt)),
     /** Гасит приглашение и возвращает его уровень; null — если код неверный, уже использован или просрочен. */
     consumeInvite: safe((code, userId) => {
@@ -692,7 +803,92 @@ export function openDb(path = 'data/bot.db') {
       return db.prepare(`UPDATE schedules SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => patch[k] ?? null), id);
     }),
     /** Удаляет подписку вместе с историей запусков. */
+    /** Рабочая группа или null. */
+    getGroup: safe((chatId) => q.getGroup.get(chatId) ?? null),
+    listGroups: () => safe(() => q.listGroups.all())() ?? [],
+    /** Запись о группе при добавлении бота: новая — pending; отключённая — снова pending; активная остаётся активной. */
+    upsertGroup: safe(({ chatId, title = null, addedBy = null, status = 'pending' }) => q.upsertGroup.run(chatId, cut(title, 200), status, addedBy, now(), now())),
+    /**
+     * Группа стала супергруппой и получила новый id: запись, решение администратора и привязка участников переходят на новый id.
+     * Уже подключённая запись под новым id остаётся (её решение новее); возвращает {moved, status} или null, если старой группы нет.
+     */
+    migrateGroup: safe((oldId, newId, title = null) => {
+      db.exec('BEGIN');
+      try {
+        const old = q.getGroup.get(oldId);
+        if (!old || oldId === newId) {
+          // второе сообщение о том же переезде (из нового чата) приносит название супергруппы
+          if (!old && title && q.getGroup.get(newId)) q.setGroupTitle.run(cut(title, 200), now(), newId);
+          db.exec('COMMIT');
+          return null;
+        }
+        q.moveGroupUsers.run(newId, oldId);
+        const target = q.getGroup.get(newId);
+        if (target && target.status === 'active') {
+          q.deleteGroup.run(oldId);
+          db.exec('COMMIT');
+          return { moved: false, status: 'active' };
+        }
+        if (target) q.deleteGroup.run(newId);
+        q.moveGroupRow.run(newId, title ? cut(title, 200) : null, now(), oldId);
+        db.exec('COMMIT');
+        return { moved: true, status: old.status };
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+    }),
+    setGroupStatus: safe((chatId, status, approvedBy = null) => q.setGroupStatus.run(status, approvedBy, now(), chatId).changes === 1),
+    /** Активные пользователи, получившие доступ через группу. */
+    groupUsers: (chatId) => safe(() => q.groupUsers.all(chatId))() ?? [],
+    /** Привязка карточки обращения к сообщению в чате разработчиков. */
+    setFeedbackMessage: safe((id, chatId, messageId) => q.setFeedbackMessage.run(chatId ?? null, messageId ?? null, id)),
+    /** Обращение по сообщению-карточке (ответ разработчика реплаем). */
+    feedbackByMessage: safe((chatId, messageId) => q.feedbackByMessage.get(chatId, messageId) ?? null),
+    /** Шаблон по id или null. */
+    getTemplate: safe((id) => q.getTemplate.get(id) ?? null),
+    /** Личные шаблоны пользователя. */
+    listTemplates: safe((ownerId) => q.listTemplatesOf.all(ownerId)),
+    /** Общие шаблоны (для всех пользователей приложения). */
+    listSharedTemplates: safe(() => q.listSharedTemplates.all()),
+    /** Все шаблоны: общие, затем личные по владельцам (для администратора). */
+    listAllTemplates: safe(() => q.listAllTemplates.all()),
+    /** Сколько шаблонов у владельца; null — общих. */
+    countTemplates: safe((ownerId) => Number((ownerId === null ? q.countSharedTemplates.get() : q.countTemplatesOf.get(ownerId)).n)),
+    /** Создаёт шаблон: ownerId null — общий. Возвращает id. */
+    createTemplate: safe(({ ownerId = null, label, text, sourceRequest = null, createdBy }) =>
+      Number(q.insertTemplate.run(ownerId, cut(label, 40), cut(text, 2000), sourceRequest, now(), createdBy).lastInsertRowid)),
+    renameTemplate: safe((id, label) => q.renameTemplate.run(cut(label, 40), id).changes === 1),
+    deleteTemplate: safe((id) => {
+      q.deleteScript.run('template', id);
+      return q.deleteTemplate.run(id).changes === 1;
+    }),
+    /** Скрипт владельца (kind: schedule | template) или null. outputs — уже массив. */
+    getScript: safe((kind, ownerId) => parseScript(q.getScript.get(kind, ownerId))),
+    getScriptById: safe((id) => parseScript(q.getScriptById.get(id))),
+    /** Сохраняет скрипт владельца (замена сбрасывает счётчик сбоев). Возвращает id скрипта. */
+    saveScript: safe(({ kind, ownerId, runtime, entry, sha256, outputs = [], srcDir = null, pinnedBy }) => {
+      q.saveScript.run(kind, ownerId, runtime, entry, sha256, JSON.stringify(outputs), srcDir, now(), pinnedBy);
+      return Number(q.getScript.get(kind, ownerId)?.id ?? 0);
+    }),
+    deleteScript: safe((kind, ownerId) => q.deleteScript.run(kind, ownerId).changes === 1),
+    /** Счётчик сбоев скрипта подряд: 0 сбрасывает, иначе ставится указанное число. */
+    setScriptFailures: safe((id, n) => q.setScriptFailures.run(n, id)),
+    /** id владельцев (подписок или шаблонов), у которых есть скрипт. */
+    scriptOwners: (kind) => new Set((safe(() => q.scriptOwners.all(kind))() ?? []).map((r) => Number(r.owner_id))),
+    // подписки: прежние имена из 5B остаются тонкой обёрткой над общей таблицей
+    getPinnedScript: safe((scheduleId) => parseScript(q.getScript.get('schedule', scheduleId))),
+    savePinnedScript: safe((scheduleId, o) => {
+      q.saveScript.run('schedule', scheduleId, o.runtime, o.entry, o.sha256, JSON.stringify(o.outputs ?? []), o.srcDir ?? null, now(), o.pinnedBy);
+      return Number(q.getScript.get('schedule', scheduleId)?.id ?? 0);
+    }),
+    deletePinnedScript: safe((scheduleId) => q.deleteScript.run('schedule', scheduleId).changes === 1),
+    setPinnedFailures: safe((scheduleId, n) => {
+      const row = q.getScript.get('schedule', scheduleId);
+      return row ? q.setScriptFailures.run(n, row.id) : null;
+    }),
     deleteSchedule: safe((id) => {
+      q.deleteScript.run('schedule', id);
       q.deleteScheduleRuns.run(id);
       return q.deleteSchedule.run(id).changes === 1;
     }),

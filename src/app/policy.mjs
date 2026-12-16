@@ -49,7 +49,7 @@ export function appAuthMode(config, engineId) {
  * @param {{scheduleOpen?: boolean}} [opts]
  */
 export function appCaps(config, granted, { scheduleOpen = false } = {}) {
-  if (!config) return { engineChoice: false, modelChoice: false, login: false, schedule: false };
+  if (!config) return { engineChoice: false, modelChoice: false, login: false, schedule: false, templates: false };
   const allowed = config.engines.allowed;
   const engineChoice = config.engines.mode === 'choice' && granted.length > 1;
   const modelChoice = granted.some((id) => {
@@ -57,7 +57,7 @@ export function appCaps(config, granted, { scheduleOpen = false } = {}) {
     return m && (m.mode === 'any' || (m.mode === 'list' && m.values.length > 1));
   });
   const login = granted.some((id) => allowed[id]?.auth !== 'shared');
-  return { engineChoice, modelChoice, login, schedule: scheduleOpen && config.schedule.enabled };
+  return { engineChoice, modelChoice, login, schedule: scheduleOpen && config.schedule.enabled, templates: config.templates?.enabled === true };
 }
 
 /** Команды, которые пользователю приложения всегда доступны. */
@@ -74,5 +74,6 @@ export function appCommandAllowed(name, caps) {
   if (name === 'model') return caps.modelChoice;
   if (name === 'login') return caps.login;
   if (name === 'schedule') return caps.schedule;
+  if (name === 'templates') return caps.templates;
   return false;
 }

@@ -81,7 +81,7 @@ export function sweepLangCache(maxAgeMs = 24 * 3600_000) {
   return n;
 }
 
-export const botInfo = { username: null }; // заполняется при старте
+export const botInfo = { username: null, id: null }; // заполняется при старте
 
 export { log }; // журнал — log.mjs (им же пользуются acp, telegram и db)
 

@@ -510,6 +510,7 @@ async function revokeAction({ al, id, ack, edit, user }) {
     log('⚠️ доступ не отозван (ошибка базы)', id);
     return ack(t('access.saveFail', al));
   }
+  db.clearViaGroup(id); // отозванный вручную не должен вернуться по членству в группе
   // сессии закрываются синхронно: работающий CLI не должен успеть записать вход обратно после удаления его данных
   stopAllUserSessions(id, 'revoked', { sync: true });
   forgetAllPersonalAuth(id); // личные входы сотрудника в движках и его личные списки моделей удаляются вместе с доступом

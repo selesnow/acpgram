@@ -19,6 +19,8 @@ import { messages_auth } from './messages/auth.mjs';
 import { messages_app } from './messages/app.mjs';
 import { messages_schedule } from './messages/schedule.mjs';
 import { messages_quick } from './messages/quick.mjs';
+import { messages_templates } from './messages/templates.mjs';
+import { messages_groups } from './messages/groups.mjs';
 import { messages_profile } from './messages/profile.mjs';
 import { messages_feedback } from './messages/feedback.mjs';
 import { messages_support } from './messages/support.mjs';
@@ -44,6 +46,8 @@ const parts = [
   messages_app,
   messages_schedule,
   messages_quick,
+  messages_templates,
+  messages_groups,
   messages_profile,
   messages_feedback,
   messages_support,

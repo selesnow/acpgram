@@ -8,6 +8,7 @@ import { ADMIN_ID, db, isAppUser, langOf, log, say, who } from './ctx.mjs';
 import { t } from './i18n.mjs';
 import { clearPendingInput, isPendingExpired, setPendingInput } from './pendingInput.mjs';
 import { secretMasker } from './secretMask.mjs';
+import { isSaveTemplateRow, saveTemplateRow, templatesEnabled } from './templatesView.mjs';
 import { tg } from './telegram.mjs';
 import { cbCtx } from './uiActions.mjs';
 
@@ -40,19 +41,19 @@ export function targetsFor(field) {
 
 /**
  * Отправляет сообщение первому доступному адресату. Не удалось в настроенный чат — идёт дальше по списку (в конце — администратор).
- * @returns {Promise<{ok: boolean, to: number|string|null, messageId: number|null, fallback: boolean}>}
+ * @returns {Promise<{ok: boolean, to: number|string|null, chatId?: number|null, messageId: number|null, fallback: boolean}>}
  */
 export async function deliver(field, text, extra = {}) {
   const list = targetsFor(field);
   for (const [i, to] of list.entries()) {
     try {
       const msg = await tg('sendMessage', { chat_id: to, text, ...extra });
-      return { ok: true, to, messageId: msg?.message_id ?? null, fallback: i > 0 };
+      return { ok: true, to, chatId: msg?.chat?.id ?? (typeof to === 'number' ? to : null), messageId: msg?.message_id ?? null, fallback: i > 0 };
     } catch (e) {
       log('отзывы: не отправлено в', to, ':', e.message);
     }
   }
-  return { ok: false, to: null, messageId: null, fallback: false };
+  return { ok: false, to: null, chatId: null, messageId: null, fallback: false };
 }
 
 /** Строка о человеке: «Имя (@ник, id 5)». */
@@ -104,6 +105,16 @@ export const ratingEligible = ({ userId, requestId, stopReason, answerText, limi
 /** Кнопка «Передать разработчику?» после комментария (поток /support, supportUi.mjs). */
 const supportRow = (lang) => [[{ text: t('support.btn.offer', lang), callback_data: 'sp:go' }]];
 
+/**
+ * Дополнительные ряды под оценкой: «⭐ В мои кнопки» только у 👍 (если шаблоны включены), остальные ряды сохраняются.
+ * @param {number} userId @param {number} requestId @param {number} rating
+ * @param {{callback_data?: string}[][]} rows ряды сообщения после рядов оценки @param {string} lang
+ */
+export function extraRowsFor(userId, requestId, rating, rows, lang) {
+  const rest = rows.filter((r) => !isSaveTemplateRow(r));
+  return rating > 0 && templatesEnabled(userId) ? [...rest, saveTemplateRow(requestId, lang)] : rest;
+}
+
 /** Кнопки fb:*. */
 export async function onFeedbackCallback(st, cb) {
   const lang = langOf(st.userId);
@@ -126,7 +137,7 @@ export async function onFeedbackCallback(st, cb) {
   const rating = action === '+' ? 1 : -1;
   const { id, changed } = db.setRating(st.userId, requestId, rating);
   await ack(t(rating > 0 ? 'fb.ackUp' : 'fb.ackDown', lang));
-  tg('editMessageReplyMarkup', { chat_id: cb.message?.chat?.id ?? st.chatId, message_id: cb.message?.message_id, reply_markup: ratingMarkup(requestId, rating, (cb.message?.reply_markup?.inline_keyboard ?? []).slice(1)) }).catch(() => {});
+  tg('editMessageReplyMarkup', { chat_id: cb.message?.chat?.id ?? st.chatId, message_id: cb.message?.message_id, reply_markup: ratingMarkup(requestId, rating, extraRowsFor(st.userId, requestId, rating, (cb.message?.reply_markup?.inline_keyboard ?? []).slice(1), lang)) }).catch(() => {});
   if (!changed) {
     if (rating > 0 && st.pendingInput?.kind === 'feedbackComment') clearPendingInput(st);
     return;

@@ -1,0 +1,24 @@
+# Усиленный режим для одного приложения: бот и агент работают в контейнере, проект приложения смонтирован на чтение,
+# на запись открыты только папки writable (из .acpgram/app.json). Запуск из этой папки:
+#   APP_PROJECT_DIR=/srv/app-project docker compose up -d --build
+# Настройки (TELEGRAM_BOT_TOKEN, ALLOWED_USER_ID, ключи движков) — в файле .env рядом с этим compose.
+# Сколько папок writable у приложения, столько и rw-томов ниже: добавьте строку на каждую.
+services:
+  acpgram:
+    build:
+      context: ../..
+    image: acpgram
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # данные бота внутри контейнера; ACPGRAM_INSTANCE — имя экземпляра, если на сервере несколько ботов
+      ACPGRAM_HOME: /home/node/.acpgram
+      ACPGRAM_INSTANCE: ${ACPGRAM_INSTANCE:-app}
+      APP_PROJECT: /app-project
+    volumes:
+      # данные бота (база, .env-настройки, домашние папки агентов)
+      - ./data:/home/node/.acpgram
+      # проект приложения — только чтение
+      - ${APP_PROJECT_DIR:?Укажите APP_PROJECT_DIR - папку проекта приложения на хосте}:/app-project:ro
+      # папка записи (writable: work/): на хосте лежит рядом с проектом и монтируется поверх на запись
+      - ${APP_WORK_DIR:?Укажите APP_WORK_DIR - папку записи на хосте}:/app-project/work:rw

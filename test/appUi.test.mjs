@@ -104,3 +104,15 @@ test('readWelcome: читает файл из проекта, остальное
     rmSync(outside, { recursive: true, force: true });
   }
 });
+
+test('экран «Защита сервера»: чек-лист и подсказка на трёх языках', async () => {
+  const { hardeningView } = await import('../src/appUi.mjs');
+  const checks = [{ id: 'admin', status: 'warn', key: 'hard.admin.warn', vars: { user: 'bot' } }, { id: 'sandbox', status: 'na', key: 'hard.sandbox.na' }];
+  for (const lang of ['en', 'ru', 'uk']) {
+    const v = hardeningView(lang, checks);
+    assert.match(v.text, /⚠️/);
+    assert.match(v.text, /➖/);
+    assert.match(v.text, /bot/);
+    assert.equal(v.markup.inline_keyboard[0][0].callback_data, 'cfg:a');
+  }
+});

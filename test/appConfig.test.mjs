@@ -154,10 +154,10 @@ test('schedule: умолчания и новые поля timezone, minIntervalM
   const dir = tmp();
   try {
     const def = validateAppConfig(good(), { engineIds, projectDir: dir });
-    assert.deepEqual(def.config.schedule, { enabled: false, maxPerUser: 5, timezone: null, minIntervalMinutes: 60, catchUpHours: 12 });
+    assert.deepEqual(def.config.schedule, { enabled: false, maxPerUser: 5, timezone: null, minIntervalMinutes: 60, catchUpHours: 12, pinScripts: false });
     const r = validateAppConfig({ ...good(), schedule: { enabled: true, maxPerUser: 3, timezone: 'Europe/Kyiv', minIntervalMinutes: 30, catchUpHours: 0 } }, { engineIds, projectDir: dir });
     assert.equal(r.ok, true);
-    assert.deepEqual(r.config.schedule, { enabled: true, maxPerUser: 3, timezone: 'Europe/Kyiv', minIntervalMinutes: 30, catchUpHours: 0 });
+    assert.deepEqual(r.config.schedule, { enabled: true, maxPerUser: 3, timezone: 'Europe/Kyiv', minIntervalMinutes: 30, catchUpHours: 0, pinScripts: false });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -173,6 +173,20 @@ test('schedule: неверный пояс, диапазоны и тип разд
     assert.equal(r.errors.find((e) => e.field === 'schedule.catchUpHours').code, 'badRange');
     const bad = validateAppConfig({ ...good(), schedule: 5 }, { engineIds, projectDir: dir });
     assert.ok(bad.errors.some((e) => e.field === 'schedule' && e.code === 'notObject'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('schedule.pinScripts: булево значение принимается, иначе ошибка', () => {
+  const dir = tmp();
+  try {
+    const ok = validateAppConfig({ ...good(), schedule: { enabled: true, pinScripts: true } }, { engineIds, projectDir: dir });
+    assert.equal(ok.ok, true);
+    assert.equal(ok.config.schedule.pinScripts, true);
+    const bad = validateAppConfig({ ...good(), schedule: { enabled: true, pinScripts: 'yes' } }, { engineIds, projectDir: dir });
+    assert.equal(bad.ok, false);
+    assert.ok(bad.errors.some((e) => e.field === 'schedule.pinScripts'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

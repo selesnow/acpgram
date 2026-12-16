@@ -10,7 +10,7 @@ import { cbCtx } from './uiActions.mjs';
 
 const send = (st, text) => (st.busy ? enqueue(st, text) : runTurn(st, text));
 
-async function dispatch(st, lang, text) {
+export async function dispatchPrompt(st, lang, text) {
   await say(st.to, t('ask.chosen', lang, { text }));
   log('частый запрос агенту', st.userId, JSON.stringify(text.slice(0, 200)));
   return send(st, text);
@@ -33,7 +33,7 @@ export async function onQuickPromptCallback(st, cb) {
   await ack();
   const text = pickLocalized(item.text, lang);
   const fields = promptFields(text);
-  if (!fields.length) return dispatch(st, lang, text);
+  if (!fields.length) return dispatchPrompt(st, lang, text);
   setPendingInput(st, 'quickPrompt', { version: p.version, index: p.index, fields, values: {} });
   return say(st.to, t('qp.askField', lang, { field: fields[0], n: 1, total: fields.length }));
 }
@@ -67,6 +67,6 @@ export async function onQuickPromptInput(st, text) {
     return true;
   }
   clearPendingInput(st);
-  await dispatch(st, lang, fillPrompt(pickLocalized(item.text, lang), values));
+  await dispatchPrompt(st, lang, fillPrompt(pickLocalized(item.text, lang), values));
   return true;
 }

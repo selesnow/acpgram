@@ -60,10 +60,10 @@ export function startView({ level, project, engine, model, isAdmin, note, topics
     cmd('close'),
     ...(topics ? [cmd('topics')] : []),
     cmd('profile'),
-    ...(app ? [cmd('support')] : []),
+    ...(app ? [cmd('templates'), cmd('support')] : []),
     cmd('language'),
     cmd('keyboard'),
-    ...(isAdmin ? [cmd('users'), cmd('active'), cmd('invite'), cmd('usage'), cmd('settings')] : []),
+    ...(isAdmin ? [cmd('users'), cmd('active'), cmd('invite'), cmd('usage'), cmd('groups'), cmd('settings')] : []),
   ].filter(Boolean);
   const row = (items) => (items.length ? `<tg-button-row>${items.join('')}</tg-button-row>` : '');
   const btn = (name, text) => (allow(name) ? button(text, `ui:${name}`) : null);
@@ -76,7 +76,7 @@ export function startView({ level, project, engine, model, isAdmin, note, topics
         btn('files', t('start.btn.files', lang)),
         btn('git', t('start.btn.git', lang)),
         btn('profile', t('start.btn.profile', lang)),
-        ...(app ? [btn('support', t('start.btn.support', lang))] : []),
+        ...(app ? [btn('templates', t('start.btn.templates', lang)), btn('support', t('start.btn.support', lang))] : []),
         btn('language', t('btn.language', lang)),
         ...(topics ? [btn('topics', t(topics === 'on' ? 'start.btn.topicsOn' : 'start.btn.topicsOff', lang))] : []),
       ].filter(Boolean),

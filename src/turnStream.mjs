@@ -1,11 +1,12 @@
 import { positiveEnv } from './app.mjs';
 import { stripAskMarks } from './asks.mjs';
 import { db, dbg, log } from './ctx.mjs';
+import { t } from './i18n.mjs';
 import { uiOf } from './appMask.mjs';
 import { stripGitMarks } from './gitMarks.mjs';
 import { forceStopAfter } from './forceStop.mjs';
 import { stripSendMarks } from './files.mjs';
-import { sendRichDraft, sendThinkingDraft } from './telegram.mjs';
+import { dest, sendRichDraft, sendThinkingDraft, tg } from './telegram.mjs';
 import { stripTitle, stripTopicMarks } from './topics.mjs';
 import { stripScheduleMarks } from './schedule/marks.mjs';
 import { parseTool } from './tools.mjs';
@@ -14,6 +15,8 @@ import { composeDraft, lastThoughtTitle, neutralizeTgTags } from './ui.mjs';
 const DRAFT_INTERVAL_MS = 1000;
 const DRAFT_WAIT_MS = 3000;
 const HEARTBEAT_MS = 8000;
+/** В группе вместо черновика — служебное сообщение «⏳ …», его правят не чаще раза в это время. */
+export const GROUP_STATUS_MS = 5000;
 const TURN_IDLE_MS = positiveEnv('TURN_IDLE_MINUTES', 0) * 60_000;
 const MAX_ANSWER_CHARS = 1024 * 1024;
 const MAX_THOUGHT_BUF = 4096;
@@ -67,7 +70,37 @@ export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRe
     : null;
   turnTimer?.unref?.();
 
+  // sendMessageDraft в группах не работает: вместо черновика одно служебное сообщение, которое редактируется и перед итогом удаляется
+  let statusId = null;
+  let statusAt = 0;
+  let statusGone = false;
+  let statusStopped = false;
+  const sendGroupStatus = async () => {
+    const now = Date.now();
+    if (statusGone || statusStopped || (statusId && now - statusAt < GROUP_STATUS_MS)) return;
+    statusAt = now;
+    const text = t('group.working', lang, { sec: Math.round((now - startedAt) / 1000) });
+    try {
+      if (statusId === null) {
+        const m = await tg('sendMessage', { ...dest(to), text });
+        statusId = m?.message_id ?? null;
+        if (statusId === null) statusGone = true;
+        else if (statusStopped) dropGroupStatus(); // ход закончился, пока сообщение отправлялось
+      } else await tg('editMessageText', { chat_id: st.chatId, message_id: statusId, text });
+    } catch (e) {
+      log('статус в группе:', e.message);
+    }
+  };
+  const dropGroupStatus = () => {
+    statusStopped = true;
+    if (statusId === null) return;
+    const id = statusId;
+    statusId = null;
+    tg('deleteMessage', { chat_id: st.chatId, message_id: id }).catch((e) => log('удаление статуса в группе:', e.message));
+  };
+
   const sendDraft = async () => {
+    if (st.group) return sendGroupStatus();
     if (!dirty && Date.now() - lastSent < HEARTBEAT_MS) return;
     dirty = false;
     lastSent = Date.now();
@@ -185,6 +218,7 @@ export function createTurnStream({ st, to, clean, engine, lang, startedAt, getRe
       if (inFlight) await Promise.race([inFlight, new Promise((r) => setTimeout(r, DRAFT_WAIT_MS).unref())]);
     },
     stop() {
+      if (st.group) dropGroupStatus();
       clearInterval(timer);
       if (idleTimer) clearInterval(idleTimer);
       if (turnTimer) clearTimeout(turnTimer);

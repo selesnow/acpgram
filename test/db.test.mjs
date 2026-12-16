@@ -15,7 +15,7 @@ const EXPECTED_COLUMNS = {
   ],
   tool_calls: ['id', 'request_id', 'tool_call_id', 'tool', 'kind', 'title', 'description', 'status', 'output', 'started_at', 'finished_at'],
   permissions: ['id', 'request_id', 'tool_call_id', 'title', 'options', 'chosen_option', 'outcome', 'asked_at', 'answered_at'],
-  users: ['user_id', 'username', 'first_name', 'level', 'added_by', 'added_at', 'status', 'revoked_at', 'engines', 'models', 'root_mode', 'root_path', 'auth_modes', 'limits'],
+  users: ['user_id', 'username', 'first_name', 'level', 'added_by', 'added_at', 'status', 'revoked_at', 'engines', 'models', 'root_mode', 'root_path', 'auth_modes', 'limits', 'via_group'],
   invites: ['code', 'level', 'created_by', 'created_at', 'expires_at', 'used_by', 'used_at'],
   access_requests: ['user_id', 'username', 'first_name', 'requested_at', 'status', 'decided_at'],
   topics: ['user_id', 'thread_id', 'name', 'named', 'project', 'engine', 'acp_session_id', 'hidden', 'created_at', 'updated_at'],
@@ -28,7 +28,10 @@ const EXPECTED_COLUMNS = {
   schedule_runs: ['id', 'schedule_id', 'request_id', 'due_at', 'started_at', 'finished_at', 'status', 'reason'],
   schedule_drafts: ['id', 'user_id', 'chat_id', 'topic_id', 'title', 'cron', 'tz', 'prompt', 'edit_of', 'created_at'],
   profiles: ['user_id', 'email', 'tz', 'updated_at', 'updated_by'],
-  feedback: ['id', 'user_id', 'request_id', 'rating', 'comment', 'kind', 'created_at'],
+  templates: ['id', 'owner_id', 'label', 'text', 'source_request', 'created_at', 'created_by'],
+  scripts: ['id', 'owner_kind', 'owner_id', 'runtime', 'entry', 'sha256', 'outputs', 'src_dir', 'pinned_at', 'pinned_by', 'failures'],
+  feedback: ['id', 'user_id', 'request_id', 'rating', 'comment', 'kind', 'created_at', 'tg_chat', 'tg_message'],
+  groups: ['chat_id', 'title', 'status', 'added_by', 'approved_by', 'created_at', 'updated_at'],
 };
 
 const columnNames = (db, table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
@@ -270,7 +273,7 @@ test('миграция 36 → 37: появляются profiles и feedback, с�
     const db = openDb(path);
     const raw = new DatabaseSync(path);
     for (const table of ['profiles', 'feedback']) assert.deepEqual(columnNames(raw, table), EXPECTED_COLUMNS[table], table);
-    assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 37);
+    assert.equal(raw.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     assert.equal(db.getSetting('keep'), 'me');
     raw.close();
     db.close();
@@ -326,6 +329,265 @@ test('оценки и обращения: повторная оценка мен
     assert.deepEqual({ ...db.feedbackCounts(7, '2000-01-01') }, { up: 1, down: 1 }, 'обращение не считается оценкой');
     db.cleanupHistory(1);
     assert.equal(db.getFeedback(a.id).id, a.id, 'свежие записи остаются');
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('миграция 37 → 38: появляется таблица скриптов, старые данные на месте', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-db-37-'));
+  const path = join(dir, 'bot.db');
+  try {
+    openDb(path).close();
+    const raw37 = new DatabaseSync(path);
+    raw37.exec('DROP TABLE scripts; PRAGMA user_version = 37;');
+    raw37.exec("INSERT INTO settings (key, value) VALUES ('keep', 'me')");
+    raw37.close();
+
+    const db = openDb(path);
+    const raw = new DatabaseSync(path);
+    assert.deepEqual(columnNames(raw, 'scripts'), EXPECTED_COLUMNS.scripts);
+    assert.equal(raw.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
+    assert.equal(db.getSetting('keep'), 'me');
+    raw.close();
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('закреплённый скрипт: сохранение, замена сбрасывает сбои, счётчик сбоев, удаление подписки удаляет и скрипт', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-db-pin-'));
+  const db = openDb(join(dir, 'bot.db'));
+  try {
+    assert.equal(db.getPinnedScript(1), null);
+    db.savePinnedScript(1, { runtime: 'node', entry: 'run.mjs', sha256: 'aa', outputs: ['out.xlsx'], srcDir: '/x', pinnedBy: 5 });
+    const p = db.getPinnedScript(1);
+    assert.deepEqual([p.runtime, p.entry, p.sha256, p.outputs, p.src_dir, p.pinned_by, p.failures], ['node', 'run.mjs', 'aa', ['out.xlsx'], '/x', 5, 0]);
+    db.setPinnedFailures(1, 2);
+    assert.equal(db.getPinnedScript(1).failures, 2);
+    db.savePinnedScript(1, { runtime: 'python', entry: 'run.py', sha256: 'bb', pinnedBy: 5 });
+    assert.deepEqual([db.getPinnedScript(1).runtime, db.getPinnedScript(1).failures, db.getPinnedScript(1).outputs], ['python', 0, []]);
+    assert.equal(db.deletePinnedScript(1), true);
+    assert.equal(db.getPinnedScript(1), null);
+    const id = db.createSchedule({ userId: 7, chatId: 7, topicId: null, title: 't', cron: '0 9 * * *', tz: 'UTC', prompt: 'p', engine: 'x', next: new Date().toISOString() });
+    db.savePinnedScript(id, { runtime: 'node', entry: 'run.mjs', sha256: 'aa', pinnedBy: 7 });
+    db.deleteSchedule(id);
+    assert.equal(db.getPinnedScript(id), null);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('миграция 38 → 39: появляется templates, старые данные на месте', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-db-38-'));
+  const path = join(dir, 'bot.db');
+  try {
+    openDb(path).close();
+    const raw38 = new DatabaseSync(path);
+    raw38.exec('DROP TABLE templates; PRAGMA user_version = 38;');
+    raw38.exec("INSERT INTO settings (key, value) VALUES ('keep', 'me')");
+    raw38.close();
+
+    const db = openDb(path);
+    const raw = new DatabaseSync(path);
+    assert.deepEqual(columnNames(raw, 'templates'), EXPECTED_COLUMNS.templates);
+    assert.equal(raw.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
+    assert.equal(db.getSetting('keep'), 'me');
+    raw.close();
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('шаблоны: создание, списки (общие и личные), счётчики, переименование, удаление', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-db-tpl-'));
+  const db = openDb(join(dir, 'bot.db'));
+  try {
+    const a = db.createTemplate({ ownerId: 5, label: 'Продажи', text: 'Продажи за {месяц}', sourceRequest: 3, createdBy: 5 });
+    const b = db.createTemplate({ ownerId: 6, label: 'Чужой', text: 'x', createdBy: 6 });
+    const c = db.createTemplate({ ownerId: null, label: 'Общий', text: 'y', createdBy: 1 });
+    assert.deepEqual(db.listTemplates(5).map((x) => x.id), [a]);
+    assert.deepEqual(db.listSharedTemplates().map((x) => x.id), [c]);
+    assert.deepEqual(db.listAllTemplates().map((x) => x.id), [c, a, b], 'общие первыми, затем личные по владельцам');
+    assert.deepEqual([db.countTemplates(5), db.countTemplates(null), db.countTemplates(99)], [1, 1, 0]);
+    const row = db.getTemplate(a);
+    assert.deepEqual([row.owner_id, row.label, row.text, row.source_request, row.created_by], [5, 'Продажи', 'Продажи за {месяц}', 3, 5]);
+    assert.equal(db.renameTemplate(a, 'Новая'), true);
+    assert.equal(db.getTemplate(a).label, 'Новая');
+    assert.equal(db.deleteTemplate(a), true);
+    assert.equal(db.getTemplate(a), null);
+    assert.equal(db.deleteTemplate(a), false);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('миграция 39 → 40: groups, via_group у users и tg_chat/tg_message у feedback; старые данные на месте', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-db-39-'));
+  const path = join(dir, 'bot.db');
+  try {
+    const first = openDb(path);
+    first.upsertUser({ user_id: 5, username: 'u', first_name: 'U', level: 'app', added_by: 1 });
+    first.close();
+    // база версии 39: без таблицы groups и без новых колонок (пересоздаём users и feedback в прежнем виде)
+    const raw39 = new DatabaseSync(path);
+    raw39.exec('DROP TABLE groups; ALTER TABLE users DROP COLUMN via_group; ALTER TABLE feedback DROP COLUMN tg_chat; ALTER TABLE feedback DROP COLUMN tg_message; PRAGMA user_version = 39;');
+    raw39.close();
+
+    const db = openDb(path);
+    const raw = new DatabaseSync(path);
+    for (const table of ['groups', 'users', 'feedback']) assert.deepEqual(columnNames(raw, table), EXPECTED_COLUMNS[table], table);
+    assert.equal(raw.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
+    assert.equal(db.getUser(5).username, 'u');
+    assert.equal(db.getUser(5).via_group, null);
+    raw.close();
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('группы: pending → active → disabled, повторное добавление, участники через группу, ручное приглашение снимает via_group', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-db-groups-'));
+  const db = openDb(join(dir, 'bot.db'));
+  try {
+    assert.equal(db.getGroup(-100), null);
+    db.upsertGroup({ chatId: -100, title: 'Продажи', addedBy: 7 });
+    assert.deepEqual([db.getGroup(-100).status, db.getGroup(-100).title, db.getGroup(-100).added_by], ['pending', 'Продажи', 7]);
+    assert.equal(db.setGroupStatus(-100, 'active', 1), true);
+    db.upsertGroup({ chatId: -100, title: 'Продажи 2' });
+    assert.deepEqual([db.getGroup(-100).status, db.getGroup(-100).title, db.getGroup(-100).approved_by, db.getGroup(-100).added_by], ['active', 'Продажи 2', 1, 7], 'активная остаётся активной');
+    assert.equal(db.setGroupStatus(-100, 'disabled', 1), true);
+    db.upsertGroup({ chatId: -100, title: 'Продажи 2' });
+    assert.equal(db.getGroup(-100).status, 'pending', 'отключённую добавили снова — ждёт решения');
+    assert.equal(db.setGroupStatus(-999, 'active'), false);
+    assert.equal(db.listGroups().length, 1);
+
+    db.upsertUser({ user_id: 11, username: 'a', level: 'app', added_by: 1, via_group: -100 });
+    db.upsertUser({ user_id: 12, username: 'b', level: 'app', added_by: 1 });
+    assert.deepEqual(db.groupUsers(-100).map((u) => u.user_id), [11]);
+    db.upsertUser({ user_id: 11, username: 'a', level: 'app', added_by: 1 });
+    assert.deepEqual(db.groupUsers(-100), [], 'приглашение администратора снимает привязку к группе');
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('обращения: карточка привязывается к сообщению в чате разработчиков', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-db-fbmsg-'));
+  const db = openDb(join(dir, 'bot.db'));
+  try {
+    const id = db.addEscalation(5, null, 'помогите');
+    assert.equal(db.feedbackByMessage(-200, 31), null);
+    db.setFeedbackMessage(id, -200, 31);
+    const row = db.feedbackByMessage(-200, 31);
+    assert.deepEqual([row.id, row.user_id, row.tg_chat, row.tg_message], [id, 5, -200, 31]);
+    assert.equal(db.feedbackByMessage(-200, 32), null);
+    assert.equal(db.feedbackByMessage(-201, 31), null);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('миграция 40 → 41: pinned_scripts переезжает в scripts с прежними id (копии скриптов остаются на месте), старая таблица удаляется', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-db-40-'));
+  const path = join(dir, 'bot.db');
+  try {
+    openDb(path).close();
+    const raw40 = new DatabaseSync(path);
+    raw40.exec('DROP TABLE scripts; PRAGMA user_version = 40;');
+    raw40.exec(`CREATE TABLE pinned_scripts (schedule_id INTEGER PRIMARY KEY, runtime TEXT NOT NULL, entry TEXT NOT NULL, sha256 TEXT NOT NULL,
+      outputs TEXT, src_dir TEXT, pinned_at TEXT NOT NULL, pinned_by INTEGER NOT NULL, failures INTEGER NOT NULL DEFAULT 0)`);
+    raw40.exec("INSERT INTO pinned_scripts VALUES (7, 'node', 'run.mjs', 'aa', '[\"out.csv\"]', '/src/7', '2026-12-01T00:00:00.000Z', 5, 1)");
+    raw40.exec("INSERT INTO pinned_scripts VALUES (9, 'python', 'run.py', 'bb', NULL, NULL, '2026-12-02T00:00:00.000Z', 6, 0)");
+    raw40.close();
+
+    const db = openDb(path);
+    const raw = new DatabaseSync(path);
+    assert.deepEqual(columnNames(raw, 'scripts'), EXPECTED_COLUMNS.scripts);
+    assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'pinned_scripts'").get().n, 0);
+    assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 41);
+    const a = db.getScript('schedule', 7);
+    assert.deepEqual([a.id, a.owner_kind, a.owner_id, a.runtime, a.entry, a.sha256, a.outputs, a.src_dir, a.pinned_by, a.failures], [7, 'schedule', 7, 'node', 'run.mjs', 'aa', ['out.csv'], '/src/7', 5, 1]);
+    assert.deepEqual([db.getScript('schedule', 9).id, db.getPinnedScript(9).runtime], [9, 'python']);
+    // новые скрипты получают id выше перенесённых: каталог копии pinned/<id> не пересекается с прежним pinned/<id подписки>
+    const fresh = db.saveScript({ kind: 'template', ownerId: 1, runtime: 'node', entry: 'run.mjs', sha256: 'cc', pinnedBy: 5 });
+    assert.ok(fresh > 9);
+    raw.close();
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('скрипты: общая таблица для подписок и шаблонов; замена сохраняет id и сбрасывает сбои; удаление шаблона удаляет его скрипт', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-db-scripts-'));
+  const db = openDb(join(dir, 'bot.db'));
+  try {
+    const a = db.saveScript({ kind: 'schedule', ownerId: 1, runtime: 'node', entry: 'run.mjs', sha256: 'aa', outputs: ['o.txt'], srcDir: '/s', pinnedBy: 5 });
+    const b = db.saveScript({ kind: 'template', ownerId: 1, runtime: 'python', entry: 'run.py', sha256: 'bb', pinnedBy: 5 });
+    assert.notEqual(a, b, 'одинаковый owner_id у подписки и шаблона — разные скрипты');
+    assert.deepEqual([db.getScript('schedule', 1).runtime, db.getScript('template', 1).runtime], ['node', 'python']);
+    assert.equal(db.getScriptById(b).owner_kind, 'template');
+    db.setScriptFailures(b, 3);
+    assert.equal(db.getScriptById(b).failures, 3);
+    const again = db.saveScript({ kind: 'template', ownerId: 1, runtime: 'node', entry: 'new.mjs', sha256: 'dd', pinnedBy: 5 });
+    assert.deepEqual([again, db.getScriptById(b).failures, db.getScriptById(b).entry], [b, 0, 'new.mjs']);
+    assert.deepEqual([...db.scriptOwners('template')], [1]);
+    assert.deepEqual([...db.scriptOwners('schedule')], [1]);
+
+    db.createTemplate({ ownerId: 5, label: 'первый', text: 'x', createdBy: 5 }); // id 1 занят: у скрипта-шаблона 1 свой владелец
+    const tpl = db.createTemplate({ ownerId: 5, label: 'T', text: 'x2', createdBy: 5 });
+    db.saveScript({ kind: 'template', ownerId: tpl, runtime: 'node', entry: 'run.mjs', sha256: 'ee', pinnedBy: 5 });
+    assert.ok(db.getScript('template', tpl));
+    db.deleteTemplate(tpl);
+    assert.equal(db.getScript('template', tpl), null);
+    assert.ok(db.getScript('template', 1), 'чужой скрипт не тронут');
+    assert.equal(db.deleteScript('template', 1), true);
+    assert.equal(db.deleteScript('template', 1), false);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('группа стала супергруппой: запись, статус и участники переходят на новый id; активная новая запись не затирается; повторный вызов безвреден', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-db-migrate-'));
+  const db = openDb(join(dir, 'bot.db'));
+  try {
+    db.upsertGroup({ chatId: -5, title: 'Старая', addedBy: 7 });
+    db.setGroupStatus(-5, 'active', 1);
+    db.upsertUser({ user_id: 11, username: 'a', level: 'app', added_by: 1, via_group: -5 });
+    db.upsertUser({ user_id: 12, username: 'b', level: 'app', added_by: 1 });
+    assert.deepEqual(db.migrateGroup(-5, -100, 'Новая'), { moved: true, status: 'active' });
+    assert.equal(db.getGroup(-5), null);
+    const g = db.getGroup(-100);
+    assert.deepEqual([g.status, g.title, g.approved_by, g.added_by], ['active', 'Новая', 1, 7]);
+    assert.deepEqual(db.groupUsers(-100).map((u) => u.user_id), [11]);
+    assert.equal(db.getUser(12).via_group, null);
+    assert.equal(db.migrateGroup(-5, -100), null, 'старой группы уже нет');
+    db.migrateGroup(-5, -100, 'Переименована'); // второе сообщение из нового чата приносит название
+    assert.equal(db.getGroup(-100).title, 'Переименована');
+    assert.equal(db.migrateGroup(-100, -100), null);
+
+    db.upsertGroup({ chatId: -6, title: 'Б' });
+    db.upsertGroup({ chatId: -200, title: 'Уже новая' });
+    db.setGroupStatus(-200, 'active', 1);
+    db.upsertUser({ user_id: 13, username: 'c', level: 'app', added_by: 1, via_group: -6 });
+    assert.deepEqual(db.migrateGroup(-6, -200), { moved: false, status: 'active' });
+    assert.deepEqual([db.getGroup(-6), db.getGroup(-200).title, db.getUser(13).via_group], [null, 'Уже новая', -200]);
+
+    db.upsertGroup({ chatId: -7, title: 'В' });
+    db.upsertGroup({ chatId: -300, title: 'Ожидает' });
+    assert.deepEqual(db.migrateGroup(-7, -300), { moved: true, status: 'pending' });
+    assert.equal(db.listGroups().filter((x) => x.chat_id === -300).length, 1);
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });

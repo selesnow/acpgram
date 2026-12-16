@@ -15,7 +15,7 @@ const config = {
   },
   schedule: { enabled: true, maxPerUser: 5 },
 };
-const noCaps = { engineChoice: false, modelChoice: false, login: false, schedule: false };
+const noCaps = { engineChoice: false, modelChoice: false, login: false, schedule: false, templates: false };
 
 test('appGrantedEngines: движок приложения всегда, остальные — только из рамки и карточки', () => {
   assert.deepEqual(appGrantedEngines(config, []), ['opencode']);
@@ -59,7 +59,7 @@ test('appCaps: команды зависят от политики и выдан
 
 test('appCommandAllowed: белый список, project / files / git / админские команды закрыты', () => {
   for (const name of APP_BASE_COMMANDS) assert.equal(appCommandAllowed(name, noCaps), true, name);
-  const all = { engineChoice: true, modelChoice: true, login: true, schedule: true };
+  const all = { engineChoice: true, modelChoice: true, login: true, schedule: true, templates: true };
   for (const name of ['project', 'files', 'git', 'users', 'invite', 'settings', 'usage', 'active', 'unknown']) {
     assert.equal(appCommandAllowed(name, all), false, name);
   }

@@ -1,7 +1,7 @@
 // @ts-check
 // Состояние по пользователям: у каждого свой процесс агента, движок, проект, флаг «занят» и разрешения.
 import { ADMIN_ID, IDLE_MINUTES, IDLE_MS, MAX_AGENTS, db, isAppUser, isLevel, langOf, levelName, log, pending, say } from './ctx.mjs';
-import { relative } from 'node:path';
+import { join, relative } from 'node:path';
 import { positiveEnv } from './app.mjs';
 import { appConfig, appRoot, userWorkdir, userWritable } from './app/config.mjs';
 import { commandAllowOf } from './appMask.mjs';
@@ -19,7 +19,7 @@ import { GIT_AGENT_AUTH, agentGitEnv, refreshAccounts } from './gitAccess.mjs';
 import { replyKeyboardKey, replyKeyboardOffKey } from './uiReply.mjs';
 
 export const STATE_FIELDS = Object.freeze([
-  'userId', 'chatId', 'topic', 'threadId', 'to',
+  'userId', 'chatId', 'topic', 'threadId', 'to', 'group', 'pendingKey',
   'agent', 'engine', 'project', 'resumeId', 'requestId', 'proxyToken',
   'busy', 'lastActive', 'queued', 'receiving', 'rawCommand',
   'pendingInput', 'stopTimer', 'turnId', 'uploadGroup', 'swallowUntil',
@@ -223,15 +223,18 @@ export const replyKeyboardOpts = (userId) => ({
 /** Номер диалога для сообщения из темы threadId: в режиме «диалоги» — сама тема, иначе 0 (один диалог на пользователя). */
 const topicOf = (userId, threadId) => (threadId && topicsOn(userId) ? threadId : 0);
 const keyOf = (userId, topic) => `${userId}:${topic}`;
+/** Ключ диалога в группе: не пересекается с личными (`<пользователь>:<тема>`). */
+const groupKey = (chatId, userId, threadId) => `g${chatId}:${userId}:${threadId || 0}`;
 
 /**
  * Состояние диалога пользователя. threadId — тема, откуда пришло сообщение (null — общий чат). В режиме «диалоги» у каждой
  * темы своё состояние (st.topic = threadId), общий чат (General) — обычный диалог, как без тем (st.topic = 0); вне режима —
  * одно состояние на пользователя, а ответы уходят в тему последнего сообщения. Куда отвечать — st.to.
  */
-export function getState(userId, chatId, threadId = null) {
-  const topic = topicOf(userId, threadId);
-  const key = keyOf(userId, topic);
+export function getState(userId, chatId, threadId = null, { group = false, replyTo = null } = {}) {
+  // рабочая группа (этап 5D): свой диалог у каждого участника в каждой группе (и теме группы), темы бота и их база не используются
+  const topic = group ? 0 : topicOf(userId, threadId);
+  const key = group ? groupKey(chatId, userId, threadId) : keyOf(userId, topic);
   let st = states.get(key);
   if (!st) {
     // проект запоминается отдельно для каждого пользователя; у администратора подхватываем ранее сохранённый общий
@@ -262,18 +265,28 @@ export function getState(userId, chatId, threadId = null) {
       queued: null, // сообщение, пришедшее во время запроса: уйдёт агенту следующим (turn.mjs)
       login: null, // идущий вход из бота (loginUi.mjs): процесс, ожидаемый ответ агента и решение пользователя
       lastActive: Date.now(),
+      /** Диалог в рабочей группе: {chatId, replyTo}; null — личный чат. */
+      group: group ? { chatId, replyTo } : null,
       get pendingInput() {
-        return pending.get(this.userId, `topic:${this.topic}`);
+        return pending.get(this.userId, this.pendingKey);
       },
       set pendingInput(value) {
-        if (value == null) pending.clear(this.userId, `topic:${this.topic}`);
-        else pending.set(this.userId, `topic:${this.topic}`, value);
+        if (value == null) pending.clear(this.userId, this.pendingKey);
+        else pending.set(this.userId, this.pendingKey, value);
+      },
+      /** Ожидание ввода хранится отдельно для личной темы и для каждой группы. */
+      get pendingKey() {
+        return this.group ? `group:${this.group.chatId}:${this.threadId || 0}` : `topic:${this.topic}`;
       },
       project,
       // сессия агента темы: возобновится при первом запросе (после простоя или перезапуска бота)
       resumeId: moved ? null : row?.acp_session_id || null,
       /** Куда отвечать: id чата или {chat_id, message_thread_id} для темы. */
       get to() {
+        if (this.group) {
+          const reply = this.group.replyTo ? { reply_parameters: { message_id: this.group.replyTo, allow_sending_without_reply: true } } : {};
+          return { chat_id: this.chatId, ...(this.threadId ? { message_thread_id: this.threadId } : {}), ...reply };
+        }
         return this.threadId ? { chat_id: this.chatId, message_thread_id: this.threadId } : this.chatId;
       },
     };
@@ -281,11 +294,15 @@ export function getState(userId, chatId, threadId = null) {
   }
   if (chatId) st.chatId = chatId;
   if (!topic) st.threadId = threadId || null;
+  if (group && st.group) st.group.replyTo = replyTo ?? st.group.replyTo;
   return st;
 }
 
 /** Состояние диалога, если оно уже есть (не создаёт новое). */
 export const findState = (userId, threadId = null) => states.get(keyOf(userId, topicOf(userId, threadId)));
+
+/** Диалог пользователя в рабочей группе, если он уже есть. */
+export const findGroupState = (chatId, userId, threadId = null) => states.get(groupKey(chatId, userId, threadId));
 
 /** Все диалоги пользователя (в режиме «диалоги» их может быть несколько). */
 export const statesOf = (userId) => [...states.values()].filter((s) => s.userId === userId);
@@ -580,7 +597,9 @@ function sandboxFor(st, cwd, engine) {
   if (!sandboxed(st.userId, cwd)) return null;
   const root = rootOf(st.userId);
   try {
-    return agentSandbox({ userId: st.userId, cwd, root, command: engineCommand(engine), protect: isPersonalRoot(root) ? [ROOT] : [] });
+    // пользователь приложения пишет только в свои папки writable: проект приложения — на чтение
+    const rwOnly = isAppUser(st.userId) && root ? userWritable(st.userId).map((w) => join(root, ...w.split('/').filter(Boolean))) : null;
+    return agentSandbox({ userId: st.userId, cwd, root, command: engineCommand(engine), protect: isPersonalRoot(root) ? [ROOT] : [], rwOnly });
   } catch (e) {
     log('⚠️ песочница не собрана — агент не запущен:', e.message, '| пользователь', st.userId);
     throw new ProjectError(t('state.sandboxFail', langOf(st.userId)), { cause: e });
@@ -738,7 +757,10 @@ export function startIdleReaper() {
     for (const st of states.values()) {
       if (st.agent && !st.busy && Date.now() - st.lastActive > IDLE_MS) {
         endAgent(st, 'idle');
-        log('сессия закрыта по неактивности, пользователь', st.userId, '| тема', st.topic);
+        log('сессия закрыта по неактивности, пользователь', st.userId, '| тема', st.topic, st.group ? `| группа ${st.group.chatId}` : '');
+        // в рабочей группе — без сообщения: иначе по каждому участнику в общий чат приходило бы «сессия закрыта» с кнопкой,
+        // которая в группе не работает; следующее упоминание бота просто начнёт новую сессию
+        if (st.group) continue;
         // в теме разговор продолжится с того же места (сессия темы возобновится), в обычном диалоге — начнётся новый
         const lang = langOf(st.userId);
         // в обычном диалоге — кнопка «Сессии»: вернуться к закрытой сессии одним нажатием, без набора /sessions

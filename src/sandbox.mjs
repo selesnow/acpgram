@@ -215,6 +215,9 @@ const checkDirs = (base = DATA_DIR) => {
  * @param {string} o.command   команда движка (имя из PATH или полный путь)
  * @param {string[]} [o.protect]  что ещё нельзя открывать (корень проектов, если у сотрудника личное пространство)
  * @param {string[]} [o.extraRo]  дополнительные папки на чтение (SANDBOX_RO_PATHS)
+ * @param {string[]} [o.roTrusted] уже проверенные папки на чтение (копия закреплённого скрипта в данных бота); при них cwd не считается корнем
+ * @param {string[]|null} [o.rwOnly]  точная запись (пользователи приложения): корень монтируется на чтение, на запись — только эти
+ *   папки внутри него (несуществующие создаются до монтирования)
  */
 export function agentSandbox({
   userId,
@@ -222,6 +225,8 @@ export function agentSandbox({
   root = null,
   command,
   protect = [],
+  rwOnly = null,
+  roTrusted = [],
   extraRo = pathList(process.env.SANDBOX_RO_PATHS),
   home = sandboxHome(userId),
   uploads = uploadsDir(userId),
@@ -231,17 +236,19 @@ export function agentSandbox({
 }) {
   const inner = findCommand(command);
   if (!inner) throw new SandboxError(`команда не найдена: ${command}`, { key: 'err.sandboxCommand', vars: { command } });
-  for (const p of [root ?? cwd, ...extraRo]) {
+  const top = root ?? (roTrusted.length ? null : cwd);
+  for (const p of [top, ...extraRo]) {
     if (p && isWithin(p, DATA_DIR)) throw new SandboxError(`папка ${p} лежит в данных бота`, { key: 'err.sandboxDataDir', vars: { path: p } });
   }
-  const rw = [root ?? cwd, home, outbox];
-  const ro = [uploads, ...commandBinds(inner), ...nodeBinds(), ...extraRo, resolvConf()].filter(Boolean);
+  const exact = Array.isArray(rwOnly) ? rwOnly.filter((p) => p && (!top || isWithin(p, top))) : null;
+  const rw = (exact ? [...exact, home, outbox] : [top, home, outbox]).filter(Boolean);
+  const ro = [...(exact && top ? [top] : []), ...roTrusted, uploads, ...commandBinds(inner), ...nodeBinds(), ...extraRo, resolvConf()].filter(Boolean);
   // свои каталоги сотрудника лежат внутри данных бота — это не утечка; опасна только папка, внутри которой лежит секрет
   for (const p of [...rw, ...ro]) {
     const secret = exposedSecret(p, [...secrets, ...protect]);
     if (secret) throw new SandboxError(`папку ${p} нельзя открыть песочнице: внутри неё ${secret}`, { key: 'err.sandboxSecret', vars: { path: p, secret } });
   }
-  for (const d of [home, uploads, outbox]) mkdirSync(d, { recursive: true });
+  for (const d of [home, uploads, outbox, ...(exact ?? [])]) mkdirSync(d, { recursive: true });
   return { command: bwrap, args: [...bwrapArgs({ cwd, rw, ro }), '--', inner], env: (base) => sandboxEnv(base, { home }) };
 }
 

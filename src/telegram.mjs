@@ -11,7 +11,10 @@ const FILE_BASE = `https://api.telegram.org/file/bot${process.env.TELEGRAM_BOT_T
  * Куда отправлять: id чата (число) или {chat_id, message_thread_id} — тема в личном чате с ботом (Bot API 9.3).
  * Возвращает параметры для метода отправки.
  */
-export const dest = (to) => (to && typeof to === 'object' ? (to.message_thread_id ? { chat_id: to.chat_id, message_thread_id: to.message_thread_id } : { chat_id: to.chat_id }) : { chat_id: to });
+export const dest = (to) =>
+  to && typeof to === 'object'
+    ? { chat_id: to.chat_id, ...(to.message_thread_id ? { message_thread_id: to.message_thread_id } : {}), ...(to.reply_parameters ? { reply_parameters: to.reply_parameters } : {}) }
+    : { chat_id: to };
 
 /** Ожидание ответа Telegram по умолчанию: без него оборванное соединение держит запрос до ~5 минут (таймауты Node). */
 export const TIMEOUT_MS = 30_000;

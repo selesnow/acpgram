@@ -5,7 +5,7 @@ import { cleanupUserFolders } from './appFolders.mjs';
 import { closeApiKeyProxy, proxyBlockedEngineIds, proxyEnabled, startApiKeyProxy } from './apiKeyProxy.mjs';
 import { DEFAULT_ENGINE, ENGINES, agentEnv, checkEngines, isRequired, setAvailability, setSandboxBroken, versionPolicy } from './engines.mjs';
 import { SANDBOX, checkInSandbox, probeSandbox } from './sandbox.mjs';
-import { choiceName, effectiveSelection, killProbes, migrateEngineAuth, refreshCatalogs } from './access.mjs';
+import { choiceName, effectiveSelection, forgetAllPersonalAuth, killProbes, migrateEngineAuth, refreshCatalogs } from './access.mjs';
 import { cleanupAsks } from './asks.mjs';
 import { handleEngine, onEngineCallback } from './engineUi.mjs';
 import { cancelLoginWait, handleLogin, onLoginCallback, onLoginInput } from './loginUi.mjs';
@@ -27,11 +27,13 @@ import { handleSupport, onSupportCallback, onSupportInput } from './supportUi.mj
 import { onFeedbackCallback, onFeedbackInput, verifyFeedbackTargets } from './feedbackUi.mjs';
 import { handleProfile, onProfileCallback, onProfileInput } from './profileUi.mjs';
 import { onQuickPromptCallback, onQuickPromptInput } from './quickPromptsUi.mjs';
+import { handleTemplates, onTemplateCallback, onTemplateInput } from './templatesUi.mjs';
 import { sendTopicQuickPrompts } from './quickPromptsView.mjs';
-import { handleSchedule, onScheduleCallback, scheduleDevOpen, scheduleEditText, setScheduler } from './scheduleUi.mjs';
+import { handleSchedule, onScheduleCallback, scheduleDevOpen, scheduleEditText, setPinner, setScheduler } from './scheduleUi.mjs';
 import { createScheduler } from './scheduler.mjs';
+import { pinSchedule, pinnedSchedulerDeps } from './pinnedWire.mjs';
 import { scheduleAccess } from './scheduleAccess.mjs';
-import { ADMIN_SANDBOX, closeSession, dropPermissions, endAgent, engineOf, errorRootOf, findState, getState, isAdmin, levelLabel, reserveSlot, shutdownAll, startIdleReaper, topicsOn, topicsSupport, userPath } from './state.mjs';
+import { ADMIN_SANDBOX, stopAllUserSessions, findGroupState, closeSession, dropPermissions, endAgent, engineOf, errorRootOf, findState, getState, isAdmin, levelLabel, reserveSlot, shutdownAll, startIdleReaper, topicsOn, topicsSupport, userPath } from './state.mjs';
 import { handleTopics, newTopic, onTopicsCallback } from './topicsUi.mjs';
 import { cancelSettingsInput, handleSettings, onSettingsCallback, onSettingsInput, restartNotice, setRestartHandler } from './settingsUi.mjs';
 import { RESTART_EXIT_CODE, finishRestartWatch } from './configRestart.mjs';
@@ -55,11 +57,17 @@ import { looksLikeSecret } from './pending.mjs';
 import { clearPendingInput } from './pendingInput.mjs';
 import { cleanupLogs, logError } from './log.mjs';
 import { maybeNotifyApp, maybeNotifySafety } from './warnings.mjs';
+import { hardeningWarnIds } from './hardening.mjs';
+import { currentHardening } from './hardeningRun.mjs';
 import { guardStatus } from './appGuard.mjs';
 import { audit } from './appAudit.mjs';
 import { denialText, limitDenial } from './appLimits.mjs';
-import { configureBotRouting, handleUpdate, setupCommands, sweepUpdateLimits } from './botRouting.mjs';
-import { appStatus, initApp, releaseAppOwner, setAppOwner, touchAppOwner } from './app/config.mjs';
+import { configureBotRouting, dispatchGroupCallback, handleText, handleUpdate, refreshUserMenu, setupCommands, sweepUpdateLimits } from './botRouting.mjs';
+import { createGroupRouting } from './groupRouting.mjs';
+import { createSupportReply } from './supportReply.mjs';
+import { currentHardening as groupHardening } from './hardeningRun.mjs';
+import { emailMissing } from './profileGate.mjs';
+import { appConfig, appEnabled, appReady, appStatus, initApp, releaseAppOwner, setAppOwner, touchAppOwner } from './app/config.mjs';
 import { errorPlain } from './app/errorText.mjs';
 import { appStartOf, commandAllowed, commandAllowOf } from './appMask.mjs';
 
@@ -91,8 +99,39 @@ const scheduler = createScheduler({
   concurrency: () => positiveEnv('SCHEDULE_CONCURRENCY', 2),
   dailyMax: () => positiveEnv('SCHEDULE_DAILY_MAX', 200),
   log,
+  ...pinnedSchedulerDeps,
 });
 setScheduler(scheduler);
+setPinner((s, by) => pinSchedule(s, { st: getState(s.user_id, s.chat_id, s.topic_id), by, runTurn, reserveSlot }));
+
+/** Рабочие группы (groupRouting.mjs) и ответ разработчика на обращение (supportReply.mjs). */
+const groups = createGroupRouting({
+  db,
+  tg,
+  t,
+  langOf,
+  say,
+  audit,
+  log,
+  now: Date.now,
+  adminId: ADMIN_ID,
+  isAdmin,
+  bot: () => ({ id: Number(botInfo.id), username: String(botInfo.username ?? '') }),
+  groupsEnabled: () => appReady() && Boolean(appConfig()?.groups?.enabled),
+  hardening: () => groupHardening(),
+  revokeAccess: async (userId) => {
+    forgetAllPersonalAuth(userId);
+    stopAllUserSessions(userId, 'revoked', { sync: true });
+    await refreshUserMenu(userId);
+  },
+  needsProfile: (userId) => emailMissing(userId),
+  getGroupState: (userId, chatId, threadId, replyTo) => getState(userId, chatId, threadId, { group: true, replyTo }),
+  findGroupState,
+  handleText: (st, text, opts) => handleText(st, text, opts),
+  dispatchCallback: (st, cb) => dispatchGroupCallback(st, cb),
+});
+const supportReply = createSupportReply({ db, tg, t, langOf, bot: () => ({ id: Number(botInfo.id) }), audit, log });
+setInterval(() => groups.sweepMembers().catch((e) => log('группы: проверка членства:', e.message)), 10 * 60_000).unref();
 
 const UPLOADS_QUOTA_MB = positiveEnv('UPLOADS_QUOTA_MB', 0);
 const MIN_FREE_MB = positiveEnv('MIN_FREE_MB', 100);
@@ -182,7 +221,17 @@ configureBotRouting({
   onQueueCallback,
   onScheduleCallback,
   onQuickPromptCallback,
+  onMyChatMember: groups.onMyChatMember,
+  onGroupMigrate: groups.onGroupMigrate,
+  onGroupMessage: groups.onGroupMessage,
+  onGroupCallback: groups.onGroupCallback,
+  onGroupsCallback: groups.onGroupsCallback,
+  handleGroups: groups.handleGroups,
+  onSupportReply: supportReply.onSupportReply,
   onQuickPromptInput,
+  onTemplateInput,
+  onTemplateCallback,
+  handleTemplates,
   onFeedbackCallback,
   onFeedbackInput,
   handleSupport,
@@ -365,6 +414,7 @@ async function main() {
   setInterval(catalogs, 24 * 3600_000).unref();
   const me = await tg('getMe');
   botInfo.username = me.username || me.active_usernames?.[0] || '';
+  botInfo.id = me.id;
   // настройки тем и групп бота (BotFullInfo, Bot API 10.5); администратор может менять их в /topics или в мастере настройки
   topicsSupport.enabled = Boolean(me.has_topics_enabled);
   topicsSupport.usersCreate = Boolean(me.allows_users_to_create_topics);
@@ -378,7 +428,7 @@ async function main() {
   await tg('setMySettings', { callback_query_mode: 'default' }).catch((e) => log('setMySettings callback_query_mode:', e.message));
   await setupCommands().catch((e) => log('настройка меню:', e.message));
   notifyInterrupted();
-  maybeNotifySafety();
+  maybeNotifySafety({ hardening: appEnabled() ? hardeningWarnIds(currentHardening()) : [] });
   maybeNotifyApp();
   void verifyFeedbackTargets(); // чаты отзывов из app.json: недоступные — предупреждение администратору
   guardStatus().then(
@@ -467,7 +517,7 @@ async function main() {
     let updates;
     try {
       // длинный опрос 30 с + запас: если соединение тихо оборвалось, через 45 с переподключаемся (а не через ~5 минут)
-      updates = await tg('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'callback_query', 'stopped_message_generation', 'widget_query'] }, { timeoutMs: 45_000 });
+      updates = await tg('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'callback_query', 'stopped_message_generation', 'widget_query', 'my_chat_member'] }, { timeoutMs: 45_000 });
     } catch (e) {
       if (isConflict(e)) {
         await new Promise((r) => setTimeout(r, onConflict(e)));

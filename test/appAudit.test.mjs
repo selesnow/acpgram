@@ -41,7 +41,7 @@ test('audit: события пишутся только для пользова�
   assert.equal(db.userEvents(APP).length, 1);
   assert.equal(db.userEvents(APP)[0].kind, 'budget_denied');
   assert.equal(db.userEvents(DEV).length, 0);
-  assert.equal(AUDIT_KINDS.length, 14);
+  assert.equal(AUDIT_KINDS.length, 25);
   const raw = JSON.stringify(db.requestEvents(id));
   assert.equal(raw.includes('sk-'), false);
 });
@@ -94,4 +94,27 @@ test('чистка истории удаляет старые события ж�
   d.cleanupHistory(5);
   assert.deepEqual(d.userEvents(5).map((e) => e.kind), ['turn_timeout']);
   d.close();
+});
+
+test('каждый вид события — в AUDIT_KINDS и с подписью журнала на трёх языках; код пишет только известные виды', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { AUDIT_KINDS } = await import('../src/appAudit.mjs');
+  const { t: tr } = await import('../src/i18n.mjs');
+  for (const kind of AUDIT_KINDS) {
+    for (const lang of ['en', 'ru', 'uk']) assert.notEqual(tr(`audit.kind.${kind}`, lang), `audit.kind.${kind}`, `${kind}/${lang}`);
+  }
+  // audit(userId, 'вид', …) во всех файлах src: вид обязан быть известен журналу
+  const used = new Set();
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (p.endsWith('.mjs')) for (const m of readFileSync(p, 'utf8').matchAll(/\baudit\([^,()]+(?:\([^()]*\))?[^,()]*,\s*'([a-z_]+)'/g)) used.add(m[1]);
+    }
+  };
+  const { fileURLToPath } = await import('node:url');
+  walk(fileURLToPath(new URL('../src', import.meta.url)));
+  assert.ok(used.size > 5);
+  for (const kind of used) assert.ok(AUDIT_KINDS.includes(kind), `неизвестный вид события: ${kind}`);
 });

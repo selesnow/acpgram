@@ -469,3 +469,123 @@ test('возобновление: срок считается от текуще�
   assert.equal(sch.resume(999), false);
   db.close();
 });
+
+// ---------- закреплённые скрипты (этап 5B) ----------
+
+/** Планировщик с закреплённым скриптом: runPinned/verifyPin/notePinFailure — фальшивые, ход агента — обычный. */
+function pinSetup({ verify = { ok: true }, pinned = [] } = {}) {
+  const calls = { pinned: [], failures: [], offers: [], tamper: [] };
+  const state = { pin: { schedule_id: 1, runtime: 'node', entry: 'run.mjs', failures: 0 }, results: pinned };
+  const s = setup({
+    pinOf: () => state.pin,
+    verifyPin: () => verify,
+    runPinned: async (sub, _pin, o) => {
+      calls.pinned.push({ id: sub.id, manual: o.manual });
+      return state.results.shift() ?? { status: 'ok', requestId: 77 };
+    },
+    notePinFailure: (_sub, _pin, error) => {
+      calls.failures.push(error);
+      state.pin = { ...state.pin, failures: state.pin.failures + 1 };
+      const unpinned = state.pin.failures >= 2;
+      if (unpinned) state.pin = null;
+      return { unpinned };
+    },
+    notePinSuccess: () => {},
+    notePinTamper: (sub) => {
+      calls.tamper.push(sub.id);
+      state.pin = null;
+    },
+    offerPin: (sub) => calls.offers.push(sub.id),
+  });
+  return { ...s, calls, state };
+}
+
+test('закреплённая подписка: выполняется скриптом, агент (runTurn) не запускается, запись запуска ok с requestId', async () => {
+  const { db, log, sch, add, calls } = pinSetup();
+  const id = add();
+  await sch.tick();
+  assert.deepEqual(calls.pinned, [{ id, manual: false }]);
+  assert.equal(log.turns.length, 0, 'модель не нужна');
+  const [run] = db.scheduleRuns(id);
+  assert.deepEqual([run.status, run.request_id], ['ok', 77]);
+  assert.equal(db.getSchedule(id).last_status, 'ok');
+  assert.deepEqual(log.audits.map((a) => a.kind), ['schedule_run']);
+  assert.deepEqual(calls.offers, [], 'кнопку «Закрепить» не предлагаем у уже закреплённой');
+  db.close();
+});
+
+test('сбой скрипта: этот же запуск делает агент, в промпт добавлена ошибка; запись сбоя скрипта и запись запуска агента', async () => {
+  const { db, log, sch, add, calls } = pinSetup({ pinned: [{ status: 'error', error: 'exit 1: boom' }] });
+  const id = add();
+  await sch.tick();
+  assert.deepEqual(calls.failures, ['exit 1: boom']);
+  assert.equal(log.turns.length, 1);
+  assert.match(log.turns[0].text, /^Сделай отчёт\n\n\[AcpGram\] The pinned script failed: exit 1: boom\. Do the task yourself\.$/);
+  const statuses = db.scheduleRuns(id).map((r) => r.status).sort();
+  assert.deepEqual(statuses, ['error', 'ok']);
+  assert.equal(db.getSchedule(id).fail_count, 0, 'подписка в целом выполнена: паузы нет');
+  db.close();
+});
+
+test('хеш не совпал: событие безопасности — скрипт не запускается, открепление сразу (не сбой), запуск делает агент', async () => {
+  const { db, log, sch, add, calls } = pinSetup({ verify: { ok: false, reason: 'hash' } });
+  const id = add();
+  await sch.tick();
+  assert.deepEqual(calls.pinned, []);
+  assert.deepEqual(calls.failures, [], 'подмена копии не считается обычным сбоем');
+  assert.deepEqual(calls.tamper, [id]);
+  assert.equal(log.turns.length, 1);
+  assert.match(log.turns[0].text, /pinned copy was changed/);
+  db.close();
+});
+
+test('копия пропала (не подмена): обычный сбой скрипта, запуск делает агент', async () => {
+  const { db, log, sch, add, calls } = pinSetup({ verify: { ok: false, reason: 'missing' } });
+  add();
+  await sch.tick();
+  assert.deepEqual(calls.failures, ['script copy missing']);
+  assert.deepEqual(calls.tamper, []);
+  assert.equal(log.turns.length, 1);
+  db.close();
+});
+
+test('два сбоя скрипта подряд: открепление и сообщение пользователю с кнопкой «Закрепить»', async () => {
+  const { db, ctl, log, sch, add, calls } = pinSetup({ pinned: [{ status: 'error', error: 'e1' }, { status: 'error', error: 'e2' }] });
+  add({ cron: '* * * * *' });
+  await sch.tick();
+  ctl.now += 61_000;
+  db.updateSchedule(1, { next_run_at: iso(ctl.now - 1000) });
+  await sch.tick();
+  assert.deepEqual(calls.failures, ['e1', 'e2']);
+  assert.ok(log.said.some((m) => /sch\.pin\.autoUnpinned/.test(m.text)));
+  db.close();
+});
+
+test('«Проверить скрипт» (scriptOnly): без агента и без повтора; ошибка — сообщение, без закрепления — nopin', async () => {
+  const { db, log, sch, add } = pinSetup({ pinned: [{ status: 'error', error: 'boom' }] });
+  const id = add();
+  const r = await sch.runNow(id, { scriptOnly: true });
+  assert.deepEqual([r.status, r.reason], ['error', 'boom']);
+  assert.equal(log.turns.length, 0);
+  assert.ok(log.said.some((m) => /sch\.pin\.testFail/.test(m.text)));
+  db.close();
+
+  const plain = setup();
+  const id2 = plain.add();
+  assert.equal((await plain.sch.runNow(id2, { scriptOnly: true })).status, 'nopin');
+  assert.equal(plain.log.turns.length, 0);
+  plain.db.close();
+});
+
+test('успешный запуск агента у незакреплённой подписки: предлагается «Закрепить» на заголовке', async () => {
+  const offers = [];
+  const { db, sch, add } = setup({
+    pinOf: () => null,
+    sendHeader: async () => ({ message_id: 9, chat: { id: 7 } }),
+    offerPin: (_s, _st, header) => offers.push(header.message_id),
+  });
+  add();
+  await sch.tick();
+  assert.deepEqual(offers, [9]);
+  db.close();
+});

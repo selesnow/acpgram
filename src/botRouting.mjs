@@ -138,6 +138,7 @@ function newCommand(d, st) {
 export const COMMANDS = [
   { name: 'active', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/active') },
   { name: 'users', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/users') },
+  { name: 'groups', admin: true, menu: (_d, admin) => admin, run: (d, st) => d.handleGroups(st) },
   { name: 'invite', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/invite') },
   { name: 'usage', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/usage') },
   { name: 'settings', admin: true, menu: (_d, admin) => admin, button: true, run: (d, st) => d.handleSettings(st) },
@@ -154,6 +155,7 @@ export const COMMANDS = [
   { name: 'topics', menu: (d, admin) => admin || d.topicsSupport.enabled, button: true, run: (d, st) => d.handleTopics(st) },
   { name: 'schedule', menu: (d, admin, app) => admin || Boolean(app) || Boolean(d.scheduleDevOpen?.()), run: (d, st) => d.handleSchedule(st) },
   { name: 'profile', menu: true, button: true, run: (d, st) => d.handleProfile(st) },
+  { name: 'templates', menu: (_d, _admin, app) => Boolean(app), button: true, run: (d, st) => d.handleTemplates(st) },
   { name: 'support', menu: (_d, _admin, app) => Boolean(app), button: true, run: (d, st) => d.handleSupport(st) },
   { name: 'language', aliases: ['lang'], menu: true, button: true, run: languageCommand },
   { name: 'keyboard', menu: true, run: (d, st, arg) => sendReplyKeyboard(d, st, arg) },
@@ -194,6 +196,7 @@ async function handleTextWith(d, st, text, { quote = null, messageId = null } = 
 
   if (await d.onSettingsInput(st, text)) return;
   if (d.onQuickPromptInput && (await d.onQuickPromptInput(st, text))) return;
+  if (d.onTemplateInput && (await d.onTemplateInput(st, text))) return;
   if (d.onProfileInput && (await d.onProfileInput(st, text, { messageId }))) return;
   if (d.onFeedbackInput && (await d.onFeedbackInput(st, text))) return;
   if (d.onSupportInput && (await d.onSupportInput(st, text))) return;
@@ -240,7 +243,7 @@ const menuForWith = (d, lang, admin) =>
   COMMANDS.filter((c) => (typeof c.menu === 'function' ? c.menu(d, admin) : c.menu) && (admin || !c.admin)).map((c) => ({ command: c.name, description: d.t(`menu.${c.name}`, lang) }));
 
 /** Префикс колбэка → команда, которой он принадлежит: по нему закрываются старые кнопки закрытых команд. */
-const GATED_PREFIXES = { nav: 'project', fl: 'files', gt: 'git', eng: 'engine', mdl: 'model', lg: 'login', sch: 'schedule' };
+const GATED_PREFIXES = { nav: 'project', fl: 'files', gt: 'git', eng: 'engine', mdl: 'model', lg: 'login', sch: 'schedule', tm: 'templates', tp: 'templates' };
 
 /** Меню команд пользователя приложения: только разрешённые ему команды. */
 const menuForUser = (d, lang, allow) =>
@@ -334,6 +337,9 @@ async function greetUserTopic(d, userId, chatId, threadId, msg) {
   }
   await d.sendTopicQuickPrompts?.(st.to, userId, lang);
 }
+
+/** Служебное сообщение «группа стала супергруппой» (в старом чате migrate_to_chat_id, в новом migrate_from_chat_id). */
+const isGroupMigration = (msg) => Boolean(msg) && (msg.migrate_to_chat_id != null || msg.migrate_from_chat_id != null) && msg.chat?.type !== 'private';
 
 export const createBotRouting = (d) => {
   const updateHits = new Map();
@@ -506,10 +512,11 @@ export const createBotRouting = (d) => {
     }
   }
 
-  async function callbackUpdate(from, cb, chatId, threadId) {
+  async function callbackUpdate(from, cb, chatId, threadId, groupState = null) {
     const data = cb.data || '';
     if (data.startsWith('adm:')) return d.isAdmin(from.id) ? d.onAdminCallback(cb) : d.tg('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
-    const st = d.getState(from.id, chatId, threadId);
+    if (data.startsWith('grp:')) return d.isAdmin(from.id) ? d.onGroupsCallback(cb) : d.tg('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
+    const st = groupState ?? d.getState(from.id, chatId, threadId);
     // старые кнопки закрытых команд (пользователь приложения, права изменились): проверка по префиксу колбэка
     const gated = GATED_PREFIXES[data.split(':')[0]] ?? (data === 'wid:model' ? 'model' : null);
     if (gated && !allowedCmd(d, from.id, gated)) return d.tg('answerCallbackQuery', { callback_query_id: cb.id, text: d.t('cmd.unavailable', d.langOf(from.id)) }).catch(() => {});
@@ -524,6 +531,7 @@ export const createBotRouting = (d) => {
     if (data.startsWith('ask:')) return d.onAskCallback(st, cb);
     if (data.startsWith('sch:')) return d.onScheduleCallback(st, cb);
     if (data.startsWith('qp:')) return d.onQuickPromptCallback(st, cb);
+    if (data.startsWith('tm:') || data.startsWith('tp:')) return d.onTemplateCallback(st, cb);
     if (data.startsWith('pf:')) return d.onProfileCallback(st, cb);
     if (data.startsWith('fb:')) return d.onFeedbackCallback(st, cb);
     if (data.startsWith('sp:')) return d.onSupportCallback(st, cb);
@@ -554,6 +562,10 @@ export const createBotRouting = (d) => {
   }
 
   async function handleUpdate(u) {
+    // бота добавили в группу или удалили из неё (Bot API: my_chat_member приходит отдельным апдейтом, без message)
+    if (u.my_chat_member) return d.onMyChatMember?.(u.my_chat_member);
+    // группа стала супергруппой (у чата новый id): служебное сообщение приходит и от анонимного администратора, поэтому до проверки автора
+    if (isGroupMigration(u.message)) return d.onGroupMigrate?.(u.message);
     const actor = u.message?.from || u.callback_query?.from || u.widget_query?.from || (u.stopped_message_generation ? { id: u.stopped_message_generation.chat?.id ?? '?' } : null);
     if (actor && tooManyUpdates(actor.id)) return;
 
@@ -565,8 +577,11 @@ export const createBotRouting = (d) => {
     const cb = u.callback_query;
     const from = msg?.from || cb?.from;
     if (!from || from.is_bot) return;
-    if (msg && msg.chat.type !== 'private') return;
-    if (cb?.message?.chat && cb.message.chat.type !== 'private') return;
+    // ответ разработчика на карточку обращения (двусторонний /support): чат поддержки не обязан быть чатом пользователей бота
+    if (msg?.reply_to_message && d.onSupportReply && (await d.onSupportReply(msg))) return;
+    // рабочие группы (этап 5D): своя маршрутизация, доступ по членству; без неё сообщения из групп по-прежнему игнорируются
+    if (msg && msg.chat.type !== 'private') return d.onGroupMessage?.(msg);
+    if (cb?.message?.chat && cb.message.chat.type !== 'private') return d.onGroupCallback?.(cb);
     const chatId = msg?.chat.id ?? cb.message?.chat?.id ?? from.id;
 
     d.noteTgLang(from.id, from.language_code);
@@ -595,6 +610,8 @@ export const createBotRouting = (d) => {
     sweepUpdateLimits,
     handleText,
     handleUpdate,
+    /** Кнопка из группы: обычный разбор колбэков, но с диалогом участника в этой группе. */
+    dispatchGroupCallback: (st, cb) => callbackUpdate(cb.from, cb, st.chatId, st.threadId, st),
     menuFor: (lang, admin) => menuForWith(d, lang, admin),
     setupCommands: () => setupCommandsWith(d),
     refreshUserMenu: (userId) => refreshUserMenuWith(d, userId),
@@ -616,6 +633,7 @@ const current = () => {
 export const hasAccess = (id) => current().hasAccess(id);
 export const handleText = (st, text, opts) => current().handleText(st, text, opts);
 export const handleUpdate = (u) => current().handleUpdate(u);
+export const dispatchGroupCallback = (st, cb) => current().dispatchGroupCallback(st, cb);
 export const tooManyUpdates = (id) => current().tooManyUpdates(id);
 export const sweepUpdateLimits = () => current().sweepUpdateLimits();
 export const menuFor = (lang, admin) => current().menuFor(lang, admin);

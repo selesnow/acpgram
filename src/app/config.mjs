@@ -9,6 +9,8 @@ import { normalizeQuickPrompts } from './quickPrompts.mjs';
 import { validTimezone } from '../schedule/cron.mjs';
 import { normalizeDomain } from '../profile.mjs';
 import { normalizeHygiene } from './hygiene.mjs';
+import { normalizeGroups } from './groups.mjs';
+import { normalizeTemplates } from './templates.mjs';
 import { claimOwner, readOwner, releaseOwner, touchOwner } from './owner.mjs';
 
 export const APP_CONFIG_PATH = join('.acpgram', 'app.json');
@@ -27,10 +29,12 @@ const MAX_FILE_BYTES = 256 * 1024;
  *   ui: {showSteps: boolean, showTokens: boolean, showModel: boolean},
  *   writable: string[],
  *   quickPrompts: import('./quickPrompts.mjs').QuickPrompt[],
- *   schedule: {enabled: boolean, maxPerUser: number, timezone: string|null, minIntervalMinutes: number, catchUpHours: number},
+ *   schedule: {enabled: boolean, maxPerUser: number, timezone: string|null, minIntervalMinutes: number, catchUpHours: number, pinScripts: boolean},
  *   feedback: {chat: string|null, escalate: string|null},
  *   profile: {emailRequired: boolean, emailDomains: string[]},
  *   hygiene: import('./hygiene.mjs').Hygiene,
+ *   templates: import('./templates.mjs').Templates,
+ *   groups: import('./groups.mjs').Groups,
  *   secrets: {files: string[], minLength: number, ignore: string[]},
  *   userFolders: boolean,
  *   limits: import('./limits.mjs').Limits,
@@ -226,11 +230,14 @@ export function validateAppConfig(raw, { engineIds, projectDir }) {
     errors.push(fail(`schedule.${key}`, 'badRange', { min, max }));
     return def;
   };
+  if (sch.pinScripts !== undefined && typeof sch.pinScripts !== 'boolean') errors.push(fail('schedule.pinScripts', 'notBoolean'));
   const minIntervalMinutes = intField('minIntervalMinutes', 1, 10080, 60);
   const catchUpHours = intField('catchUpHours', 0, 168, 12);
   const feedback = normalizeFeedback(o.feedback, errors);
   const profile = normalizeProfile(o.profile, errors);
   const hygiene = normalizeHygiene(o.hygiene, errors);
+  const templates = normalizeTemplates(o.templates, errors);
+  const groups = normalizeGroups(o.groups, errors);
   if (o.userFolders !== undefined && typeof o.userFolders !== 'boolean') errors.push(fail('userFolders', 'notBoolean'));
   const secrets = normalizeSecrets(o.secrets, errors);
   const userFolders = o.userFolders === true;
@@ -250,10 +257,12 @@ export function validateAppConfig(raw, { engineIds, projectDir }) {
       ui,
       writable,
       quickPrompts,
-      schedule: { enabled: flag(sch.enabled, false), maxPerUser, timezone, minIntervalMinutes, catchUpHours },
+      schedule: { enabled: flag(sch.enabled, false), maxPerUser, timezone, minIntervalMinutes, catchUpHours, pinScripts: flag(sch.pinScripts, false) },
       feedback,
       profile,
       hygiene,
+      templates,
+      groups,
       secrets,
       userFolders,
       retentionDays,

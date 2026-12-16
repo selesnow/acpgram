@@ -18,6 +18,7 @@ import { BOT_PATHS } from './userRoots.mjs';
 import { setEnvKey } from './settingsStore.mjs';
 import { applyRootChange } from './state.mjs';
 import { maybeNotifyApp } from './warnings.mjs';
+import { currentHardening } from './hardeningRun.mjs';
 import { checkFeedbackTargets, problemLines, verifyFeedbackTargets } from './feedbackUi.mjs';
 
 const engineIds = () => Object.keys(ENGINES);
@@ -58,9 +59,16 @@ export function appView(lang, guard = null, problems = []) {
   const rows = [];
   if (s.enabled) rows.push([{ text: t('app.cfg.btn.reload', lang), callback_data: 'cfg:ar' }]);
   rows.push([{ text: t(s.enabled ? 'app.cfg.btn.change' : 'app.cfg.btn.set', lang), callback_data: 'cfg:ap' }]);
+  if (s.enabled) rows.push([{ text: t('app.cfg.btn.hard', lang), callback_data: 'cfg:ah' }]);
   if (s.enabled) rows.push([{ text: t('app.cfg.btn.disable', lang), callback_data: 'cfg:ad' }]);
   rows.push(back(lang));
   return { text: lines.join('\n'), markup: { inline_keyboard: rows } };
+}
+
+/** Экран «Защита сервера»: чек-лист проверок и подсказка, как усилить. */
+export function hardeningView(lang, checks = currentHardening()) {
+  const lines = [t('hard.title', lang), '', ...checks.map((c) => t(c.key, lang, c.vars ?? {})), '', t('hard.howto', lang)];
+  return { text: lines.join('\n'), markup: { inline_keyboard: [[{ text: t('cfg.btn.back', lang), callback_data: 'cfg:a' }]] } };
 }
 
 /** Экран с проверкой git-стража (асинхронно: запускает git). */
@@ -145,6 +153,11 @@ export async function onAppCallback(st, _cb, { ack, edit }, action) {
     await afterAppChange('reload');
     await ack(t(appStatus().ready ? 'app.cfg.reloaded' : 'app.cfg.reloadFailed', lang));
     return edit(await appViewWithGuard(lang));
+  }
+  if (action === 'ah') {
+    if (!appStatus().enabled) return ack(t('proj.stale', lang));
+    await ack();
+    return edit(hardeningView(lang));
   }
   if (action === 'ap') {
     await ack();

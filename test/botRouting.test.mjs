@@ -186,8 +186,8 @@ test('импорт botRouting.mjs: без опроса, .env, process.exit и с
 });
 
 test('COMMANDS и BOT_COMMANDS: порядок, флаги, псевдонимы', () => {
-  assert.deepEqual(COMMANDS.map((c) => c.name), ['active', 'users', 'invite', 'usage', 'settings', 'login', 'project', 'files', 'git', 'engine', 'model', 'new', 'sessions', 'stop', 'close', 'topics', 'schedule', 'profile', 'support', 'language', 'keyboard', 'help', 'start']);
-  assert.deepEqual(COMMANDS.filter((c) => c.admin).map((c) => c.name), ['active', 'users', 'invite', 'usage', 'settings']);
+  assert.deepEqual(COMMANDS.map((c) => c.name), ['active', 'users', 'groups', 'invite', 'usage', 'settings', 'login', 'project', 'files', 'git', 'engine', 'model', 'new', 'sessions', 'stop', 'close', 'topics', 'schedule', 'profile', 'templates', 'support', 'language', 'keyboard', 'help', 'start']);
+  assert.deepEqual(COMMANDS.filter((c) => c.admin).map((c) => c.name), ['active', 'users', 'groups', 'invite', 'usage', 'settings']);
   assert.deepEqual(COMMANDS.find((c) => c.name === 'close').aliases, ['exit']);
   assert.deepEqual(COMMANDS.find((c) => c.name === 'language').aliases, ['lang']);
   assert.equal(BOT_COMMANDS.has('exit'), true);
@@ -921,4 +921,90 @@ test('меню Telegram: у пользователя приложения сво
   } finally {
     cleanup();
   }
+});
+
+// ---------- рабочие группы (этап 5D): разводка handleUpdate ----------
+
+const groupMsg = (id, text = 'привет', extra = {}) => ({ message: { from: from(id), chat: { id: -1001, type: 'supergroup' }, text, message_id: 5, ...extra }, update_id: id });
+
+test('группы: сообщение из группы уходит в onGroupMessage, кнопка из группы — в onGroupCallback; личные чаты работают как прежде', async () => {
+  const seen = [];
+  const { deps, calls } = depsFor({ onGroupMessage: async (msg) => seen.push(['msg', msg.chat.id, msg.text]), onGroupCallback: async (cb) => seen.push(['cb', cb.data]) });
+  const routing = createBotRouting(deps);
+  await routing.handleUpdate(groupMsg(USER, '@bot вопрос'));
+  await routing.handleUpdate({ callback_query: { id: 'c', from: from(USER), data: 'fb:+:1', message: { chat: { id: -1001, type: 'supergroup' }, message_id: 9 } }, update_id: 2 });
+  assert.deepEqual(seen, [['msg', -1001, '@bot вопрос'], ['cb', 'fb:+:1']]);
+  assert.deepEqual(calls.filter((c) => c[0] === 'getUser'), [], 'до решения группового модуля личный доступ не проверяется');
+  await routing.handleUpdate(message(USER, 'личный вопрос'));
+  assert.equal(seen.length, 2);
+  assert.ok(names(calls).includes('runTurn') || names(calls).includes('say') || names(calls).length > 0);
+});
+
+test('группы: сообщения ботов из группы не передаются; без группового обработчика группы игнорируются', async () => {
+  const seen = [];
+  const { deps } = depsFor({ onGroupMessage: async (msg) => seen.push(msg.text) });
+  const routing = createBotRouting(deps);
+  await routing.handleUpdate({ message: { from: { id: 5, is_bot: true }, chat: { id: -1001, type: 'group' }, text: 'бот' }, update_id: 1 });
+  assert.deepEqual(seen, []);
+});
+
+test('my_chat_member идёт в onMyChatMember до проверки доступа; без обработчика игнорируется', async () => {
+  const seen = [];
+  const { deps } = depsFor({ onMyChatMember: async (u) => seen.push(u.new_chat_member.status) });
+  const routing = createBotRouting(deps);
+  await routing.handleUpdate({ my_chat_member: { chat: { id: -5, type: 'group' }, from: from(STRANGER), new_chat_member: { status: 'member' } }, update_id: 1 });
+  assert.deepEqual(seen, ['member']);
+  const { deps: d2, calls } = depsFor();
+  await createBotRouting(d2).handleUpdate({ my_chat_member: { chat: { id: -5, type: 'group' }, new_chat_member: { status: 'member' } }, update_id: 1 });
+  assert.deepEqual(calls, []);
+});
+
+test('ответ разработчика: реплай, который распознан как ответ на обращение, не идёт дальше (в том числе в личном чате администратора)', async () => {
+  const replied = [];
+  const { deps, calls } = depsFor({ onSupportReply: async (msg) => (replied.push(msg.text), msg.text === 'ответ') });
+  const routing = createBotRouting(deps);
+  await routing.handleUpdate(message(ADMIN, 'ответ', { reply_to_message: { message_id: 3 } }));
+  assert.deepEqual(replied, ['ответ']);
+  assert.deepEqual(names(calls).filter((x) => x === 'runTurn'), [], 'ответ не стал запросом к агенту');
+  await routing.handleUpdate(message(ADMIN, 'обычный реплай', { reply_to_message: { message_id: 4 } }));
+  assert.deepEqual(replied, ['ответ', 'обычный реплай'], 'не карточка — проверка прошла и обработка продолжилась');
+  await routing.handleUpdate(groupMsg(USER, 'ответ', { reply_to_message: { message_id: 3 } }));
+  assert.equal(replied.length, 3, 'ответ из группы поддержки тоже проверяется до группового модуля');
+});
+
+test('grp:* кнопки — только администратору; /groups — команда администратора', async () => {
+  const seen = [];
+  const { deps, calls } = depsFor({ onGroupsCallback: async (cb) => seen.push(cb.data), handleGroups: async () => seen.push('groups') });
+  const routing = createBotRouting(deps);
+  await routing.handleUpdate(callback(ADMIN, 'grp:ok:-1'));
+  await routing.handleUpdate(callback(USER, 'grp:ok:-1'));
+  assert.deepEqual(seen, ['grp:ok:-1']);
+  assert.ok(calls.some((c) => c[0] === 'tg' && c[1] === 'answerCallbackQuery'), 'сотрудник получил пустой ответ на кнопку');
+  const st = deps.getState(ADMIN, ADMIN, null);
+  await routing.handleText(st, '/groups');
+  assert.deepEqual(seen, ['grp:ok:-1', 'groups']);
+  const st2 = deps.getState(USER, USER, null);
+  await routing.handleText(st2, '/groups');
+  assert.equal(seen.length, 2, 'сотруднику /groups недоступна');
+});
+
+test('dispatchGroupCallback: кнопка группы разбирается с диалогом участника в группе, а не личным', async () => {
+  const states = [];
+  const { deps } = depsFor({ onAskCallback: async (st) => states.push(st) });
+  const routing = createBotRouting(deps);
+  const groupState = { userId: USER, chatId: -1001, threadId: null, group: { chatId: -1001 }, busy: false, agent: null };
+  await routing.dispatchGroupCallback(groupState, { id: 'c', from: from(USER), data: 'ask:1:2', message: { chat: { id: -1001, type: 'supergroup' }, message_id: 9 } });
+  assert.deepEqual(states, [groupState]);
+});
+
+test('переезд группы в супергруппу: служебное сообщение идёт в onGroupMigrate до проверки автора (в том числе от анонимного администратора)', async () => {
+  const seen = [];
+  const { deps, calls } = depsFor({ onGroupMigrate: async (msg) => seen.push([msg.chat.id, msg.migrate_to_chat_id ?? msg.migrate_from_chat_id]), onGroupMessage: async () => seen.push('обычное') });
+  const routing = createBotRouting(deps);
+  await routing.handleUpdate({ message: { from: from(USER), chat: { id: -5, type: 'group' }, migrate_to_chat_id: -1005, message_id: 1 }, update_id: 1 });
+  await routing.handleUpdate({ message: { from: { id: 1087968824, is_bot: true, username: 'GroupAnonymousBot' }, chat: { id: -1005, type: 'supergroup' }, migrate_from_chat_id: -5, message_id: 2 }, update_id: 2 });
+  assert.deepEqual(seen, [[-5, -1005], [-1005, -5]]);
+  await routing.handleUpdate({ message: { from: from(USER), chat: { id: USER, type: 'private' }, migrate_to_chat_id: -1, text: 'x', message_id: 3 }, update_id: 3 });
+  assert.equal(seen.length, 2, 'в личном чате такого сообщения не бывает и оно не считается переездом');
+  assert.ok(Array.isArray(calls));
 });

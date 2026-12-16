@@ -82,7 +82,7 @@ export async function runTurn(st, text, { files = [], quote = null, scheduled = 
     const topical = extractTopicMarks(titled.text);
     // метки расписания вырезаются всегда; предложение подписки — только тому, кому расписание разрешено, и не из запуска подписки
     const scheduleMarks = extractScheduleMarks(topical.text);
-    const schedules = !scheduled && scheduleAccess(st.userId).ok ? scheduleMarks.marks : [];
+    const schedules = !scheduled && !st.group && scheduleAccess(st.userId).ok ? scheduleMarks.marks : [];
     const gitMarks = extractGitMarks(scheduleMarks.text);
     // у пользователя приложения Git закрыт: метки вырезаются из ответа, кнопок отправки и получения нет
     const gitted = isAppUser(st.userId) ? { ...gitMarks, actions: [] } : gitMarks;

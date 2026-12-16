@@ -272,6 +272,9 @@ test('/support: описание → карточка и файл с после�
   assert.equal(file.text.includes('0123456789ABCDEF'), false, 'секрет в файле скрыт');
   assert.ok(to(APP2, from).some((c) => /Passed to the developers/.test(text(c))));
   assert.ok(db.lastEscalationAt(APP2));
+  // карточка привязана к сообщению в чате обращений: реплай разработчика найдёт обращение (этап 5D)
+  const bound = Array.from({ length: 400 }, (_, i) => db.feedbackByMessage(ESC, i)).find(Boolean);
+  assert.deepEqual([bound?.user_id, bound?.kind, bound?.tg_chat], [APP2, 'escalation', ESC]);
   assert.ok(db.requestEvents(exchanges.at(-1).rid).some((e) => e.kind === 'escalated'), 'событие аудита');
   // лимит: повторное обращение раньше 10 минут не уходит
   from = calls.length;

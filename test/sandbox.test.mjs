@@ -324,3 +324,14 @@ test('проверка при старте: рабочая песочница п
   assert.equal(missing.ok, false);
   assert.match(missing.hint, /bubblewrap/);
 });
+
+test('agentSandbox rwOnly: проект приложения — на чтение, на запись только перечисленные папки (порядок: ro раньше rw)', () => {
+  const work = join(ws1, 'work', '1001');
+  const sb = boxFor(1001, { rwOnly: [work, join(base, 'вне-проекта')] });
+  const idx = (flag, path) => sb.args.findIndex((x, i) => x === flag && sb.args[i + 1] === path);
+  assert.ok(idx('--ro-bind-try', ws1) >= 0, 'проект монтируется на чтение');
+  assert.ok(idx('--bind', work) > idx('--ro-bind-try', ws1), 'запись вложенной папки идёт после чтения проекта');
+  assert.equal(idx('--bind', ws1), -1, 'весь проект на запись не открыт');
+  assert.equal(idx('--bind', join(base, 'вне-проекта')), -1, 'папка вне проекта отброшена');
+  assert.ok(existsSync(work), 'несуществующая папка создана до монтирования');
+});
