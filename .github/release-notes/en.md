@@ -1,13 +1,1 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
-- [skip] **Work groups:** more reliable periodic membership checks and delayed disconnect when the bot is re-added.
-- [low] **Groups:** a group that becomes a supergroup keeps its connection and members; the membership check puts much less load on Telegram in large groups.
-- [normal] **Buttons that run as scripts:** a saved request button can become a script (“⚙️ Save as a script”) — from then on it runs without the model, faster and cheaper; if the script fails, the agent does the request.
-- [high] **Work groups:** add the bot to a team group and mention it — group members get their own dialogs and access by membership. The administrator connects each group with a button and manages them in /groups.
-- [normal] **Developer replies:** reply to a support card and the answer reaches the user through the bot.
-- [normal] **Saved request buttons:** press 👍 under a good answer and choose “⭐ Save as a button” — your request becomes a button in /start and in new topics (you may add `{fields}` the bot asks for). Manage them in /templates; the administrator can make a button shared for everyone.
-- [normal] **Pinned subscription scripts:** after a successful run, press “📌 Pin” and the agent turns the run into a script; from then on the subscription runs it without the model — faster and cheaper. If the script fails, the agent does that run; two failures in a row unpin it.
-- [normal] **Server protection check:** `/settings` → Application → “🛡 Server protection” shows whether the bot runs without administrator rights, under a separate account, in a sandbox and with a closed data folder, and how to improve it. The administrator is warned once at startup.
-- [normal] **Exact write access for application users (Linux sandbox):** the application project is read-only; only their `writable` folders are writable. A ready Docker template for one application is in `docker/app`.
-- [low] **Queue buttons fixed:** the “Message queued” notice now always loses its Run/Cancel buttons and gets its final status, even if the message is replaced, cancelled or sent while the notice is still being delivered.
-- [normal] **Several bots on one server:** give each bot its own name (`ACPGRAM_INSTANCE`) and service (`acpgram-<name>`), pick it with `--instance` / `--home`, and list all of them with `acpgram instances`. The setup wizard asks for the name when another bot is already installed.
-- [low] **Shared Telegram token:** if two bots use the same token, the administrator is told once instead of the bot silently failing; an application project can belong to one bot only.
