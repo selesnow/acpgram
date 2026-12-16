@@ -18,7 +18,24 @@ export async function githubApi(path, token, repo, options = {}) {
   return body;
 }
 
-export async function clearRemote(token, repo, branch, version) {
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Merge PR заметок; GitHub может ещё несколько секунд считать свежий PR готовым к слиянию (405/409). */
+export async function mergePullRequest(number, token, repo, { sleep = defaultSleep, attempts = 6 } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await githubApi(`pulls/${number}/merge`, token, repo, {
+        method: 'PUT',
+        body: JSON.stringify({ merge_method: 'squash' })
+      });
+    } catch (e) {
+      if (attempt >= attempts || !/^GitHub API (405|409)\b/.test(e.message)) throw e;
+      await sleep(attempt * 1000);
+    }
+  }
+}
+
+export async function clearRemote(token, repo, branch, version, options = {}) {
   const template = notesTemplate();
   const updates = [];
   for (const locale of LOCALES) {
@@ -56,10 +73,7 @@ export async function clearRemote(token, repo, branch, version) {
     method: 'POST',
     body: JSON.stringify({ title, head, base: branch, body: title })
   });
-  await githubApi(`pulls/${pr.number}/merge`, token, repo, {
-    method: 'PUT',
-    body: JSON.stringify({ merge_method: 'squash' })
-  });
+  await mergePullRequest(pr.number, token, repo, options);
   console.log(`release notes: merged ${head} into ${branch}`);
 }
 

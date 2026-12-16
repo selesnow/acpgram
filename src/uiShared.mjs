@@ -4,8 +4,12 @@ import { escHtml } from './telegram.mjs';
 
 export const DOCS_URL = 'https://alexey-seleznev.pro/acpgram/docs/';
 
-export const helpMarkup = (lang = DEFAULT_LANG) => ({
-  inline_keyboard: [[{ text: t('help.btn.browser', lang), url: DOCS_URL }, { text: t('help.btn.app', lang), web_app: { url: DOCS_URL } }]],
+export const helpMarkup = (lang = DEFAULT_LANG, { group = false } = {}) => ({
+  inline_keyboard: [[
+    { text: t('help.btn.browser', lang), url: DOCS_URL },
+    // Telegram не принимает web_app-кнопки в сообщениях групп (BUTTON_TYPE_INVALID): в группе оставляем только ссылку.
+    ...(group ? [] : [{ text: t('help.btn.app', lang), web_app: { url: DOCS_URL } }]),
+  ]],
 });
 
 export const docsMenuButton = () => ({ type: 'web_app', text: '📖 Docs', web_app: { url: DOCS_URL } });

@@ -54,6 +54,34 @@ test('clearRemote: очищает заметки через PR, а не прям
   assert.equal(parseBody(mergeCall.options).merge_method, 'squash');
 });
 
+test('clearRemote: merge PR повторяется при 405 Base branch was modified', async () => {
+  const sleeps = [];
+  let merges = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    if (String(url).includes('/contents/') && !options.method) {
+      return response({ content: Buffer.from('- [high] item\n').toString('base64'), sha: 'sha' });
+    }
+    if (String(url).includes('/git/ref/heads/')) return response({ object: { sha: 'base-sha' } });
+    if (String(url).endsWith('/git/refs')) return response({ ref: 'refs/heads/release-notes-reset' });
+    if (options.method === 'PUT' && String(url).includes('/contents/')) return response({ content: { sha: 'new-sha' } });
+    if (String(url).endsWith('/pulls')) return response({ number: 7 });
+    if (String(url).endsWith('/pulls/7/merge')) {
+      merges++;
+      if (merges <= 2) return { ok: false, status: 405, json: async () => ({ message: 'Base branch was modified. Review and try the merge again.' }) };
+      return response({ merged: true });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  };
+  try {
+    await clearRemote('token', 'owner/repo', 'main', 'v1.2.3', { sleep: async (ms) => sleeps.push(ms) });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(merges, 3);
+  assert.deepEqual(sleeps, [1000, 2000]);
+});
+
 test('clearRemote: ничего не делает, если заметки уже пустые', async () => {
   const calls = [];
   const originalFetch = globalThis.fetch;

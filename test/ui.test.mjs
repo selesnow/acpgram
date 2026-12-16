@@ -461,6 +461,11 @@ test('help: кнопки ведут на страницу справки и от
     assert.equal(kb.inline_keyboard[0][0].url, DOCS_URL);
     assert.deepEqual(Object.keys(kb.inline_keyboard[0][1]), ['text', 'web_app']);
     assert.equal(kb.inline_keyboard[0][1].web_app.url, DOCS_URL);
+    // В группе web_app-кнопка недопустима (Telegram: BUTTON_TYPE_INVALID) — остаётся только обычная ссылка.
+    const groupKb = helpMarkup(lang, { group: true });
+    assert.equal(groupKb.inline_keyboard[0].length, 1);
+    assert.deepEqual(Object.keys(groupKb.inline_keyboard[0][0]), ['text', 'url']);
+    assert.equal(groupKb.inline_keyboard[0][0].url, DOCS_URL);
     assert.ok(t('help.text', lang, { url: DOCS_URL }).includes(DOCS_URL));
     assert.ok(t('menu.help', lang).trim());
     assert.ok(startView({ level: 'Full', project: 'p', engine: 'Gemini', isAdmin: false, lang }).includes(t('help.help', lang)));

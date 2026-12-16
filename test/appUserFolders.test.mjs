@@ -7,11 +7,13 @@ import { test } from 'node:test';
 process.env.ACPGRAM_HOME = mkdtempSync(join(tmpdir(), 'acpgram-uf-'));
 process.env.TELEGRAM_BOT_TOKEN ??= 'test';
 process.env.ALLOWED_USER_ID ??= '1';
-import { ensureUserFolders, inOtherUserFolder, inUserWritable, initApp, userWorkdir, userWritable, validateAppConfig, appConfig } from '../src/app/config.mjs';
-import { appPermissionDecision } from '../src/app/permit.mjs';
-import { identityEnv } from '../src/app/identity.mjs';
-import { appRoleNote } from '../src/app/notes.mjs';
-import { opencodeAppPermissions } from '../src/engines/helpers/opencode.mjs';
+// Все модули бота загружаются после установки ACPGRAM_HOME: статические импорты выполняются до кода модуля
+// и успевали зафиксировать DATA_DIR = <репозиторий>/data, из-за чего тест открывал общую data/bot.db.
+const { ensureUserFolders, inOtherUserFolder, inUserWritable, initApp, userWorkdir, userWritable, validateAppConfig, appConfig } = await import('../src/app/config.mjs');
+const { appPermissionDecision } = await import('../src/app/permit.mjs');
+const { identityEnv } = await import('../src/app/identity.mjs');
+const { appRoleNote } = await import('../src/app/notes.mjs');
+const { opencodeAppPermissions } = await import('../src/engines/helpers/opencode.mjs');
 
 const base = { name: 'A', engines: { mode: 'fixed', default: 'gemini', allowed: { gemini: {} } }, writable: ['work/', 'out'], userFolders: true };
 function setup(extra = {}) {

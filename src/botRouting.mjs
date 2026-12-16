@@ -78,7 +78,7 @@ const sendStart = async (d, st) => {
 const helpCommand = (d, st) => {
   const lang = d.langOf(st.userId);
   const note = d.engineOf(st).chatNoteKey ? `\n\n${d.t(d.engineOf(st).chatNoteKey, lang)}` : '';
-  return d.say(st.to, d.t('help.text', lang, { url: d.DOCS_URL }) + note, { reply_markup: d.helpMarkup(lang) });
+  return d.say(st.to, d.t('help.text', lang, { url: d.DOCS_URL }) + note, { reply_markup: d.helpMarkup(lang, { group: Boolean(st.group) }) });
 };
 
 /** Кнопка «⏹ Остановить» под сообщениями «запрос ещё выполняется» — вместо набора /stop. */
@@ -122,8 +122,9 @@ function closeCommand(d, st) {
 
 function newCommand(d, st) {
   const lang = d.langOf(st.userId);
-  if (d.topicsOn(st.userId)) return d.newTopic(st);
-  if (st.busy) return d.say(st.to, d.t('busy.stop', lang), { reply_markup: stopMarkup(d, lang) });
+  // В группе тем нет (чат не форум): /new просто начинает новую сессию в диалоге участника.
+  if (!st.group && d.topicsOn(st.userId)) return d.newTopic(st);
+  if (st.busy) return st.group ? d.say(st.to, d.t('busy.stop', lang)) : d.say(st.to, d.t('busy.stop', lang), { reply_markup: stopMarkup(d, lang) });
   d.endAgent(st, 'new');
   return d.say(st.to, d.t('new.done', lang, { engine: d.engineOf(st).label, project: d.userPath(st.userId, st.project, lang) }));
 }

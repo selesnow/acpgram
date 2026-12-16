@@ -102,7 +102,10 @@ const depsFor = (overrides = {}) => {
     handleSchedule: rec('handleSchedule'),
     onScheduleCallback: rec('onScheduleCallback'),
     handleUnknownUser: rec('handleUnknownUser'),
-    helpMarkup: () => ({ inline_keyboard: [[{ text: 'docs', url: 'https://docs.example' }]] }),
+    helpMarkup: (lang, opts) => {
+      calls.push(['helpMarkup', lang, opts]);
+      return { inline_keyboard: [[{ text: 'docs', url: 'https://docs.example' }]] };
+    },
     isAdmin: (id) => id === ADMIN,
     isAutoTopicCommand: () => false,
     isImageMime: () => false,
@@ -527,6 +530,15 @@ test('configureBotRouting: публичный handleUpdate работает на
   assert.equal(all(calls, 'runTurn').length, 1);
 });
 
+test('/help в группе: helpMarkup получает group=true (без web_app-кнопки)', async () => {
+  const { deps, calls } = depsFor();
+  const routing = createBotRouting(deps);
+  const st = { ...deps.getState(USER, -500, null), group: { chatId: -500, threadId: null } };
+  await routing.handleText(st, '/help');
+  const call = first(calls, 'helpMarkup');
+  assert.deepEqual(call?.[2], { group: true });
+});
+
 test('/help: для Grok добавляется короткая справка по отличиям от TUI', async () => {
   const { deps, calls } = depsFor({ engineOf: () => ({ id: 'grok', chatNoteKey: 'grok.note' }) });
   const routing = createBotRouting(deps);
@@ -597,6 +609,20 @@ test('команды /language, /start, /stop, /close, /new: аргументы 
   await createBotRouting(newFree.deps).handleText(stNewFree, '/new');
   assert.deepEqual(first(newFree.calls, 'endAgent'), ['endAgent', stNewFree, 'new']);
   assert.ok(first(newFree.calls, 'say')[2].startsWith('new.done'));
+
+  // В группе тем нет: даже при включённых темах /new не создаёт форумную тему, а начинает новую сессию.
+  const groupNew = depsFor({ topicsOn: () => true });
+  const stGroupNew = { ...groupNew.deps.getState(USER, -500, null), group: { chatId: -500, threadId: null } };
+  await createBotRouting(groupNew.deps).handleText(stGroupNew, '/new');
+  assert.equal(first(groupNew.calls, 'newTopic'), undefined);
+  assert.deepEqual(first(groupNew.calls, 'endAgent'), ['endAgent', stGroupNew, 'new']);
+  assert.ok(first(groupNew.calls, 'say')[2].startsWith('new.done'));
+  const groupBusy = depsFor({ topicsOn: () => true });
+  const stGroupBusy = { ...groupBusy.deps.getState(USER, -500, null), group: { chatId: -500, threadId: null }, busy: true };
+  await createBotRouting(groupBusy.deps).handleText(stGroupBusy, '/new');
+  assert.equal(first(groupBusy.calls, 'newTopic'), undefined);
+  assert.equal(first(groupBusy.calls, 'say')[2], t('busy.stop', 'en'));
+  assert.equal(first(groupBusy.calls, 'say')[3], undefined);
 });
 
 test('setupCommands и sweepUpdateLimits: меню всех языков и уборка старых лимитов', async () => {
