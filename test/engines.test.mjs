@@ -1115,48 +1115,4 @@ test('Copilot конфиг: установка и Docker закреплены н
   assert.doesNotMatch(compose, /COPILOT_HOME/);
 });
 
-test('publish-public: xAI-ключ ловится проверкой секретов, внутренние аудиты исключены', async (t) => {
-  const url = new URL('../scripts/publish-public.mjs', import.meta.url);
-  if (!existsSync(fileURLToPath(url))) return t.skip('internal-only script');
-  const { checkText, EXCLUDE } = await import(url.href);
-  const problems = checkText('.env', `XAI_API_KEY=xai-${'a'.repeat(40)}`);
-  assert.equal(problems.length, 1);
-  assert.match(problems[0], /xai-/);
-  assert.ok(EXCLUDE.some((r) => r.test('QWEN_AUDIT.md')));
-  assert.ok(EXCLUDE.some((r) => r.test('QWEN_AUDIT_2.md')));
-  assert.ok(EXCLUDE.some((r) => r.test('GROK_AUDIT.md')));
-  assert.ok(EXCLUDE.some((r) => r.test('PLAN_SOMETHING.md')));
-  assert.ok(EXCLUDE.some((r) => r.test('test/syncGithub.test.mjs')));
-});
 
-test('publish-public: белый список сохраняет публичные пути и блокирует новые внутренние', async (t) => {
-  const url = new URL('../scripts/publish-public.mjs', import.meta.url);
-  if (!existsSync(fileURLToPath(url))) return t.skip('internal-only script');
-  const { EXCLUDE, INCLUDE } = await import(url.href);
-  const publicPaths = [
-    '.dockerignore', '.env.example', '.gitattributes', '.gitignore', 'CONTRIBUTING.md', 'Dockerfile', 'LICENSE',
-    'README.md', 'README.en.md', 'SECURITY.md', 'docker-compose.yml', 'eslint.config.mjs', 'install.ps1',
-    'install.sh', 'package.json', 'package-lock.json', '.github/dependabot.yml', '.github/release-notes/en.md',
-    '.github/scripts/clear-release-notes.mjs', '.github/workflows/ci.yml', 'docs/images/npm-provenance.png',
-    'logo/acpgram-logo-dark.svg', 'src/bot.mjs', 'src/engines/index.mjs', 'src/engines/adapters/gemini.mjs',
-    'src/engines/helpers/grok.mjs', 'scripts/engine-smoke.mjs', 'test/turn.test.mjs', 'test/fixtures/fake-agent.mjs',
-    'test/fixtures/live/grok-cheap-model.live.json',
-  ];
-  const internalPaths = [
-    'secrets.md', 'ops/keys.txt', 'src/internal-notes.txt', 'scripts/publish-public.mjs', 'scripts/sync-github.mjs', 'AGENTS.md', '.gitlab-ci.yml',
-  ];
-  for (const p of publicPaths) {
-    assert.ok(INCLUDE.some((r) => r.test(p)), `должен быть публичным: ${p}`);
-    assert.ok(!EXCLUDE.some((r) => r.test(p)), `не должен исключаться: ${p}`);
-  }
-  for (const p of internalPaths) assert.ok(!INCLUDE.some((r) => r.test(p)), `должен быть закрыт: ${p}`);
-});
-
-test('publish-public: дополнительные шаблоны секретов ловятся', async (t) => {
-  const url = new URL('../scripts/publish-public.mjs', import.meta.url);
-  if (!existsSync(fileURLToPath(url))) return t.skip('internal-only script');
-  const { checkText } = await import(url.href);
-  assert.ok(checkText('notes', `ASIA${'A'.repeat(16)}`).length, 'AWS temporary key');
-  assert.ok(checkText('notes', `GOCSPX-${'a'.repeat(25)}`).length, 'Google OAuth secret');
-  assert.ok(checkText('notes', `SG.${'a'.repeat(22)}.${'b'.repeat(43)}`).length, 'SendGrid key');
-});

@@ -1,3 +1,4 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
+- [high] **Створення проєктів застосунків із термінала:** команда `acpgram app init [тека]` створює або доповнює проєкт режиму застосунку (`.acpgram/app.json`, `AGENTS.md`, `welcome.md`, `.gitignore`, теки для запису), не перезаписуючи наявні файли, перевіряє конфіг, за згодою створює git-репозиторій із першим комітом; підтримує `--name`, `--engine`, `--model`, `--writable`, `--no-git`, `--yes`, `--dry-run`.
 - [low] **Робочі групи:** `/help` і `/new` тепер коректно працюють у звичайних групах — довідка приходить без недоступної кнопки, а `/new` починає новий діалог замість спроби створити тему.
 - [skip] **Надійність релізів і тестів:** очищення накопичених нотаток релізу повторює злиття під час гонки, тест особистих папок не відкриває спільну базу.

@@ -36,6 +36,9 @@ export function route(argv) {
       return { run: 'service.mjs', args: rest };
     case 'instances':
       return { instances: true };
+    case 'app':
+      if (rest[0] === 'init') return { run: 'appInit.mjs', args: rest.slice(1) };
+      return { error: tc('appInit.usage') };
     case 'update':
       return { update: true };
     case 'version':

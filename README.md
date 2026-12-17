@@ -416,6 +416,8 @@ The second way to use AcpGram is a **wrapper around a coding agent for people wh
 
 **Setting it up**
 
+A starter project can be created or completed with `acpgram app init [folder]`: it adds only the missing `.acpgram/app.json`, `AGENTS.md`, `welcome.md`, `.gitignore` and `writable` folders without overwriting existing files, validates the config and (on confirmation or for a new folder) initializes a git repository with a first commit of the created files only. Options: `--name`, `--engine`, `--model`, `--writable`, `--no-git`, `--yes`, `--dry-run`; help — `acpgram app init --help`.
+
 1. Prepare the application project: `AGENTS.md`, skills, MCP. The folder must be a git repository with at least one commit — the project protection relies on it.
 2. Create `.acpgram/app.json` (described below).
 3. Set the folder: `APP_PROJECT=<path>` in `.env`, or `/settings` → "🧩 Application" → "Set application folder" — it applies immediately, no restart. The bot checks that the folder is not inside the bot data (`.env`, database) and does not contain it.

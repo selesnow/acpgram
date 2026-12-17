@@ -12,6 +12,7 @@ export const cliMessages_cli = {
   acpgram service stop     stop the service (it starts again after a reboot)
   acpgram service status | uninstall
   acpgram instances        bots (instances) on this server and their services
+  acpgram app init [dir]   create or complete an application project (Application Mode)
   acpgram update           update to the latest version
   acpgram version          version
 
@@ -27,6 +28,7 @@ https://github.com/{repo}`,
   acpgram service stop     остановить службу (после перезагрузки запустится снова)
   acpgram service status | uninstall
   acpgram instances        боты (экземпляры) на этом сервере и их службы
+  acpgram app init [папка] создать или дополнить проект приложения (режим приложения)
   acpgram update           обновить до последней версии
   acpgram version          версия
 
@@ -42,6 +44,7 @@ https://github.com/{repo}`,
   acpgram service stop     зупинити службу (після перезавантаження запуститься знову)
   acpgram service status | uninstall
   acpgram instances        боти (екземпляри) на цьому сервері та їхні служби
+  acpgram app init [тека]  створити або доповнити проєкт застосунку (режим застосунку)
   acpgram update           оновити до останньої версії
   acpgram version          версія
 
