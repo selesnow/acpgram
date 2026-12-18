@@ -28,10 +28,18 @@ setCliLang('en');
 const CLI = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 const ENGINE_IDS = ['gemini', 'claude', 'agy', 'codex', 'qwen', 'grok', 'opencode', 'copilot'];
 const tempDirs = [];
-after(() => tempDirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+// GitLab Runner on Windows runs as LocalSystem: os.tmpdir() is inside C:\Windows, which checkTarget rightly
+// rejects as a system folder. Such tests use a temporary folder next to the project instead.
+const fallbackTemp = process.platform === 'win32' && /^[a-z]:[\\/]windows(?:[\\/]|$)/i.test(tmpdir());
+const tempRoot = fallbackTemp ? join(process.cwd(), `.acpgram-test-tmp-${process.pid}`) : tmpdir();
+if (fallbackTemp) mkdirSync(tempRoot, { recursive: true });
+after(() => {
+  tempDirs.forEach((d) => rmSync(d, { recursive: true, force: true }));
+  if (fallbackTemp) rmSync(tempRoot, { recursive: true, force: true });
+});
 
 const tempDir = (prefix = 'acpgram-app-init-') => {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const dir = mkdtempSync(join(tempRoot, prefix));
   tempDirs.push(dir);
   return dir;
 };
