@@ -5,7 +5,8 @@
 // Правило безопасности: запускается только копия из DATA_DIR/pinned/<id> и только после сверки sha256. Файл в папке
 // проекта или в личной папке пользователя напрямую не выполняется: следующий ход агента подменил бы его.
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { closeSync, copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { openRegular } from './safeFs.mjs';
 import { basename, isAbsolute, join, normalize, sep } from 'node:path';
 import { scanFile } from './app/fileScan.mjs';
 
@@ -97,25 +98,27 @@ export function validatePin(dir, { find, masker = null }) {
   const ext = entry.slice(entry.lastIndexOf('.')).toLowerCase();
   if (!ENTRY_EXT[/** @type {'node'|'rscript'|'python'} */ (runtime)].includes(ext)) return { ok: false, error: 'entry' };
   const file = join(dir, entry);
-  let size;
+  let opened;
   try {
-    const info = lstatSync(file);
-    if (!info.isFile()) return { ok: false, error: 'entry' }; // ссылку не принимаем: она могла бы вести за пределы папки
-    size = info.size;
+    opened = openRegular(file); // ссылку не принимаем: она могла бы вести за пределы папки
   } catch {
     return { ok: false, error: 'entry' };
   }
-  if (size > MAX_ENTRY_BYTES) return { ok: false, error: 'entryBig' };
-  const outputsIn = raw.outputs ?? [];
-  if (!Array.isArray(outputsIn) || outputsIn.length > MAX_OUTPUTS) return { ok: false, error: 'outputs' };
-  const outputs = outputsIn.map(safeRelative);
-  if (outputs.some((o) => o === null)) return { ok: false, error: 'outputs' };
-  if (!runtimeCommand(runtime, entry, { find })) return { ok: false, error: 'noRuntime' };
-  if (masker) {
-    const found = scanFile(readFileSync(file), entry, masker);
-    if (found.found.length) return { ok: false, error: 'secret', names: found.found };
+  try {
+    if (opened.stat.size > MAX_ENTRY_BYTES) return { ok: false, error: 'entryBig' };
+    const outputsIn = raw.outputs ?? [];
+    if (!Array.isArray(outputsIn) || outputsIn.length > MAX_OUTPUTS) return { ok: false, error: 'outputs' };
+    const outputs = outputsIn.map(safeRelative);
+    if (outputs.some((o) => o === null)) return { ok: false, error: 'outputs' };
+    if (!runtimeCommand(runtime, entry, { find })) return { ok: false, error: 'noRuntime' };
+    if (masker) {
+      const found = scanFile(readFileSync(opened.fd), entry, masker);
+      if (found.found.length) return { ok: false, error: 'secret', names: found.found };
+    }
+    return { ok: true, manifest: { runtime, entry, outputs: /** @type {string[]} */ (outputs) } };
+  } finally {
+    closeSync(opened.fd);
   }
-  return { ok: true, manifest: { runtime, entry, outputs: /** @type {string[]} */ (outputs) } };
 }
 
 /**
@@ -142,12 +145,18 @@ export function installPin(/** @type {string} */ srcDir, /** @type {string} */ d
  * @param {{entry: string, sha256: string}} pin @param {string} destDir
  */
 export function verifyPin(pin, destDir) {
+  let opened;
   try {
-    const file = join(destDir, pin.entry);
-    if (!existsSync(file) || !lstatSync(file).isFile()) return { ok: false, reason: 'missing' };
-    return sha256Of(readFileSync(file)) === pin.sha256 ? { ok: true } : { ok: false, reason: 'hash' };
+    opened = openRegular(join(destDir, pin.entry));
   } catch {
     return { ok: false, reason: 'missing' };
+  }
+  try {
+    return sha256Of(readFileSync(opened.fd)) === pin.sha256 ? { ok: true } : { ok: false, reason: 'hash' };
+  } catch {
+    return { ok: false, reason: 'missing' };
+  } finally {
+    closeSync(opened.fd);
   }
 }
 

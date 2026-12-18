@@ -3,10 +3,11 @@
 // каждому сотруднику свой `.gemini` и свой каталог приложения, поэтому Google-вход у всех раздельный, а бот не хранит
 // токенов: их пишет сам CLI. Из настроек бота переносится только `modelProvider`, чтобы вход по ключу Gemini работал
 // как раньше (SECRET_KEYS и прочие настройки не копируются).
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DATA_DIR } from '../../app.mjs';
+import { FileSafetyError, openRegular, writeNewText, writeTextAtomic } from '../../safeFs.mjs';
 
 /** Каталог `.gemini` сотрудника — аналог домашнего `~/.gemini` для Antigravity. */
 export const agyGeminiDir = (userId, base = DATA_DIR) => join(base, 'homes', String(userId ?? 0), '.gemini');
@@ -22,18 +23,34 @@ export const agyHasLogin = (userId, base = DATA_DIR) =>
   existsSync(agyLoginMarker(userId, base)) || existsSync(join(agyGeminiDir(userId, base), 'antigravity', 'state.json'));
 
 const SETTINGS_KEYS = ['modelProvider'];
+const MAX_SETTINGS_BYTES = 64 * 1024;
 const seededMarker = (target) => `${target}.acpgram-seeded`;
+
+/** Чтение JSON-настроек через один дескриптор (без гонки между проверкой пути и чтением). */
+function readSettingsJson(file) {
+  const { fd, stat } = openRegular(file);
+  try {
+    if (stat.size > MAX_SETTINGS_BYTES) throw new FileSafetyError('tooBig');
+    return JSON.parse(readFileSync(fd, 'utf8'));
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /** Переносит безопасные настройки CLI в каталог сотрудника, если своих ещё нет. */
 function seedSettings(target, source) {
-  if (existsSync(target) || !existsSync(source)) return;
   try {
-    const parsed = JSON.parse(readFileSync(source, 'utf8'));
+    const parsed = readSettingsJson(source);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
     const copy = {};
     for (const key of SETTINGS_KEYS) if (parsed[key] !== undefined) copy[key] = parsed[key];
     if (!Object.keys(copy).length) return;
-    writeFileSync(target, `${JSON.stringify(copy, null, 2)}\n`, { mode: 0o600 });
+    try {
+      writeNewText(target, `${JSON.stringify(copy, null, 2)}\n`, { mode: 0o600 });
+    } catch (e) {
+      if (/** @type {any} */ (e)?.code === 'EEXIST') return;
+      throw e;
+    }
     writeFileSync(seededMarker(target), `${JSON.stringify(copy)}\n`, { mode: 0o600 });
   } catch {
     /* чужие настройки не обязательны: без них Antigravity просто спросит вход */
@@ -46,11 +63,21 @@ function seedSettings(target, source) {
  */
 function stripSeededSettings(target) {
   const marker = seededMarker(target);
-  if (!existsSync(marker)) return;
   try {
-    const seeded = JSON.parse(readFileSync(marker, 'utf8'));
-    if (existsSync(target) && seeded && typeof seeded === 'object' && !Array.isArray(seeded)) {
-      const parsed = JSON.parse(readFileSync(target, 'utf8'));
+    let seeded;
+    try {
+      seeded = readSettingsJson(marker);
+    } catch (e) {
+      if (/** @type {any} */ (e)?.code === 'ENOENT') return;
+      throw e;
+    }
+    if (seeded && typeof seeded === 'object' && !Array.isArray(seeded)) {
+      let parsed = null;
+      try {
+        parsed = readSettingsJson(target);
+      } catch {
+        parsed = null;
+      }
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         let changed = false;
         for (const key of SETTINGS_KEYS) {
@@ -60,7 +87,7 @@ function stripSeededSettings(target) {
           }
         }
         if (changed) {
-          if (Object.keys(parsed).length) writeFileSync(target, `${JSON.stringify(parsed, null, 2)}\n`, { mode: 0o600 });
+          if (Object.keys(parsed).length) writeTextAtomic(target, `${JSON.stringify(parsed, null, 2)}\n`, { mode: 0o600 });
           else rmSync(target, { force: true });
         }
       }

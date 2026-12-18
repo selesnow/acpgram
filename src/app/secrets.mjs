@@ -8,9 +8,10 @@
 //   портило бы ответы и блокировало выгрузки;
 // - .env бота и переменные окружения бота — только переменные с «секретными» именами.
 // secrets.ignore — имена переменных, которые не скрываются никогда.
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
+import { readRegularText } from '../safeFs.mjs';
 
 /** Метка по умолчанию (без языка): в боте используется перевод secret.mark на языке пользователя. */
 export const MASK = '‹secret hidden›';
@@ -165,11 +166,10 @@ export function collectSecrets({ project = null, files = [], minLength = DEFAULT
   const found = [];
   for (const { path, mode } of sourceFiles({ project, files, envPath })) {
     try {
-      const info = statSync(path);
-      if (!info.isFile() || info.size > MAX_FILE_BYTES) continue;
-      found.push(...parseEnvText(readFileSync(path, 'utf8')).filter((e) => pick(mode, e)));
+      const text = readRegularText(path, { maxBytes: MAX_FILE_BYTES, checkPath: false });
+      found.push(...parseEnvText(text).filter((e) => pick(mode, e)));
     } catch {
-      /* файла нет или он недоступен: источник пропускается */
+      /* файла нет, он не обычный, слишком большой или недоступен: источник пропускается */
     }
   }
   for (const [name, value] of Object.entries(env)) if (value && SECRET_NAME.test(name)) found.push({ name, value });

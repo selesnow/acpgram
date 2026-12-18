@@ -14,9 +14,10 @@
 // Не охватывает: что агент делает вне проекта (песочница / права ОС), фоновые процессы, пережившие ход, файлы
 // и каталоги больше лимитов (они не попадут в карантин, но откат выполняется).
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DATA_DIR } from '../app.mjs';
+import { FileSafetyError, openRegular } from '../safeFs.mjs';
 import { GitError, assertPlainConfig, gitEnv, runGit } from '../git.mjs';
 
 const TIMEOUT_MS = 60_000;
@@ -98,13 +99,20 @@ function readGitState(gitDir) {
   /** @type {Map<string, string|null|undefined>} */
   const state = new Map();
   const read = (name) => {
+    const p = join(gitDir, ...name.split('/'));
+    let opened;
     try {
-      const p = join(gitDir, ...name.split('/'));
-      const st = lstatSync(p);
-      if (!st.isFile() || st.size > MAX_STATE_BYTES) return undefined;
-      return readFileSync(p, 'latin1');
+      opened = openRegular(p);
+    } catch (e) {
+      return e instanceof FileSafetyError ? undefined : null;
+    }
+    try {
+      if (opened.stat.size > MAX_STATE_BYTES) return undefined;
+      return readFileSync(opened.fd, 'latin1');
     } catch {
       return null;
+    } finally {
+      closeSync(opened.fd);
     }
   };
   for (const name of GIT_STATE_FILES) state.set(name, read(name));
@@ -147,11 +155,14 @@ function hashFiles(project, files) {
     if (map.size >= MAX_HASHED) break;
     const full = safeInside(project, rel);
     if (!full) continue;
+    let opened;
     try {
-      const st = lstatSync(full);
-      if (st.isFile() && st.size <= MAX_HASH_BYTES) map.set(rel, createHash('sha1').update(readFileSync(full)).digest('hex'));
+      opened = openRegular(full);
+      if (opened.stat.size <= MAX_HASH_BYTES) map.set(rel, createHash('sha1').update(readFileSync(opened.fd)).digest('hex'));
     } catch {
-      /* пропал или не читается — не сравниваем */
+      /* пропал, ссылка или не читается — не сравниваем */
+    } finally {
+      if (opened) closeSync(opened.fd);
     }
   }
   return map;

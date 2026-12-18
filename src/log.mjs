@@ -6,7 +6,12 @@ import { inspect } from 'node:util';
 import { clipLogLine } from './clip.mjs';
 
 const stamp = () => new Date().toISOString();
-const format = (args) => clipLogLine(args.map((a) => (typeof a === 'string' ? a : inspect(a, { depth: 3, breakLength: Infinity }))).join(' '));
+// В логи не должны попадать токены, ключи и прочие учётные данные из текста ошибок и ответов CLI.
+const format = (args) =>
+  clipLogLine(args.map((a) => (typeof a === 'string' ? a : inspect(a, { depth: 3, breakLength: Infinity }))).join(' ')).replace(
+    /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|\d{6,}:[A-Za-z0-9_-]{25,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g,
+    '[redacted]',
+  );
 
 export const log = (...a) => console.log(stamp(), format(a));
 

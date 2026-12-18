@@ -1,1 +1,2 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
+- [skip] **Безопасная работа с файлами и скрытие токенов в логах:** проверка и чтение файлов идут через один дескриптор, запись атомарная, закрыты предупреждения о гонках файлов; токены и ключи в сообщениях логов скрываются.

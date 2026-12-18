@@ -2,8 +2,9 @@
 // Режим приложения: описание бота-обёртки над код-агентом в файле <APP_PROJECT>/.acpgram/app.json.
 // Модуль чистый: проверяет и нормализует конфиг, читает его с диска и хранит текущее состояние (включено / ошибка).
 // Он ничего не знает о Telegram и движках: список id движков передаётся снаружи.
-import { lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { FileSafetyError, openRegular } from '../safeFs.mjs';
 import { normalizeLimits } from './limits.mjs';
 import { normalizeQuickPrompts } from './quickPrompts.mjs';
 import { validTimezone } from '../schedule/cron.mjs';
@@ -280,14 +281,22 @@ export function validateAppConfig(raw, { engineIds, projectDir }) {
 export function loadAppConfig(projectDir, { engineIds }) {
   const file = join(projectDir, APP_CONFIG_PATH);
   const off = (/** @type {AppError} */ e) => ({ ok: /** @type {const} */ (false), config: null, errors: [e] });
+  let opened;
+  try {
+    opened = openRegular(file);
+  } catch (e) {
+    const code = /** @type {NodeJS.ErrnoException} */ (e).code;
+    if (e instanceof FileSafetyError || code === 'EISDIR') return off(fail(APP_CONFIG_PATH, 'notFile'));
+    return off(fail(APP_CONFIG_PATH, 'unreadable', { code: code ?? '?' }));
+  }
   let text;
   try {
-    const st = lstatSync(file);
-    if (st.isSymbolicLink() || !st.isFile()) return off(fail(APP_CONFIG_PATH, 'notFile'));
-    if (st.size > MAX_FILE_BYTES) return off(fail(APP_CONFIG_PATH, 'tooBig', { kb: MAX_FILE_BYTES / 1024 }));
-    text = readFileSync(file, 'utf8');
+    if (opened.stat.size > MAX_FILE_BYTES) return off(fail(APP_CONFIG_PATH, 'tooBig', { kb: MAX_FILE_BYTES / 1024 }));
+    text = readFileSync(opened.fd, 'utf8');
   } catch (e) {
     return off(fail(APP_CONFIG_PATH, 'unreadable', { code: /** @type {NodeJS.ErrnoException} */ (e).code ?? '?' }));
+  } finally {
+    closeSync(opened.fd);
   }
   let raw;
   try {
@@ -400,14 +409,18 @@ function readProjectText(rel, project, maxBytes) {
   const file = join(project, ...parts);
   try {
     let cur = project;
-    for (const p of parts) {
+    for (const p of parts.slice(0, -1)) {
       cur = join(cur, p);
       if (lstatSync(cur).isSymbolicLink()) return null;
     }
-    const st = lstatSync(file);
-    if (!st.isFile() || st.size > maxBytes) return null;
-    const text = readFileSync(file, 'utf8');
-    return (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).trim() || null;
+    const { fd, stat } = openRegular(file);
+    try {
+      if (stat.size > maxBytes) return null;
+      const text = readFileSync(fd, 'utf8');
+      return (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).trim() || null;
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return null;
   }

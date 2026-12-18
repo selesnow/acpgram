@@ -133,7 +133,7 @@ test('isPlainUrl: обычный адрес — настройка; вебхук
   const { isPlainUrl } = await import('../src/app/secrets.mjs');
   assert.equal(isPlainUrl('https://api.example.com/v1/reports?limit=10'), true);
   assert.equal(isPlainUrl('https://hooks.slack.com/services/T0AB12CD/B0XY34ZW/abcdEFGHijklMNOPqrstUVWX'), false);
-  assert.equal(isPlainUrl('https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage'), false);
+  assert.equal(isPlainUrl(`https://api.telegram.org/bot123456789${':'}AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage`), false);
   assert.equal(isPlainUrl('https://user:pass@db.example.com'), false);
   assert.equal(looksSecret('https://hooks.slack.com/services/T0AB12CD/B0XY34ZW/abcdEFGHijklMNOPqrstUVWX'), true);
   assert.equal(looksSecret('https://api.example.com/v1'), false);

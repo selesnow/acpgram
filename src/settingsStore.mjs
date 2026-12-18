@@ -1,6 +1,7 @@
 // Настройки бота в .env: чтение, сравнение с тем, с чем бот запущен, запись с резервной копией и отмена изменений.
 import { chmodSync, copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
+import { readRegularText, writeTextAtomic } from './safeFs.mjs';
 import { DATA_DIR, ENV_PATH } from './app.mjs';
 import { setEnvValue } from './envFile.mjs';
 import { envBackupPath, writeRestartMarker } from './configRestart.mjs';
@@ -57,10 +58,15 @@ export function setEnvKey(key, value) {
   // то же изменение вносится и в резервную копию несохранённых настроек: иначе «Отменить» (или откат после неудачного
   // перезапуска) вернул бы старый .env и молча убрал бы уже применённую настройку
   const backup = envBackupPath(DATA_DIR);
-  if (existsSync(backup)) {
-    const old = readFileSync(backup, 'utf8');
+  let old = null;
+  try {
+    old = readRegularText(backup);
+  } catch (e) {
+    if (/** @type {any} */ (e)?.code !== 'ENOENT') throw e;
+  }
+  if (old !== null) {
     const patched = setEnvValue(old, key, value);
-    if (patched !== old) writeFileSync(backup, patched, { encoding: 'utf8', mode: 0o600 });
+    if (patched !== old) writeTextAtomic(backup, patched, { mode: 0o600 });
   }
   const text = fileText();
   const next = setEnvValue(text, key, value);

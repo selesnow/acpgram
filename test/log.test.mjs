@@ -24,6 +24,27 @@ test('log: добавляет отметку времени и обрезает 
   assert.ok(calls.error[0][1].length < 2200);
 });
 
+test('log: токены и ключи в сообщениях скрываются', () => {
+  const originalLog = console.log;
+  const originalError = console.error;
+  const calls = { log: [], error: [] };
+  console.log = (...args) => calls.log.push(args);
+  console.error = (...args) => calls.error.push(args);
+  const telegram = ['123456789', 'A'.repeat(35)].join(':');
+  const claude = `sk-ant-${'x'.repeat(24)}`;
+  try {
+    log(`вход: ${telegram}`);
+    logError(`ошибка: ${claude}`);
+  } finally {
+    console.log = originalLog;
+    console.error = originalError;
+  }
+  assert.equal(calls.log[0][1].includes(telegram), false);
+  assert.equal(calls.error[0][1].includes(claude), false);
+  assert.ok(calls.log[0][1].includes('[redacted]'));
+  assert.ok(calls.error[0][1].includes('[redacted]'));
+});
+
 test('cleanupLogs: удаляет только старые архивы debug.log и только при включённом сроке', () => {
   const dir = mkdtempSync(join(tmpdir(), 'bot-logs-'));
   const old = join(dir, 'debug.log.1');
