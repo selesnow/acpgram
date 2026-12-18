@@ -547,6 +547,26 @@ test('/help: для Grok добавляется короткая справка 
   assert.match(first(calls, 'say')[2], /grok\.note/);
 });
 
+test('/help пользователя приложения: своя справка отправляется через sendRich без общей документации', async () => {
+  const { deps, calls } = depsFor({ appHelpOf: () => ({ text: '# Help\n\nCustom app help' }) });
+  const routing = createBotRouting(deps);
+  const st = deps.getState(USER, USER, null);
+  await routing.handleText(st, '/help');
+  assert.deepEqual(first(calls, 'sendRich'), ['sendRich', USER, '# Help\n\nCustom app help']);
+  assert.equal(first(calls, 'helpMarkup'), undefined, 'общая документация не показывается');
+  assert.equal(first(calls, 'say'), undefined);
+});
+
+test('/help пользователя приложения: help задан, но файл не прочитан — понятное сообщение вместо документации', async () => {
+  const { deps, calls } = depsFor({ appHelpOf: () => ({ text: null }) });
+  const routing = createBotRouting(deps);
+  const st = deps.getState(USER, USER, null);
+  await routing.handleText(st, '/help');
+  assert.deepEqual(first(calls, 'say'), ['say', USER, 'help.appMissing']);
+  assert.equal(first(calls, 'sendRich'), undefined);
+  assert.equal(first(calls, 'helpMarkup'), undefined);
+});
+
 test('команды /language, /start, /stop, /close, /new: аргументы и состояния', async () => {
   const { deps, calls } = depsFor();
   const routing = createBotRouting(deps);

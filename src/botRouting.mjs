@@ -1,5 +1,6 @@
 import { rmSync } from 'node:fs';
 import { replyKeyboardKey, replyKeyboardOffKey } from './uiReply.mjs';
+import { neutralizeTgTags } from './uiShared.mjs';
 import { levelUsable } from './app/access.mjs';
 
 /** Есть ли у пользователя доступ: администратор или активный сотрудник. */
@@ -77,6 +78,11 @@ const sendStart = async (d, st) => {
 
 const helpCommand = (d, st) => {
   const lang = d.langOf(st.userId);
+  const custom = d.appHelpOf?.(st.userId) ?? null;
+  if (custom) {
+    if (!custom.text) return d.say(st.to, d.t('help.appMissing', lang));
+    return d.sendRich(st.to, neutralizeTgTags(custom.text));
+  }
   const note = d.engineOf(st).chatNoteKey ? `\n\n${d.t(d.engineOf(st).chatNoteKey, lang)}` : '';
   return d.say(st.to, d.t('help.text', lang, { url: d.DOCS_URL }) + note, { reply_markup: d.helpMarkup(lang, { group: Boolean(st.group) }) });
 };

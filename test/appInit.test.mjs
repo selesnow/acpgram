@@ -160,12 +160,15 @@ test('planScaffold + applyScaffold: создаёт файлы, повторно 
   assert.ok(existsSync(appJson));
   assert.ok(existsSync(join(project, 'AGENTS.md')));
   assert.ok(existsSync(join(project, 'welcome.md')));
+  assert.ok(existsSync(join(project, 'HELP.md')));
+  assert.ok(readFileSync(join(project, 'HELP.md'), 'utf8').includes('Demo'));
   assert.equal(readFileSync(join(project, '.gitignore'), 'utf8'), GITIGNORE);
   assert.ok(existsSync(join(project, 'work', '.gitkeep')));
   assert.ok(existsSync(join(project, 'output', '.gitkeep')));
   const loaded = loadAppConfig(project, { engineIds: ENGINE_IDS });
   assert.equal(loaded.ok, true, JSON.stringify(loaded.errors));
   assert.equal(loaded.config.name, 'Demo');
+  assert.equal(loaded.config.help, 'HELP.md');
 
   // существующие файлы не перезаписываются, повторный запуск идемпотентен
   writeFileSync(join(project, 'AGENTS.md'), 'custom agents', 'utf8');

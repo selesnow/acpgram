@@ -11,7 +11,7 @@ import { ENGINES } from './engines.mjs';
 import { APP_CONFIG_PATH, loadAppConfig } from './app/config.mjs';
 import { errorLine } from './app/errorText.mjs';
 import { t } from './i18n.mjs';
-import { expandPath, checkTarget, ownerStatus, welcomeFileState, inspectGit as inspectRepo } from './appProject.mjs';
+import { expandPath, checkTarget, ownerStatus, welcomeFileState, helpFileState, inspectGit as inspectRepo } from './appProject.mjs';
 
 const makeCheck = (id, status, code, vars = {}, details = undefined) => ({ id, status, code, vars, ...(details ? { details } : {}) });
 
@@ -82,6 +82,16 @@ function welcomeCheck(target, config) {
   return makeCheck('welcome', 'warn', 'welcome.missing', { file });
 }
 
+function helpCheck(target, config) {
+  const state = helpFileState(target, config.help);
+  const file = config.help;
+  if (state.state === 'skip') return makeCheck('help', 'skip', 'help.skip');
+  if (state.state === 'ok') return makeCheck('help', 'ok', 'help.ok', { kb: (state.size / 1024).toFixed(1) });
+  if (state.state === 'notFile') return makeCheck('help', 'warn', 'help.notFile', { file });
+  if (state.state === 'big') return makeCheck('help', 'warn', 'help.big', { file });
+  return makeCheck('help', 'warn', 'help.missing', { file });
+}
+
 function writableCheck(target, config) {
   const writable = config.writable;
   if (!writable.length) return makeCheck('writable', 'skip', 'writable.none');
@@ -143,9 +153,11 @@ export function collectProjectChecks(project, { engineIds, homeDir, lang = 'en',
   checks.push(cfg.check);
   if (cfg.config) {
     checks.push(welcomeCheck(project, cfg.config));
+    checks.push(helpCheck(project, cfg.config));
     checks.push(writableCheck(project, cfg.config));
   } else {
     checks.push(makeCheck('welcome', 'skip', 'welcome.skipConfig'));
+    checks.push(makeCheck('help', 'skip', 'help.skipConfig'));
     checks.push(makeCheck('writable', 'skip', 'writable.skipConfig'));
   }
   checks.push(gitCheck(project, { spawn, platform }));
@@ -160,7 +172,7 @@ export function checkProject(project, options = {}) {
   const summary = { ok: 0, warn: 0, fail: 0, skip: 0 };
   for (const check of checks) summary[check.status] += 1;
   const ok = summary.fail === 0 && (!strict || summary.warn === 0);
-  const publicConfig = config ? { name: config.name, engine: config.engines.default, welcome: config.welcome } : null;
+  const publicConfig = config ? { name: config.name, engine: config.engines.default, welcome: config.welcome, help: config.help } : null;
   return { ok, strict, project, config: publicConfig, checks, summary };
 }
 

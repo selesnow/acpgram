@@ -69,7 +69,7 @@ import { currentHardening as groupHardening } from './hardeningRun.mjs';
 import { emailMissing } from './profileGate.mjs';
 import { appConfig, appEnabled, appReady, appStatus, initApp, releaseAppOwner, setAppOwner, touchAppOwner } from './app/config.mjs';
 import { errorPlain } from './app/errorText.mjs';
-import { appStartOf, commandAllowed, commandAllowOf } from './appMask.mjs';
+import { appHelpOf, appStartOf, commandAllowed, commandAllowOf } from './appMask.mjs';
 
 /** Текст предупреждения о версии движка для журнала службы. */
 const versionWarnLog = (engine, s) => {
@@ -154,6 +154,7 @@ configureBotRouting({
   clearPendingInput,
   commandAllowed,
   commandAllowOf,
+  appHelpOf,
   appStartOf,
   closeSession,
   createAlbumBuffer,

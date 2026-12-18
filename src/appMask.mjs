@@ -1,10 +1,11 @@
 // Маска команд пользователя приложения: какие команды ему доступны сейчас (зависит от политики приложения и выданного).
 // Разработчикам и администратору разрешено всё. Сами правила — в app/policy.mjs, здесь только данные пользователя.
 import { userEngines } from './access.mjs';
-import { appConfig, readWelcome } from './app/config.mjs';
+import { appConfig, readHelp, readWelcome } from './app/config.mjs';
 import { appCaps, appCommandAllowed } from './app/policy.mjs';
 import { isAppUser } from './ctx.mjs';
 import { quickPromptRichRows } from './quickPromptsView.mjs';
+import { secretMasker } from './secretMask.mjs';
 
 /** Что показывать в ответе: ход работы, токены и стоимость, модель. У разработчика и администратора — всё. */
 const SHOW_ALL = Object.freeze({ showSteps: true, showTokens: true, showModel: true });
@@ -22,6 +23,20 @@ export const appStartOf = (/** @type {number} */ userId, lang = 'en') => {
   if (!isAppUser(userId)) return null;
   const c = appConfig();
   return { name: c?.name ?? '—', welcome: readWelcome(c?.welcome ?? null), showModel: Boolean(c?.ui.showModel), quick: quickPromptRichRows(userId, lang) };
+};
+
+/**
+ * Справка пользователя приложения: null — пользователь не приложения или help в app.json не задан (обычный /help);
+ * {text: null} — help задан, но файл не прочитан; {text} — текст файла с маскированием секретов приложения.
+ */
+export const appHelpOf = (/** @type {number} */ userId) => {
+  if (!isAppUser(userId)) return null;
+  const rel = appConfig()?.help ?? null;
+  if (!rel) return null;
+  const raw = readHelp(rel);
+  if (!raw) return { text: null };
+  const masker = secretMasker(userId);
+  return { text: masker ? masker.mask(raw) : raw };
 };
 
 /** Возможности интерфейса пользователя приложения: выбор движка и модели, личный вход, расписание. */

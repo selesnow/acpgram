@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { initApp, readWelcome } from '../src/app/config.mjs';
+import { initApp, readHelp, readWelcome } from '../src/app/config.mjs';
 import { finalExtras } from '../src/uiProgress.mjs';
 import { startView } from '../src/uiStart.mjs';
 
@@ -95,6 +95,36 @@ test('readWelcome: читает файл из проекта, остальное
     try {
       symlinkSync(join(outside, 'secret.md'), join(dir, 'link.md'));
       assert.equal(readWelcome('link.md'), null, 'ссылка наружу не читается');
+    } catch {
+      t.diagnostic('ссылки недоступны — часть проверки пропущена');
+    }
+  } finally {
+    initApp('', { engineIds: [] });
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test('readHelp: читает файл из проекта до 16 КБ, остальное — null', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'acphelp-'));
+  const outside = mkdtempSync(join(tmpdir(), 'acphelp-out-'));
+  try {
+    mkdirSync(join(dir, 'docs'));
+    writeFileSync(join(dir, 'HELP.md'), '\uFEFF  # Справка  \n', 'utf8');
+    writeFileSync(join(dir, 'docs', 'help.md'), 'вложенная', 'utf8');
+    writeFileSync(join(outside, 'secret.md'), 'секрет', 'utf8');
+    writeFileSync(join(dir, 'big.md'), 'x'.repeat(17 * 1024), 'utf8');
+    initApp(dir, { engineIds: [] });
+    assert.equal(readHelp('HELP.md'), '# Справка');
+    assert.equal(readHelp('docs/help.md'), 'вложенная');
+    assert.equal(readHelp('nope.md'), null);
+    assert.equal(readHelp('../secret.md'), null);
+    assert.equal(readHelp(join(outside, 'secret.md')), null);
+    assert.equal(readHelp('big.md'), null);
+    assert.equal(readHelp(null), null);
+    try {
+      symlinkSync(join(outside, 'secret.md'), join(dir, 'link.md'));
+      assert.equal(readHelp('link.md'), null, 'ссылка наружу не читается');
     } catch {
       t.diagnostic('ссылки недоступны — часть проверки пропущена');
     }

@@ -132,11 +132,12 @@ test('checkProject: полностью валидный проект — все 
   assert.equal(result.ok, true, JSON.stringify(result, null, 2));
   assert.equal(result.summary.fail, 0);
   assert.equal(result.summary.warn, 0);
-  assert.deepEqual(result.config, { name: 'Demo App', engine: 'opencode', welcome: 'welcome.md' });
+  assert.deepEqual(result.config, { name: 'Demo App', engine: 'opencode', welcome: 'welcome.md', help: null });
   assert.deepEqual(result.checks.map((c) => [c.id, c.status]), [
     ['agents', 'ok'],
     ['config', 'ok'],
     ['welcome', 'ok'],
+    ['help', 'skip'],
     ['writable', 'ok'],
     ['git', 'ok'],
     ['lock', 'ok'],
@@ -154,6 +155,7 @@ test('checkProject: нет app.json / битый app.json — fail и ошибк
   assert.equal(cfg1.status, 'fail');
   assert.equal(cfg1.code, 'config.missing');
   assert.equal(r1.checks.find((c) => c.id === 'welcome').status, 'skip');
+  assert.equal(r1.checks.find((c) => c.id === 'help').status, 'skip');
   assert.equal(r1.checks.find((c) => c.id === 'writable').status, 'skip');
 
   const broken = makeProject(base, { dir: 'broken', appJson: '{ broken' });
@@ -203,6 +205,28 @@ test('checkProject: AGENTS.md, welcome и writable — warn/fail по прави
   const p6 = makeProject(base, { dir: 'no-writable', config: { writable: [] }, git: true });
   const r6 = checkProject(p6, opts(base));
   assert.equal(r6.checks.find((c) => c.id === 'writable').status, 'skip');
+});
+
+test('checkProject: help — ok, missing, notFile, big и skip без настройки', () => {
+  const base = tempDir();
+  const ok = makeProject(base, { dir: 'help-ok', config: { help: 'HELP.md' }, git: true });
+  writeFileSync(join(ok, 'HELP.md'), '# Help\n\nText\n', 'utf8');
+  const rOk = checkProject(ok, opts(base));
+  assert.equal(rOk.checks.find((c) => c.id === 'help').status, 'ok');
+  assert.equal(rOk.checks.find((c) => c.id === 'help').code, 'help.ok');
+
+  const missing = makeProject(base, { dir: 'help-missing', config: { help: 'HELP.md' }, git: true });
+  const rMissing = checkProject(missing, opts(base));
+  assert.equal(rMissing.checks.find((c) => c.id === 'help').code, 'help.missing');
+  assert.equal(rMissing.checks.find((c) => c.id === 'help').status, 'warn');
+
+  const notFile = makeProject(base, { dir: 'help-not-file', config: { help: 'HELP.md' }, git: true });
+  mkdirSync(join(notFile, 'HELP.md'));
+  assert.equal(checkProject(notFile, opts(base)).checks.find((c) => c.id === 'help').code, 'help.notFile');
+
+  const big = makeProject(base, { dir: 'help-big', config: { help: 'HELP.md' }, git: true });
+  writeFileSync(join(big, 'HELP.md'), 'x'.repeat(17 * 1024), 'utf8');
+  assert.equal(checkProject(big, opts(base)).checks.find((c) => c.id === 'help').code, 'help.big');
 });
 
 test('checkProject: состояния git — none, parent, unavailable, no commits, dirty, worktree', () => {

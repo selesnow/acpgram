@@ -416,7 +416,7 @@ The second way to use AcpGram is a **wrapper around a coding agent for people wh
 
 **Setting it up**
 
-A starter project can be created or completed with `acpgram app init [folder]`: it adds only the missing `.acpgram/app.json`, `AGENTS.md`, `welcome.md`, `.gitignore` and `writable` folders without overwriting existing files, validates the config and (on confirmation or for a new folder) initializes a git repository with a first commit of the created files only. Options: `--name`, `--engine`, `--model`, `--writable`, `--no-git`, `--yes`, `--dry-run`; help — `acpgram app init --help`. To check the project's readiness without changing anything, run `acpgram app check [folder]` (`--json` — JSON report, `--strict` — treat warnings as errors; without a folder it takes `APP_PROJECT` of the current instance).
+A starter project can be created or completed with `acpgram app init [folder]`: it adds only the missing `.acpgram/app.json`, `AGENTS.md`, `welcome.md`, `HELP.md`, `.gitignore` and `writable` folders without overwriting existing files, validates the config and (on confirmation or for a new folder) initializes a git repository with a first commit of the created files only. Options: `--name`, `--engine`, `--model`, `--writable`, `--no-git`, `--yes`, `--dry-run`; help — `acpgram app init --help`. To check the project's readiness without changing anything, run `acpgram app check [folder]` (`--json` — JSON report, `--strict` — treat warnings as errors; without a folder it takes `APP_PROJECT` of the current instance).
 
 1. Prepare the application project: `AGENTS.md`, skills, MCP. The folder must be a git repository with at least one commit — the project protection relies on it.
 2. Create `.acpgram/app.json` (described below).
@@ -446,6 +446,7 @@ A starter project can be created or completed with `acpgram app init [folder]`: 
 |---|---|
 | `name` | application name: shown in `/start` and messages instead of paths |
 | `welcome` | greeting file (a path inside the application folder, up to 8 KB): shown in `/start` |
+| `help` | application help file (a path inside the application folder, up to 16 KB): shown to an application user by `/help` instead of the general AcpGram documentation; secrets are masked, long text is split into messages; without this field `/help` works as before |
 | `engines.mode` | `fixed` — one engine, no choice for the user; `choice` — the user picks from the list |
 | `engines.default` | default engine (always granted) |
 | `engines.allowed.<engine>.auth` | engine sign-in: `shared` — the server's shared sign-in, `personal` — the user's own account, `both` — shared by default, personal is enabled on the teammate card |

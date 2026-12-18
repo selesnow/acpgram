@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse as parsePath, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { resolveHomeDir } from './app.mjs';
-import { realizePath } from './app/config.mjs';
+import { realizePath, WELCOME_MAX_BYTES, HELP_MAX_BYTES } from './app/config.mjs';
 import { defaultIsAlive, OWNER_STALE_MS, readOwner } from './app/owner.mjs';
 import { homeKey } from './instances.mjs';
 
@@ -162,8 +162,8 @@ export function gitignoreNeedsEnvNotice(target) {
   }
 }
 
-/** Файл приветствия из конфига: skip | ok | missing | notFile | big (ссылки и выход за проект — missing). */
-export function welcomeFileState(target, file) {
+/** Файл из конфига приложения: skip | ok | missing | notFile | big (ссылки и выход за проект — missing). */
+function projectFileState(target, file, maxBytes) {
   if (!file) return { state: 'skip' };
   const parts = String(file).split(/[\\/]+/).filter((p) => p && p !== '.');
   if (!parts.length || parts.includes('..') || isAbsolute(file) || /^[a-z]:/i.test(file)) return { state: 'missing' };
@@ -175,11 +175,21 @@ export function welcomeFileState(target, file) {
     }
     const info = lstatSync(cur);
     if (!info.isFile()) return { state: 'notFile' };
-    if (info.size > 8 * 1024) return { state: 'big', size: info.size };
+    if (info.size > maxBytes) return { state: 'big', size: info.size };
     return { state: 'ok', size: info.size };
   } catch {
     return { state: 'missing' };
   }
+}
+
+/** Файл приветствия из конфига. */
+export function welcomeFileState(target, file) {
+  return projectFileState(target, file, WELCOME_MAX_BYTES);
+}
+
+/** Файл справки приложения из конфига. */
+export function helpFileState(target, file) {
+  return projectFileState(target, file, HELP_MAX_BYTES);
 }
 
 /** Предупреждения по welcome-файлу из конфига: отсутствует или больше 8 КБ. */
@@ -187,5 +197,13 @@ export function welcomeNotices(target, config) {
   const info = welcomeFileState(target, config.welcome);
   if (info.state === 'missing' || info.state === 'notFile') return [{ key: 'appInit.warn.welcomeMissing', vars: { file: config.welcome } }];
   if (info.state === 'big') return [{ key: 'appInit.warn.welcomeBig', vars: { file: config.welcome } }];
+  return [];
+}
+
+/** Предупреждения по файлу справки приложения: отсутствует или больше 16 КБ. */
+export function helpNotices(target, config) {
+  const info = helpFileState(target, config.help);
+  if (info.state === 'missing' || info.state === 'notFile') return [{ key: 'appInit.warn.helpMissing', vars: { file: config.help } }];
+  if (info.state === 'big') return [{ key: 'appInit.warn.helpBig', vars: { file: config.help } }];
   return [];
 }

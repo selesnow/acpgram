@@ -17,6 +17,11 @@ export const messages_menu = {
   'help.login': { en: '/login — sign in to an engine from the bot (link and code)', ru: '/login — войти в движок из бота (ссылка и код)', uk: '/login — увійти в рушій із бота (посилання й код)' },
   'help.help': { en: '/help — full documentation with an AI chat', ru: '/help — полная документация с ИИ-чатом', uk: '/help — повна документація з AI-чатом' },
   'help.text': { en: '📖 Full documentation with an AI chat: {url}\n\nAsk a question and get an answer with links to the right section.', ru: '📖 Полная документация с ИИ-чатом: {url}\n\nЗадайте вопрос — ответ придёт со ссылкой на нужный раздел.', uk: '📖 Повна документація з AI-чатом: {url}\n\nЗадайте запитання — відповідь буде з посиланням на потрібний розділ.' },
+  'help.appMissing': {
+    en: 'The application help is not configured yet. Please contact the administrator.',
+    ru: 'Справка приложения ещё не настроена. Обратитесь к администратору.',
+    uk: 'Довідка застосунку ще не налаштована. Зверніться до адміністратора.',
+  },
   'help.btn.browser': { en: 'Open in browser', ru: 'Открыть в браузере', uk: 'Відкрити у браузері' },
   'help.btn.app': { en: 'Open mini app', ru: 'Открыть мини-приложение', uk: 'Відкрити мінізастосунок' },
 };

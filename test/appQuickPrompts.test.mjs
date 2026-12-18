@@ -220,3 +220,18 @@ test('новая тема пользователя приложения: при�
   await view.sendTopicQuickPrompts({ chat_id: DEV, message_thread_id: 9 }, DEV, 'ru');
   assert.equal(sent(from).length, 0);
 });
+
+test('appHelpOf: справка приложения из help-файла только пользователю приложения; ошибка файла — text null', async () => {
+  const { appHelpOf } = await import('../src/appMask.mjs');
+  const baseCfg = { name: 'QP', welcome: 'welcome.md', help: 'HELP.md', engines: { mode: 'fixed', default: 'claude', allowed: { claude: {} } }, writable: ['work/'], quickPrompts: prompts };
+  writeFileSync(join(appDir, 'HELP.md'), '# Help QP\n\nТекст справки', 'utf8');
+  writeFileSync(join(appDir, '.acpgram', 'app.json'), JSON.stringify(baseCfg));
+  cfg.reloadApp({ engineIds: ['claude'] });
+  assert.deepEqual(appHelpOf(APP), { text: '# Help QP\n\nТекст справки' });
+  assert.equal(appHelpOf(DEV), null, 'разработчику справка приложения не подменяет общую');
+  writeFileSync(join(appDir, '.acpgram', 'app.json'), JSON.stringify({ ...baseCfg, help: 'missing.md' }));
+  cfg.reloadApp({ engineIds: ['claude'] });
+  assert.deepEqual(appHelpOf(APP), { text: null });
+  writeApp(prompts);
+  cfg.reloadApp({ engineIds: ['claude'] });
+});

@@ -1,2 +1,3 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
+- [high] **Кастомна довідка в режимі застосунку:** додайте `"help": "HELP.md"` у `.acpgram/app.json`, і `/help` покаже довідку вашого застосунку замість загальної документації AcpGram (Markdown, секрети маскуються, довгий текст ділиться на частини). `acpgram app init` створює `HELP.md` і додає поле для нових проєктів; `acpgram app check` перевіряє файл довідки.
 - [skip] **Надійність тестів на Windows-раннерах CI:** тести режиму застосунку використовують безпечну тимчасову теку, коли системний temp лежить усередині захищеної системної теки.

@@ -1,2 +1,3 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
+- [high] **Кастомная справка в режиме приложения:** добавьте `"help": "HELP.md"` в `.acpgram/app.json`, и `/help` покажет справку вашего приложения вместо общей документации AcpGram (Markdown, секреты маскируются, длинный текст делится на части). `acpgram app init` создаёт `HELP.md` и прописывает поле для новых проектов; `acpgram app check` проверяет файл справки.
 - [skip] **Надёжность тестов на Windows-раннерах CI:** тесты режима приложения используют безопасную временную папку, когда системный temp лежит внутри защищённой системной папки.

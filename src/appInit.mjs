@@ -12,9 +12,9 @@ import { prompter } from './prompt.mjs';
 import { APP_CONFIG_PATH, validateAppConfig, loadAppConfig } from './app/config.mjs';
 import { errorLine } from './app/errorText.mjs';
 import { t } from './i18n.mjs';
-import { expandPath, checkTarget, classifyFolder, inspectGit, ownerWarning, gitignoreNeedsEnvNotice, welcomeNotices } from './appProject.mjs';
+import { expandPath, checkTarget, classifyFolder, inspectGit, ownerWarning, gitignoreNeedsEnvNotice, welcomeNotices, helpNotices } from './appProject.mjs';
 
-export { SKELETON_MARKERS, expandPath, systemRoots, checkTarget, classifyFolder, inspectGit, ownerWarning, gitignoreNeedsEnvNotice, welcomeNotices } from './appProject.mjs';
+export { SKELETON_MARKERS, expandPath, systemRoots, checkTarget, classifyFolder, inspectGit, ownerWarning, gitignoreNeedsEnvNotice, welcomeNotices, helpNotices } from './appProject.mjs';
 
 export const GITIGNORE = '# AcpGram application project\n.env\n.Renviron\ndata/\noutbox/\nuploads/\n*.log\n';
 
@@ -40,6 +40,7 @@ export function buildAppConfig({ name, engine, model, writable }) {
   return {
     name: String(name ?? '').trim(),
     welcome: 'welcome.md',
+    help: 'HELP.md',
     engines: {
       mode: 'fixed',
       default: engine,
@@ -60,11 +61,12 @@ export function planScaffold(target, { config, lang = 'en' }) {
   const addFile = (rel, content) => items.push({ rel, type: 'file', content, exists: existsSync(fsRel(target, rel)) });
   addFile(APP_CONFIG_PATH.replace(/\\/g, '/'), `${JSON.stringify(config, null, 2)}\n`);
   addFile('AGENTS.md', tc('appInit.tpl.agents', { name: config.name }, lang));
-  if (config.welcome) {
-    const wRel = String(config.welcome).replace(/\\/g, '/').replace(/^\.\/+/, '');
-    const wParts = wRel.split('/').filter(Boolean);
-    if (wParts.length && !wParts.includes('..') && !isAbsolute(config.welcome) && !/^[a-z]:/i.test(config.welcome)) {
-      addFile(wParts.join('/'), tc('appInit.tpl.welcome', { name: config.name }, lang));
+  for (const [rel, tplKey] of [[config.welcome, 'appInit.tpl.welcome'], [config.help, 'appInit.tpl.help']]) {
+    if (!rel) continue;
+    const clean = String(rel).replace(/\\/g, '/').replace(/^\.\/+/, '');
+    const parts = clean.split('/').filter(Boolean);
+    if (parts.length && !parts.includes('..') && !isAbsolute(rel) && !/^[a-z]:/i.test(rel)) {
+      addFile(parts.join('/'), tc(tplKey, { name: config.name }, lang));
     }
   }
   addFile('.gitignore', GITIGNORE);
@@ -384,7 +386,7 @@ export async function runAppInit(argv = process.argv.slice(2), options = {}) {
       return 1;
     }
     if (gitignoreNeedsEnvNotice(target)) out(`  ⚠️ ${tc('appInit.warn.gitignore')}`);
-    for (const n of welcomeNotices(target, finalCheck.config)) out(`  ⚠️ ${tc(n.key, n.vars)}`);
+    for (const n of [...welcomeNotices(target, finalCheck.config), ...helpNotices(target, finalCheck.config)]) out(`  ⚠️ ${tc(n.key, n.vars)}`);
     const lock = ownerWarning(target, { homeDir });
     if (lock) out(`  ⚠️ ${tc('appInit.warn.lock', { instance: lock.instance })}`);
     out(tc('appInit.done', { path: target }));

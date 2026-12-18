@@ -873,6 +873,7 @@ export const I18N_KEYS = [
   "hard.sandbox.warn",
   "hard.title",
   "help.active",
+  "help.appMissing",
   "help.btn.app",
   "help.btn.browser",
   "help.close",

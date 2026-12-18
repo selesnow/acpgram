@@ -25,6 +25,7 @@ const MAX_FILE_BYTES = 256 * 1024;
  * @typedef {{
  *   name: string,
  *   welcome: string|null,
+ *   help: string|null,
  *   engines: {mode: 'fixed'|'choice', default: string, allowed: Record<string, EnginePolicy>},
  *   ui: {showSteps: boolean, showTokens: boolean, showModel: boolean},
  *   writable: string[],
@@ -253,6 +254,7 @@ export function validateAppConfig(raw, { engineIds, projectDir }) {
     config: {
       name,
       welcome: str(o.welcome) || null,
+      help: str(o.help) || null,
       engines: { mode: /** @type {any} */ (engineMode), default: defaultEngine, allowed },
       ui,
       writable,
@@ -387,14 +389,11 @@ export const appConfig = () => (state.result?.ok ? state.result.config : null);
 /** Состояние для /settings: {enabled, ready, project, errors, loadedAt}. */
 export const appStatus = () => ({ enabled: appEnabled(), ready: appReady(), project: state.project, errors: state.result?.ok === false ? state.result.errors : [], loadedAt: state.loadedAt });
 
-const WELCOME_MAX_BYTES = 8 * 1024;
+export const WELCOME_MAX_BYTES = 8 * 1024;
+export const HELP_MAX_BYTES = 16 * 1024;
 
-/**
- * Текст приветствия приложения из файла (app.json → welcome) — путь от папки приложения. Любая проблема (выход за
- * проект, ссылка, большой файл, нет файла) — null: приветствие не обязательно, /start покажет текст по умолчанию.
- * @param {string|null} rel @param {string|null} [project]
- */
-export function readWelcome(rel, project = state.project) {
+/** Текст файла из проекта по относительному пути: выход за проект, ссылки, не файл и размер больше лимита → null. */
+function readProjectText(rel, project, maxBytes) {
   if (!rel || !project) return null;
   const parts = rel.split(/[\\/]+/).filter((p) => p && p !== '.');
   if (!parts.length || parts.includes('..') || isAbsolute(rel) || /^[a-z]:/i.test(rel)) return null;
@@ -406,12 +405,26 @@ export function readWelcome(rel, project = state.project) {
       if (lstatSync(cur).isSymbolicLink()) return null;
     }
     const st = lstatSync(file);
-    if (!st.isFile() || st.size > WELCOME_MAX_BYTES) return null;
+    if (!st.isFile() || st.size > maxBytes) return null;
     const text = readFileSync(file, 'utf8');
     return (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).trim() || null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Текст приветствия приложения из файла (app.json → welcome) — путь от папки приложения. Любая проблема (выход за
+ * проект, ссылка, большой файл, нет файла) — null: приветствие не обязательно, /start покажет текст по умолчанию.
+ * @param {string|null} rel @param {string|null} [project]
+ */
+export function readWelcome(rel, project = state.project) {
+  return readProjectText(rel, project, WELCOME_MAX_BYTES);
+}
+
+/** Справка приложения из файла (app.json → help) — путь от папки приложения, до 16 КБ; проблема → null. */
+export function readHelp(rel, project = state.project) {
+  return readProjectText(rel, project, HELP_MAX_BYTES);
 }
 
 /** Приводит путь к реальному: для несуществующего хвоста раскрывает ближайшего существующего родителя. */

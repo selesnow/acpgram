@@ -1,2 +1,3 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
+- [high] **Custom help for Application Mode:** add `"help": "HELP.md"` to `.acpgram/app.json` and `/help` sends your application help instead of the general AcpGram documentation (Markdown, secrets masked, long text split into messages). `acpgram app init` creates `HELP.md` and sets the field for new projects; `acpgram app check` validates the help file.
 - [skip] **Test reliability on Windows CI runners:** Application Mode tests use a safe temporary folder when the system temp directory lies inside a protected system directory.

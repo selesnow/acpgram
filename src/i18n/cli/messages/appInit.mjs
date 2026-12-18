@@ -160,6 +160,16 @@ Options:
     ru: 'предупреждение: приветственный файл «{file}» больше 8 КБ и не будет показан в /start',
     uk: 'попередження: вітальний файл «{file}» більший за 8 КБ і не буде показаний у /start',
   },
+  'appInit.warn.helpMissing': {
+    en: 'warning: help file “{file}” not found in the project',
+    ru: 'предупреждение: файл справки «{file}» не найден в проекте',
+    uk: 'попередження: файл довідки «{file}» не знайдено в проєкті',
+  },
+  'appInit.warn.helpBig': {
+    en: 'warning: help file “{file}” is larger than 16 KB and will not be shown in /help',
+    ru: 'предупреждение: файл справки «{file}» больше 16 КБ и не будет показан в /help',
+    uk: 'попередження: файл довідки «{file}» більший за 16 КБ і не буде показаний у /help',
+  },
 
   // ---------- ошибки ----------
   'appInit.err.argValue': { en: '{flag} needs a value', ru: 'У {flag} должно быть значение', uk: 'У {flag} має бути значення' },
@@ -224,6 +234,53 @@ Describe here how to use the application and what questions to ask it (TODO).`,
 Ласкаво просимо до застосунку!
 
 Опишіть тут, як користуватися застосунком і які завдання йому ставити (TODO).`,
+  },
+  'appInit.tpl.help': {
+    en: `# {name} — help
+
+How to use the application (TODO).
+
+## How to ask
+
+Describe how to phrase a request and what to include (TODO).
+
+## What it can do
+
+List the main tasks and capabilities (TODO).
+
+## Where results are saved
+
+Describe folders and files with results (TODO).`,
+    ru: `# {name} — справка
+
+Как пользоваться приложением (TODO).
+
+## Как ставить задачу
+
+Опишите, как формулировать запрос и что указать в нём (TODO).
+
+## Что умеет
+
+Перечислите основные задачи и возможности (TODO).
+
+## Где лежат результаты
+
+Опишите папки и файлы с результатами (TODO).`,
+    uk: `# {name} — довідка
+
+Як користуватися застосунком (TODO).
+
+## Як ставити завдання
+
+Опишіть, як формулювати запит і що вказати в ньому (TODO).
+
+## Що вміє
+
+Перелічіть основні завдання й можливості (TODO).
+
+## Де лежать результати
+
+Опишіть теки та файли з результатами (TODO).`,
   },
   'appInit.tpl.agents': {
     en: `# {name}
