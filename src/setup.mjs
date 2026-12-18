@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
+import { envValue } from './envFile.mjs';
 import { APP, DATA_DIR, ENV_PATH, HOME_DIR, resolveHomeDir } from './app.mjs';
 import { getCliLang, tc } from './cli-i18n.mjs';
 import { protectWindowsPath } from './protect.mjs';
@@ -16,6 +17,7 @@ import { findOnPath } from './winsvc.mjs';
 import { instanceNames, normalizeInstance, suggestInstance } from './instance.mjs';
 import { checkConflicts, homeKey, readRegistry, tokenHash, upsertInstance } from './instances.mjs';
 
+export { envValue };
 export { opencodeKeysToAsk } from './engines/helpers/opencode.mjs';
 
 const IS_WIN = process.platform === 'win32';
@@ -24,21 +26,6 @@ const IS_WIN = process.platform === 'win32';
 
 /** Значения .env (как их прочтёт Node). */
 export const readEnvFile = (path = ENV_PATH) => (existsSync(path) ? parseEnv(readFileSync(path, 'utf8')) : {});
-
-/**
- * Значение для .env так, чтобы Node (parseEnv, --env-file, loadEnvFile) прочитал его без изменений.
- * Без кавычек — если нет «#», пробелов по краям и кавычки в начале (апостроф в середине, как в C:\Users\O'Neil, можно).
- * Иначе — в одинарных или обратных кавычках (содержимое буквальное). Двойные не используем: в них Node превращает \n
- * в перенос строки, а в путях Windows «\n» встречается постоянно (…\npm\…).
- */
-export function envValue(v) {
-  const s = String(v);
-  if (/[\r\n]/.test(s)) throw new Error(tc('env.noNewline'));
-  if (!/#|^\s|\s$|^['"`]/.test(s)) return s;
-  if (!s.includes("'")) return `'${s}'`;
-  if (!s.includes('`')) return `\`${s}\``;
-  throw new Error(tc('env.cannotQuote'));
-}
 
 /** Порядок и комментарии (ключи словаря) основных переменных в .env, созданном мастером. */
 const LAYOUT = [

@@ -38,7 +38,9 @@ export function route(argv) {
       return { instances: true };
     case 'app':
       if (rest[0] === 'init') return { run: 'appInit.mjs', args: rest.slice(1) };
-      return { error: tc('appInit.usage') };
+      if (rest[0] === 'check') return { run: 'appCheck.mjs', args: rest.slice(1) };
+      if (rest[0] === 'link' || rest[0] === 'unlink') return { run: 'appLink.mjs', args: rest };
+      return { error: tc('appCheck.appUsage') };
     case 'update':
       return { update: true };
     case 'version':

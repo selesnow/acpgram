@@ -1,123 +1,22 @@
 // Команда acpgram app init: идемпотентный скаффолдер проекта приложения (режим приложения AcpGram).
 // Ничего не удаляет и не перезаписывает: только добавляет отсутствующие файлы и папки, проверяет app.json,
 // по явному согласию инициализирует git и подсказывает следующие шаги. .env и экземпляры не трогает.
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, parse as parsePath, relative, resolve } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { getCliLang, tc } from './cli-i18n.mjs';
 import { resolveHomeDir } from './app.mjs';
 import { ENGINES } from './engines.mjs';
 import { prompter } from './prompt.mjs';
-import { APP_CONFIG_PATH, validateAppConfig, loadAppConfig, realizePath } from './app/config.mjs';
+import { APP_CONFIG_PATH, validateAppConfig, loadAppConfig } from './app/config.mjs';
 import { errorLine } from './app/errorText.mjs';
 import { t } from './i18n.mjs';
-import { defaultIsAlive, OWNER_STALE_MS, readOwner } from './app/owner.mjs';
-import { homeKey } from './instances.mjs';
+import { expandPath, checkTarget, classifyFolder, inspectGit, ownerWarning, gitignoreNeedsEnvNotice, welcomeNotices } from './appProject.mjs';
 
-export const SKELETON_MARKERS = Object.freeze(['.acpgram', 'AGENTS.md', 'welcome.md', '.mcp.json']);
+export { SKELETON_MARKERS, expandPath, systemRoots, checkTarget, classifyFolder, inspectGit, ownerWarning, gitignoreNeedsEnvNotice, welcomeNotices } from './appProject.mjs';
+
 export const GITIGNORE = '# AcpGram application project\n.env\n.Renviron\ndata/\noutbox/\nuploads/\n*.log\n';
-
-const normKey = (p, platform = process.platform) => {
-  const r = resolve(p);
-  return platform === 'win32' ? r.toLowerCase() : r;
-};
-
-/** child лежит внутри parent (или совпадает с ним). */
-const insideOrEqual = (parent, child, platform = process.platform) => {
-  const rel = relative(normKey(parent, platform), normKey(child, platform));
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-};
-
-/** Раскрывает ~ и относительный путь от cwd; возвращает абсолютный путь. */
-export function expandPath(input, { cwd = process.cwd(), home = homedir() } = {}) {
-  const s = String(input ?? '').trim();
-  if (!s) return resolve(cwd);
-  if (s === '~') return resolve(home);
-  if (s.startsWith('~/') || s.startsWith('~\\')) return resolve(home, s.slice(2));
-  return resolve(cwd, s);
-}
-
-/** Корни системных папок, куда скаффолдер писать не должен. */
-export function systemRoots(platform = process.platform, env = process.env) {
-  if (platform === 'win32') {
-    return [env.SystemRoot || 'C:\\Windows', env.ProgramFiles || 'C:\\Program Files', env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', env.ProgramData || 'C:\\ProgramData'];
-  }
-  return ['/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/boot', '/dev', '/proc', '/sys', '/System', '/Applications'];
-}
-
-/**
- * Проверка пути до любых записей. Возвращает {ok:true, path} либо {ok:false, code, path}.
- * @returns {{ok: true, path: string} | {ok: false, code: string, path: string}}
- */
-export function checkTarget(target, { platform = process.platform, env = process.env, homeDir = resolveHomeDir(env) } = {}) {
-  const path = resolve(target);
-  const realPath = realizePath(path);
-  const realHome = realizePath(homeDir);
-  const candidates = normKey(realPath, platform) === normKey(path, platform) ? [path] : [path, realPath];
-  const homes = normKey(realHome, platform) === normKey(homeDir, platform) ? [homeDir] : [homeDir, realHome];
-  for (const p of candidates) {
-    if (normKey(p, platform) === parsePath(p).root.toLowerCase()) return { ok: false, code: 'root', path };
-    for (const root of systemRoots(platform, env)) {
-      if (insideOrEqual(root, p, platform)) return { ok: false, code: 'system', path };
-    }
-    for (const h of homes) {
-      const dataDir = join(h, 'data');
-      if (normKey(p, platform) === normKey(h, platform) || insideOrEqual(dataDir, p, platform) || insideOrEqual(p, h, platform) || insideOrEqual(p, dataDir, platform)) {
-        return { ok: false, code: 'botData', path };
-      }
-    }
-  }
-  let exists = false;
-  try {
-    const info = lstatSync(path);
-    exists = true;
-    if (info.isSymbolicLink()) return { ok: false, code: 'link', path };
-    if (!info.isDirectory()) return { ok: false, code: 'notDir', path };
-  } catch (e) {
-    if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') return { ok: false, code: 'notDir', path };
-  }
-  if (exists) {
-    try {
-      accessSync(path, constants.W_OK);
-    } catch {
-      return { ok: false, code: 'noAccess', path };
-    }
-    const cfgDir = join(path, '.acpgram');
-    if (existsSync(cfgDir)) {
-      try {
-        const info = lstatSync(cfgDir);
-        if (info.isSymbolicLink() || !info.isDirectory()) return { ok: false, code: 'notDir', path: cfgDir };
-      } catch {
-        return { ok: false, code: 'notDir', path: cfgDir };
-      }
-    }
-    return { ok: true, path };
-  }
-  // папки ещё нет: проверяем ближайшего существующего предка
-  let cur = dirname(path);
-  while (!existsSync(cur) && dirname(cur) !== cur) cur = dirname(cur);
-  try {
-    const info = lstatSync(cur);
-    if (!info.isDirectory()) return { ok: false, code: 'ancestorFile', path: cur };
-    accessSync(cur, constants.W_OK);
-  } catch (e) {
-    return { ok: false, code: e.code === 'EACCES' || e.code === 'EPERM' ? 'noAccess' : 'notDir', path: cur };
-  }
-  return { ok: true, path };
-}
-
-/** Классификация папки: empty | skeleton | unrelated. */
-export function classifyFolder(target) {
-  if (!existsSync(target)) return { kind: 'empty', entries: [], markers: [], count: 0, sample: '' };
-  const entries = readdirSync(target);
-  const lower = new Set(SKELETON_MARKERS.map((m) => m.toLowerCase()));
-  const markers = entries.filter((n) => lower.has(n.toLowerCase()));
-  if (markers.length) return { kind: 'skeleton', entries, markers, count: entries.length, sample: entries.slice(0, 5).join(', ') };
-  const kind = entries.length === 0 ? 'empty' : 'unrelated';
-  return { kind, entries, markers, count: entries.length, sample: entries.slice(0, 5).join(', ') };
-}
 
 /** Список writable-папок из строки/массива; формат проверяется здесь, полная проверка — validateAppConfig. */
 export function normalizeWritable(raw) {
@@ -228,27 +127,6 @@ const firstLine = (r) => {
   return text || `exit code ${r?.status ?? '?'}`;
 };
 
-/** Состояние git: none | repo | parent | gitMissing. */
-export function inspectGit(target, { spawn = spawnSync, platform = process.platform } = {}) {
-  const opts = { encoding: 'utf8', windowsHide: true, timeout: 15_000 };
-  if (existsSync(join(target, '.git'))) {
-    const r = spawn('git', ['-C', target, 'rev-parse', '--verify', 'HEAD'], opts);
-    if (r?.error?.code === 'ENOENT') return { state: 'gitMissing' };
-    return { state: 'repo', hasCommits: r?.status === 0 };
-  }
-  let cur = resolve(target);
-  while (!existsSync(cur) && dirname(cur) !== cur) cur = dirname(cur);
-  if (existsSync(cur)) {
-    const r = spawn('git', ['-C', cur, 'rev-parse', '--show-toplevel'], opts);
-    if (r?.error?.code === 'ENOENT') return { state: 'gitMissing' };
-    if (r?.status === 0) {
-      const root = String(r.stdout ?? '').trim();
-      if (root && normKey(root, platform) !== normKey(target, platform)) return { state: 'parent', root };
-    }
-  }
-  return { state: 'none' };
-}
-
 /** git init + add только созданных файлов + первый коммит. */
 export function initGit(target, files, { spawn = spawnSync, message = 'Initial AcpGram app project' } = {}) {
   const opts = { cwd: target, encoding: 'utf8', windowsHide: true, timeout: 30_000 };
@@ -261,15 +139,6 @@ export function initGit(target, files, { spawn = spawnSync, message = 'Initial A
   if (commit?.error || commit?.status !== 0) return { ok: false, stage: 'commit', msg: firstLine(commit) };
   const head = spawn('git', ['rev-parse', '--short', 'HEAD'], opts);
   return { ok: true, hash: head?.status === 0 ? String(head.stdout ?? '').trim() : null };
-}
-
-/** Предупреждение о живом замке проекта другого экземпляра. */
-export function ownerWarning(target, { homeDir, now = Date.now(), isAlive = defaultIsAlive } = {}) {
-  const owner = readOwner(target);
-  if (!owner) return null;
-  if (homeDir && homeKey(owner.home) === homeKey(homeDir)) return null;
-  if (now - owner.at >= OWNER_STALE_MS || !isAlive(owner.pid)) return null;
-  return { instance: owner.instance || 'default' };
 }
 
 /** Разбор аргументов app init (без i18n: возвращает ключ и подстановки). */
@@ -307,38 +176,6 @@ export function parseArgs(argv) {
     folder = a;
   }
   return { ok: true, opts, folder };
-}
-
-/** Есть ли предупреждение по существующему .gitignore (не игнорирует .env). */
-export function gitignoreNeedsEnvNotice(target) {
-  try {
-    const text = readFileSync(join(target, '.gitignore'), 'utf8');
-    return !/(^|\n)\s*\.env\s*(\r?$|\n)/.test(text);
-  } catch {
-    return false;
-  }
-}
-
-/** Предупреждения по welcome-файлу из конфига: отсутствует или больше 8 КБ. */
-export function welcomeNotices(target, config) {
-  if (!config.welcome) return [];
-  const parts = String(config.welcome).split(/[\\/]+/).filter((p) => p && p !== '.');
-  if (!parts.length || parts.includes('..') || isAbsolute(config.welcome) || /^[a-z]:/i.test(config.welcome)) {
-    return [{ key: 'appInit.warn.welcomeMissing', vars: { file: config.welcome } }];
-  }
-  try {
-    let cur = target;
-    for (const p of parts) {
-      cur = join(cur, p);
-      if (lstatSync(cur).isSymbolicLink()) return [{ key: 'appInit.warn.welcomeMissing', vars: { file: config.welcome } }];
-    }
-    const info = lstatSync(cur);
-    if (!info.isFile()) return [{ key: 'appInit.warn.welcomeMissing', vars: { file: config.welcome } }];
-    if (info.size > 8 * 1024) return [{ key: 'appInit.warn.welcomeBig', vars: { file: config.welcome } }];
-    return [];
-  } catch {
-    return [{ key: 'appInit.warn.welcomeMissing', vars: { file: config.welcome } }];
-  }
 }
 
 const targetError = (e) => tc(`appInit.err.${e.code}`, { path: e.path });

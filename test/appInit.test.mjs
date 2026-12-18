@@ -337,7 +337,8 @@ test('cli.mjs: app init запускает скаффолдер, app без init
   assert.ok(existsSync(join(target, 'AGENTS.md')));
   const bad = spawnSync(process.execPath, [CLI, 'app'], { encoding: 'utf8', env: { ...process.env, ACPGRAM_LANG: 'en' } });
   assert.equal(bad.status, 2);
-  assert.match(bad.stderr, /Usage: acpgram app init/);
+  assert.match(bad.stderr, /Usage:\n\s+acpgram app init/);
+  assert.match(bad.stderr, /acpgram app check/);
 });
 
 test('runAppInit: интерактивный мастер спрашивает параметры и уважает отмену в чужой папке', async () => {

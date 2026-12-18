@@ -416,11 +416,11 @@ The second way to use AcpGram is a **wrapper around a coding agent for people wh
 
 **Setting it up**
 
-A starter project can be created or completed with `acpgram app init [folder]`: it adds only the missing `.acpgram/app.json`, `AGENTS.md`, `welcome.md`, `.gitignore` and `writable` folders without overwriting existing files, validates the config and (on confirmation or for a new folder) initializes a git repository with a first commit of the created files only. Options: `--name`, `--engine`, `--model`, `--writable`, `--no-git`, `--yes`, `--dry-run`; help — `acpgram app init --help`.
+A starter project can be created or completed with `acpgram app init [folder]`: it adds only the missing `.acpgram/app.json`, `AGENTS.md`, `welcome.md`, `.gitignore` and `writable` folders without overwriting existing files, validates the config and (on confirmation or for a new folder) initializes a git repository with a first commit of the created files only. Options: `--name`, `--engine`, `--model`, `--writable`, `--no-git`, `--yes`, `--dry-run`; help — `acpgram app init --help`. To check the project's readiness without changing anything, run `acpgram app check [folder]` (`--json` — JSON report, `--strict` — treat warnings as errors; without a folder it takes `APP_PROJECT` of the current instance).
 
 1. Prepare the application project: `AGENTS.md`, skills, MCP. The folder must be a git repository with at least one commit — the project protection relies on it.
 2. Create `.acpgram/app.json` (described below).
-3. Set the folder: `APP_PROJECT=<path>` in `.env`, or `/settings` → "🧩 Application" → "Set application folder" — it applies immediately, no restart. The bot checks that the folder is not inside the bot data (`.env`, database) and does not contain it.
+3. Set the folder: `acpgram app link [folder]` checks the project and writes `APP_PROJECT` to `.env` of the selected instance with a backup in `data/.env.app-link.bak` (the change takes effect after a restart; `--dry-run`, `--yes`; to remove it — `acpgram app unlink`). Or set `APP_PROJECT=<path>` in `.env` / `/settings` → "🧩 Application" → "Set application folder" — through `/settings` it applies immediately, no restart. The bot checks that the folder is not inside the bot data (`.env`, database) and does not contain it.
 4. Grant access: `/invite`, the access request and the `/users` card now offer the **"App user"** level. It exists only while `APP_PROJECT` is set.
 
 **`.acpgram/app.json`**

@@ -30,7 +30,11 @@ test('route: команды acpgram', () => {
   assert.ok(route(['service']).error && route(['service', 'bogus']).error, 'service без действия — ошибка');
   assert.deepEqual(route(['app', 'init']), { run: 'appInit.mjs', args: [] });
   assert.deepEqual(route(['app', 'init', 'my-app', '--yes', '--no-git']), { run: 'appInit.mjs', args: ['my-app', '--yes', '--no-git'] });
-  assert.ok(route(['app']).error && route(['app', 'bogus']).error, 'app без init — ошибка');
+  assert.deepEqual(route(['app', 'check']), { run: 'appCheck.mjs', args: [] });
+  assert.deepEqual(route(['app', 'check', 'my-app', '--json', '--strict']), { run: 'appCheck.mjs', args: ['my-app', '--json', '--strict'] });
+  assert.deepEqual(route(['app', 'link', 'my-app', '--yes']), { run: 'appLink.mjs', args: ['link', 'my-app', '--yes'] });
+  assert.deepEqual(route(['app', 'unlink', '--dry-run']), { run: 'appLink.mjs', args: ['unlink', '--dry-run'] });
+  assert.ok(route(['app']).error && route(['app', 'bogus']).error, 'app без подкоманды — ошибка');
   assert.deepEqual(route(['update']), { update: true });
   for (const v of ['version', '--version', '-v']) assert.equal(route([v]).print, VERSION);
   for (const h of ['help', '--help', '-h']) assert.equal(route([h]).print, help());

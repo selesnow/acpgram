@@ -13,6 +13,9 @@ export const cliMessages_cli = {
   acpgram service status | uninstall
   acpgram instances        bots (instances) on this server and their services
   acpgram app init [dir]   create or complete an application project (Application Mode)
+  acpgram app check [dir]  check an application project without changing anything
+  acpgram app link [dir]   set APP_PROJECT of the selected instance
+  acpgram app unlink       remove APP_PROJECT of the selected instance
   acpgram update           update to the latest version
   acpgram version          version
 
@@ -29,6 +32,9 @@ https://github.com/{repo}`,
   acpgram service status | uninstall
   acpgram instances        боты (экземпляры) на этом сервере и их службы
   acpgram app init [папка] создать или дополнить проект приложения (режим приложения)
+  acpgram app check [папка] проверить проект приложения, ничего не меняя
+  acpgram app link [папка] привязать проект к экземпляру (APP_PROJECT)
+  acpgram app unlink       снять привязку проекта (APP_PROJECT)
   acpgram update           обновить до последней версии
   acpgram version          версия
 
@@ -45,6 +51,9 @@ https://github.com/{repo}`,
   acpgram service status | uninstall
   acpgram instances        боти (екземпляри) на цьому сервері та їхні служби
   acpgram app init [тека]  створити або доповнити проєкт застосунку (режим застосунку)
+  acpgram app check [тека] перевірити проєкт застосунку, нічого не змінюючи
+  acpgram app link [тека]  прив’язати проєкт до екземпляра (APP_PROJECT)
+  acpgram app unlink       зняти прив’язку проєкту (APP_PROJECT)
   acpgram update           оновити до останньої версії
   acpgram version          версія
 
