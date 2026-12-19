@@ -8,6 +8,7 @@ import { cliMessages_service } from './messages/service.mjs';
 import { cliMessages_appInit } from './messages/appInit.mjs';
 import { cliMessages_appCheck } from './messages/appCheck.mjs';
 import { cliMessages_appLink } from './messages/appLink.mjs';
+import { cliMessages_appEngines } from './messages/appEngines.mjs';
 
 const parts = [
   cliMessages_errors,
@@ -18,6 +19,7 @@ const parts = [
   cliMessages_appInit,
   cliMessages_appCheck,
   cliMessages_appLink,
+  cliMessages_appEngines,
 ];
 
 /** @type {I18nMessages} */

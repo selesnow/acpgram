@@ -1,7 +1,9 @@
 // Выбор экземпляра в командной строке (--home, --instance) и команда `acpgram instances`.
 // cli.mjs загружает модуль только когда он нужен.
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { parseEnv } from 'node:util';
 import { tc } from './cli-i18n.mjs';
 import { instanceNames } from './instance.mjs';
 import { homeKey, readRegistry } from './instances.mjs';
@@ -77,16 +79,38 @@ export function serviceStateOf(entry, platform = process.platform, spawn = spawn
 }
 
 /**
- * Текст команды `acpgram instances`: каждый экземпляр, состояние службы, предупреждения о совпадающих токенах.
- * @param {{registry?: ReturnType<typeof readRegistry>, state?: (e: any) => string}} [opts]
+ * Папка приложения (APP_PROJECT) из .env экземпляра. Читает только APP_PROJECT; остальные
+ * переменные (секреты) никогда не возвращаются и не выводятся.
+ * @param {string} home
+ * @returns {string|null}
  */
-export function instancesReport({ registry = readRegistry(), state = serviceStateOf } = {}) {
+export function appProjectOfHome(home) {
+  if (!home) return null;
+  try {
+    const file = join(String(home), '.env');
+    if (!existsSync(file)) return null;
+    const env = parseEnv(readFileSync(file, 'utf8'));
+    const project = String(env.APP_PROJECT ?? '').replace(/[\r\n]+/g, ' ').trim();
+    return project || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Текст команды `acpgram instances`: каждый экземпляр, состояние службы, папка приложения
+ * (если задан APP_PROJECT), предупреждения о совпадающих токенах.
+ * @param {{registry?: ReturnType<typeof readRegistry>, state?: (e: any) => string, appProject?: (home: string) => string|null}} [opts]
+ */
+export function instancesReport({ registry = readRegistry(), state = serviceStateOf, appProject = appProjectOfHome } = {}) {
   if (!registry.length) return tc('inst.none');
   const out = [];
   for (const e of registry) {
+    const project = appProject(e.home);
     out.push(tc('inst.row', {
       name: e.name ?? tc('inst.default'),
       home: e.home,
+      application: project ? tc('inst.application', { path: project }) : '',
       service: e.service,
       state: tc(`inst.state.${state(e)}`),
     }));

@@ -5,7 +5,7 @@ import { cleanupUserFolders } from './appFolders.mjs';
 import { closeApiKeyProxy, proxyBlockedEngineIds, proxyEnabled, startApiKeyProxy } from './apiKeyProxy.mjs';
 import { DEFAULT_ENGINE, ENGINES, agentEnv, checkEngines, isRequired, setAvailability, setSandboxBroken, versionPolicy } from './engines.mjs';
 import { SANDBOX, checkInSandbox, probeSandbox } from './sandbox.mjs';
-import { choiceName, effectiveSelection, forgetAllPersonalAuth, killProbes, migrateEngineAuth, refreshCatalogs } from './access.mjs';
+import { choiceName, effectiveSelection, forgetAllPersonalAuth, killProbes, migrateEngineAuth, refreshCatalogs, setEngineCheckHook } from './access.mjs';
 import { cleanupAsks } from './asks.mjs';
 import { handleEngine, onEngineCallback } from './engineUi.mjs';
 import { cancelLoginWait, handleLogin, onLoginCallback, onLoginInput } from './loginUi.mjs';
@@ -284,32 +284,37 @@ if (!process.env.TELEGRAM_BOT_TOKEN || !ADMIN_ID) {
  * запускается движок по умолчанию — бот не запускается: без этого сотрудники работали бы без изоляции или не работали
  * вовсе. Остальные движки, не запустившиеся в песочнице, сотрудникам не предлагаются.
  */
-async function setupSandbox(checks) {
-  const probe = probeSandbox();
-  if (!probe.ok) {
-    logError([`AGENT_SANDBOX=${SANDBOX}: песочница не работает — ${probe.error}`, probe.hint].join('\n'));
-    process.exit(1);
+async function setupSandbox(checks, { required = isRequired, startup = true } = {}) {
+  if (startup) {
+    const probe = probeSandbox();
+    if (!probe.ok) {
+      logError([`AGENT_SANDBOX=${SANDBOX}: песочница не работает — ${probe.error}`, probe.hint].join('\n'));
+      process.exit(1);
+    }
+    log([
+      'песочница агентов включена (bubblewrap): агент видит только папку проектов сотрудника, его файлы и его домашнюю папку',
+      ADMIN_SANDBOX ? 'администратор песочнится в папках сотрудников (ADMIN_SANDBOX=1)' : 'администратор работает без песочницы',
+    ].join('; '));
+    sandboxBrokenIds.clear();
   }
-  log([
-    'песочница агентов включена (bubblewrap): агент видит только папку проектов сотрудника, его файлы и его домашнюю папку',
-    ADMIN_SANDBOX ? 'администратор песочнится в папках сотрудников (ADMIN_SANDBOX=1)' : 'администратор работает без песочницы',
-  ].join('; '));
   const usable = checks.filter((r) => r.ok || r.timeout);
   const inside = await Promise.all(usable.map((r) => checkInSandbox(r.command, r.engine.versionArgs, agentEnv(r.engine))));
-  const broken = [];
   usable.forEach((r, i) => {
     const s = inside[i];
     if (s.ok || s.timeout) return;
     const text = `${r.engine.label} не запускается в песочнице (${r.command}): ${s.error}. Если движок установлен в нестандартном месте, добавьте его папку в SANDBOX_RO_PATHS`;
-    if (isRequired(r.engine)) {
+    if (startup && required(r.engine)) {
       logError(text);
       process.exit(1);
     }
     log(`⚠️ ${text} — сотрудникам он не предлагается`);
-    broken.push(r.engine.id);
+    sandboxBrokenIds.add(r.engine.id);
   });
-  setSandboxBroken(broken);
+  setSandboxBroken([...sandboxBrokenIds]);
 }
+
+/** Движки, не запустившиеся в песочнице (накапливается за старт и ленивые проверки). */
+const sandboxBrokenIds = new Set();
 
 /** При старте помечает оборванные перезапуском запросы и сообщает их авторам. */
 function notifyInterrupted() {
@@ -341,10 +346,23 @@ async function main() {
       process.exit(1);
     }
   }
+  // режим приложения: включается только заданным APP_PROJECT; без него бот работает как раньше
+  // замок проекта: два экземпляра на одном APP_PROJECT дали бы двух git-стражей, откатывающих записи друг друга
+  // Инициализируем приложение до проверки движков: в режиме приложения проверяем только разрешённые движки
+  setAppOwner({ home: HOME_DIR, instance: INSTANCE });
+  const app = initApp(process.env.APP_PROJECT, { engineIds: Object.keys(ENGINES) });
+  const appCfg = app.ready ? appConfig() : null;
+  const appDefault = appCfg?.engines.default ?? null;
   const blocked = proxyBlockedEngineIds(process.env);
-  if (blocked.includes(DEFAULT_ENGINE)) {
-    logError(`API_KEY_PROXY=1: движок по умолчанию ${DEFAULT_ENGINE} не поддерживает прокси ключей API`);
+  const blockedRequired = appDefault && blocked.includes(appDefault)
+    ? appDefault
+    : (!appCfg && blocked.includes(DEFAULT_ENGINE) ? DEFAULT_ENGINE : null);
+  if (blockedRequired) {
+    logError(`API_KEY_PROXY=1: движок по умолчанию ${blockedRequired} не поддерживает прокси ключей API`);
     process.exit(1);
+  }
+  if (appCfg && appDefault !== DEFAULT_ENGINE && blocked.includes(DEFAULT_ENGINE)) {
+    log(`⚠️ API_KEY_PROXY=1: движок по умолчанию администратора ${DEFAULT_ENGINE} не поддерживает прокси ключей API`);
   }
   if (blocked.length) log(`API_KEY_PROXY=1: движки без прокси ключей API недоступны: ${blocked.join(', ')}`);
   const asked = process.env.DEFAULT_ENGINE?.trim().toLowerCase();
@@ -355,8 +373,13 @@ async function main() {
       ? `⚠️ DEFAULT_ENGINE=${asked} не поддерживается: ${askedEngine.label} выдаётся только через /engine, используется ${DEFAULT_ENGINE}`
       : `⚠️ DEFAULT_ENGINE=${asked} не распознан (${allowed}), используется ${DEFAULT_ENGINE}`);
   }
-  const checks = await checkEngines();
+  // в режиме приложения на старте проверяются только движки из app.json (плюс общий движок по умолчанию для администратора)
+  const startupIds = appCfg ? new Set([...Object.keys(appCfg.engines.allowed), DEFAULT_ENGINE]) : new Set(Object.keys(ENGINES));
+  const startupEngines = Object.values(ENGINES).filter((e) => startupIds.has(e.id));
+  const isRequiredStartup = (e) => (appCfg ? e.id === appDefault : isRequired(e));
+  const checks = await checkEngines(startupEngines);
   setAvailability(checks, blocked);
+  setEngineCheckHook((results) => (SANDBOX ? setupSandbox(results, { startup: false }) : undefined));
   if (versionPolicy() === 'warn') log('ENGINE_VERSION_POLICY=warn: версии движков проверяются мягко — непроверенные остаются доступными с предупреждением');
   for (const r of checks) {
     const { engine: e, command } = r;
@@ -364,7 +387,7 @@ async function main() {
       log(`${e.label} ${r.version} | ${command}`);
       if (r.versionState) log(`⚠️ ${versionWarnLog(e, r.versionState)}`);
     } else if (r.timeout) log(`⚠️ ${e.label} не ответил на ${e.versionArgs.join(' ')}: ${r.error} — продолжаем запуск`);
-    else if (isRequired(e)) {
+    else if (isRequiredStartup(e)) {
       logError([
         `Не удалось запустить ${e.label} (${command}): ${r.errorI18n ? tc(r.errorI18n.key, r.errorI18n.vars) : r.error}`,
         `Установите: ${e.installKey ? tc(e.installKey) : e.install} — или укажите полный путь в ${e.envVar} (см. .env.example)`,
@@ -372,8 +395,8 @@ async function main() {
       process.exit(1);
     } else log(`ℹ️ ${e.label} недоступен (${command}): ${r.error}. Установка: ${e.install}; путь — ${e.envVar}`);
   }
-  log(`движок по умолчанию: ${DEFAULT_ENGINE}`);
-  if (SANDBOX) await setupSandbox(checks);
+  log(appCfg ? `движок приложения по умолчанию: ${appDefault} (общий движок по умолчанию: ${DEFAULT_ENGINE})` : `движок по умолчанию: ${DEFAULT_ENGINE}`);
+  if (SANDBOX) await setupSandbox(checks, { required: isRequiredStartup });
   // git — необязательная системная программа: без неё раздел /git отвечает, что недоступен
   const git = await checkGit();
   log(
@@ -388,7 +411,6 @@ async function main() {
   );
   // режим приложения: включается только заданным APP_PROJECT; без него бот работает как раньше
   // замок проекта: два экземпляра на одном APP_PROJECT дали бы двух git-стражей, откатывающих записи друг друга
-  setAppOwner({ home: HOME_DIR, instance: INSTANCE });
   setInterval(() => {
     // heartbeat может сам забрать освободившийся проект или уйти в «не готово», если замок перехватили, — сообщаем об этом
     const was = appStatus().ready;
@@ -398,7 +420,6 @@ async function main() {
     log(now.ready ? `замок проекта приложения получен — режим приложения снова доступен: ${now.project}` : `⚠️ проектом приложения завладел другой экземпляр — пользователи приложения не допускаются: ${now.errors.map(errorPlain).join('; ')}`);
     if (!now.ready) maybeNotifyApp();
   }, 5 * 60_000).unref();
-  const app = initApp(process.env.APP_PROJECT, { engineIds: Object.keys(ENGINES) });
   if (app.enabled) log(app.ready ? `режим приложения: ${app.project}` : `⚠️ режим приложения включён (${app.project}), но .acpgram/app.json не прошёл проверку — пользователи приложения не допускаются: ${app.errors.map(errorPlain).join('; ')}`);
   if (USER_WORKSPACES) log('личные пространства включены по умолчанию: сотрудник без своей настройки работает в папке <корень>/<Telegram ID>, администратор видит весь корень');
   if (ROOT) {

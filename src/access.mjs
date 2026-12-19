@@ -13,7 +13,7 @@ import { appConfig } from './app/config.mjs';
 import { appDefaultEngine, appGrantedEngines, appModelRestriction } from './app/policy.mjs';
 import { checkCommand } from './acp.mjs';
 import { invalidateProxyCatalog, proxySession, revokeProxyToken } from './apiKeyProxy.mjs';
-import { DEFAULT_ENGINE, ENGINES, agentEnv, autoValue, brokenInSandbox, createAgent, engineCommand, engineVersion, isAuthError, isAvailable, parseCatalog, selectionRequest, setNeedsLogin } from './engines.mjs';
+import { DEFAULT_ENGINE, ENGINES, agentEnv, applyEngineChecks, autoValue, brokenInSandbox, checkEngines, createAgent, engineCommand, engineVersion, isAuthError, isAvailable, isEngineChecked, parseCatalog, selectionRequest, setNeedsLogin } from './engines.mjs';
 import { appEnvHomeOf, authWho, clearPersonalKeys, clearUserAuthMode, isPersonal, migrateAuthModes } from './engineAuth.mjs';
 import { t } from './i18n.mjs';
 
@@ -258,12 +258,83 @@ export function probeCatalog(engine, timeoutMs = 120_000, { userId = null } = {}
   return run;
 }
 
+// ---------- ленивая проверка движков ----------
+
+/** Строка журнала о результате проверки версии движка. */
+function logEngineCheck(r) {
+  const e = r.engine;
+  if (r.ok) log(`${e.label} ${r.version} | ${r.command}`);
+  else if (r.timeout) log(`⚠️ ${e.label} не ответил на ${e.versionArgs.join(' ')}: ${r.error} — продолжаем запуск`);
+  else log(`ℹ️ ${e.label} недоступен (${r.command}): ${r.error}. Установка: ${e.install}; путь — ${e.envVar}`);
+}
+
+const engineChecking = new Map(); // id движка → идущая ленивая проверка
+let engineCheckHook = null; // дополнительная проверка после ленивой проверки (в боте — песочница)
+
+/** Назначает обработчик, вызываемый после ленивой проверки движков (например, проверка запуска в песочнице). */
+export function setEngineCheckHook(fn) {
+  engineCheckHook = typeof fn === 'function' ? fn : null;
+}
+
+/**
+ * Проверяет движки, для которых проверка ещё не выполнялась (версия + в фоне каталог моделей).
+ * Нужна в режиме приложения: на старте проверяются только разрешённые движки, остальные (например, админ выбирает
+ * движок вне рамки приложения) проверяются лениво при первом обращении. Повторные параллельные вызовы ждут одну проверку.
+ * @param {string[]|string} ids
+ * @param {{probe?: boolean, timeoutMs?: number, onChecked?: (r: any) => void|Promise<void>}} [opts]
+ * @returns {Promise<any[]>} результаты проверки версии для реально проверенных сейчас движков
+ */
+export function ensureEnginesChecked(ids, { probe = true, timeoutMs, onChecked = null } = {}) {
+  const list = [...new Set((Array.isArray(ids) ? ids : [ids]).filter((id) => Object.hasOwn(ENGINES, id)))];
+  const tasks = [];
+  for (const id of list) {
+    if (isEngineChecked(id)) continue;
+    if (!engineChecking.has(id)) {
+      const run = (async () => {
+        const [r] = await checkEngines([ENGINES[id]], timeoutMs);
+        applyEngineChecks([r]);
+        logEngineCheck(r);
+        if (engineCheckHook) {
+          try {
+            await engineCheckHook([r]);
+          } catch (err) {
+            log(`⚠️ ${ENGINES[id].label}: дополнительная проверка движка не удалась — ${err.message}`);
+          }
+        }
+        if (typeof onChecked === 'function') await onChecked(r);
+        if (probe && (r.ok || r.timeout)) {
+          probeCatalog(ENGINES[id]).catch((err) => log(`⚠️ ${ENGINES[id].label}: не удалось получить список моделей — ${err.message}`));
+        }
+        return r;
+      })().finally(() => engineChecking.delete(id));
+      engineChecking.set(id, run);
+    }
+    tasks.push(
+      engineChecking.get(id).then((r) => {
+        // результат получил вызывающий, если движок был проверен именно его вызовом; ждать чужую проверку тоже можно
+        return r;
+      }),
+    );
+  }
+  return Promise.all(tasks);
+}
+
+/** Ленивая проверка одного движка (обёртка для удобства). */
+export async function ensureEngineChecked(id, opts) {
+  const [r] = await ensureEnginesChecked([id], opts);
+  return r ?? null;
+}
+
 /**
  * Обновляет каталоги доступных движков по очереди (в фоне: при старте бота и раз в сутки). Свежий каталог
  * (catalogFresh) не запрашивается: раньше каждый перезапуск поднимал по процессу на каждый движок (~25 с).
+ * В режиме приложения обновляются только движки, разрешённые в app.json (остальные проверяются лениво при выборе админом).
  */
-export async function refreshCatalogs({ force = false } = {}) {
-  for (const e of Object.values(ENGINES).filter((x) => isAvailable(x.id))) {
+export async function refreshCatalogs({ force = false, engines = null } = {}) {
+  const allowed = appConfig()?.engines.allowed ?? null;
+  const list = engines ?? Object.values(ENGINES).filter((x) => (!allowed || Object.hasOwn(allowed, x.id)) && isAvailable(x.id));
+  for (const e of list) {
+    if (!isAvailable(e.id) || engineChecking.has(e.id)) continue;
     const reason = catalogStaleReason(getCatalog(e.id), engineVersion(e.id));
     if (!force && reason === null) {
       log(`${e.label}: список моделей свежий (${getCatalog(e.id).at}), агент не запускается`);

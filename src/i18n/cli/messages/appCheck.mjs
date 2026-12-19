@@ -7,18 +7,21 @@ export const cliMessages_appCheck = {
   acpgram app check [folder] [options]  check an application project without changing anything
   acpgram app link [folder]             link the project to an instance
   acpgram app unlink                    unlink the project
+  acpgram app engines [action]          list or change application engines
 Run "acpgram app <command> --help" for details.`,
     ru: `Использование:
   acpgram app init [папка] [параметры]   создать или дополнить проект приложения
   acpgram app check [папка] [параметры]  проверить проект приложения, ничего не меняя
   acpgram app link [папка]               привязать проект к экземпляру
   acpgram app unlink                     снять привязку проекта
+  acpgram app engines [действие]         список или смена движков приложения
 Подробности: "acpgram app <команда> --help".`,
     uk: `Використання:
   acpgram app init [тека] [параметри]   створити або доповнити проєкт застосунку
   acpgram app check [тека] [параметри]  перевірити проєкт застосунку, нічого не змінюючи
   acpgram app link [тека]               прив’язати проєкт до екземпляра
   acpgram app unlink                    зняти прив’язку проєкту
+  acpgram app engines [дія]             список або зміна рушіїв застосунку
 Подробиці: "acpgram app <команда> --help".`,
   },
   'appCheck.usage': {

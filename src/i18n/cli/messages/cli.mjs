@@ -16,6 +16,7 @@ export const cliMessages_cli = {
   acpgram app check [dir]  check an application project without changing anything
   acpgram app link [dir]   set APP_PROJECT of the selected instance
   acpgram app unlink       remove APP_PROJECT of the selected instance
+  acpgram app engines      list or change application engines
   acpgram update           update to the latest version
   acpgram version          version
 
@@ -35,6 +36,7 @@ https://github.com/{repo}`,
   acpgram app check [папка] проверить проект приложения, ничего не меняя
   acpgram app link [папка] привязать проект к экземпляру (APP_PROJECT)
   acpgram app unlink       снять привязку проекта (APP_PROJECT)
+  acpgram app engines      список или смена движков приложения
   acpgram update           обновить до последней версии
   acpgram version          версия
 
@@ -54,6 +56,7 @@ https://github.com/{repo}`,
   acpgram app check [тека] перевірити проєкт застосунку, нічого не змінюючи
   acpgram app link [тека]  прив’язати проєкт до екземпляра (APP_PROJECT)
   acpgram app unlink       зняти прив’язку проєкту (APP_PROJECT)
+  acpgram app engines      список або зміна рушіїв застосунку
   acpgram update           оновити до останньої версії
   acpgram version          версія
 
@@ -76,10 +79,15 @@ https://github.com/{repo}`,
     uk: 'Екземплярів у реєстрі поки немає. Вони додаються командами `acpgram setup` і `acpgram service install`.',
   },
   'inst.default': { en: '(default)', ru: '(по умолчанию)', uk: '(за замовчуванням)' },
+  'inst.application': {
+    en: '  application: {path}\n',
+    ru: '  приложение:  {path}\n',
+    uk: '  застосунок:  {path}\n',
+  },
   'inst.row': {
-    en: '{name}\n  data:    {home}\n  service: {service} — {state}',
-    ru: '{name}\n  данные:  {home}\n  служба:  {service} — {state}',
-    uk: '{name}\n  дані:    {home}\n  служба:  {service} — {state}',
+    en: '{name}\n  data:        {home}\n{application}  service:     {service} — {state}',
+    ru: '{name}\n  данные:      {home}\n{application}  служба:      {service} — {state}',
+    uk: '{name}\n  дані:        {home}\n{application}  служба:      {service} — {state}',
   },
   'inst.state.running': { en: 'running', ru: 'работает', uk: 'працює' },
   'inst.state.stopped': { en: 'stopped', ru: 'остановлена', uk: 'зупинена' },

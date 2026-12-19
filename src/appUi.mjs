@@ -6,12 +6,14 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { appConfig, appStatus, initApp, reloadApp } from './app/config.mjs';
+import { ensureEnginesChecked } from './access.mjs';
+import { saveAppEngines } from './appEngines.mjs';
 import { reloadSecrets } from './secretMask.mjs';
 import { errorLine } from './app/errorText.mjs';
 import { guardStatus } from './appGuard.mjs';
 import { refreshUserMenu } from './botRouting.mjs';
 import { db, langOf, log, say } from './ctx.mjs';
-import { ENGINES } from './engines.mjs';
+import { ENGINES, isAvailable, isEngineChecked } from './engines.mjs';
 import { t } from './i18n.mjs';
 import { isWithin } from './projects.mjs';
 import { BOT_PATHS } from './userRoots.mjs';
@@ -58,11 +60,88 @@ export function appView(lang, guard = null, problems = []) {
   }
   const rows = [];
   if (s.enabled) rows.push([{ text: t('app.cfg.btn.reload', lang), callback_data: 'cfg:ar' }]);
+  if (s.enabled && s.ready) rows.push([{ text: t('app.cfg.btn.engines', lang), callback_data: 'cfg:ae' }]);
   rows.push([{ text: t(s.enabled ? 'app.cfg.btn.change' : 'app.cfg.btn.set', lang), callback_data: 'cfg:ap' }]);
   if (s.enabled) rows.push([{ text: t('app.cfg.btn.hard', lang), callback_data: 'cfg:ah' }]);
   if (s.enabled) rows.push([{ text: t('app.cfg.btn.disable', lang), callback_data: 'cfg:ad' }]);
   rows.push(back(lang));
   return { text: lines.join('\n'), markup: { inline_keyboard: rows } };
+}
+
+/**
+ * Экран «Движки приложения»: включение/выключение движков и выбор основного.
+ * @param {string} lang @param {string|null} [notice]
+ */
+export function appEnginesView(lang, notice = null) {
+  const s = appStatus();
+  const config = appConfig();
+  if (!s.enabled || !s.ready || !config) {
+    return {
+      text: [t('app.engines.title', lang), '', t('app.engines.notReady', lang)].join('\n'),
+      markup: { inline_keyboard: [[{ text: t('cfg.btn.back', lang), callback_data: 'cfg:a' }]] },
+    };
+  }
+  const allowed = config.engines.allowed;
+  const lines = [
+    t('app.engines.title', lang),
+    '',
+    t('app.engines.mode', lang, { default: config.engines.default, mode: config.engines.mode }),
+    '',
+    t('app.engines.hint', lang),
+    '',
+  ];
+  for (const e of Object.values(ENGINES)) {
+    const on = Object.hasOwn(allowed, e.id);
+    const key = !on ? 'app.engines.item.disabled' : config.engines.default === e.id ? 'app.engines.item.default' : 'app.engines.item.enabled';
+    let line = t(key, lang, { label: e.label, id: e.id });
+    if (on && isEngineChecked(e.id) && !isAvailable(e.id)) line += t('app.engines.unavailable', lang);
+    lines.push(line);
+  }
+  if (notice) lines.push('', notice);
+  const rows = [];
+  for (const e of Object.values(ENGINES)) {
+    const on = Object.hasOwn(allowed, e.id);
+    const row = [{ text: `${on ? '✅' : '⬜'} ${e.label}`, callback_data: `cfg:aet:${e.id}` }];
+    if (on && config.engines.default !== e.id) row.push({ text: t('app.engines.btn.default', lang), callback_data: `cfg:aed:${e.id}` });
+    rows.push(row);
+  }
+  rows.push([{ text: t('cfg.btn.back', lang), callback_data: 'cfg:a' }]);
+  return { text: lines.join('\n'), markup: { inline_keyboard: rows } };
+}
+
+/** Текст ошибки изменения движков для экрана. */
+function appEngineErrorText(res, lang) {
+  if (Array.isArray(res.errors) && res.errors.length) return res.errors.slice(0, 6).map((e) => errorLine(e, t, lang)).join('\n');
+  if (res.code === 'writeFailed') return t('app.engines.err.writeFailed', lang, { msg: res.message ?? '' });
+  if (res.code === 'failed') return t('app.engines.err.failed', lang, { msg: res.message ?? '' });
+  return t(`app.engines.err.${res.code}`, lang, res.vars ?? {});
+}
+
+/** Включение/выключение движка или смена основного: запись, перечитывание конфига и проверка новых движков. */
+async function changeAppEngine({ ack, edit }, action, id, lang) {
+  await ack();
+  const s = appStatus();
+  const config = appConfig();
+  if (!s.enabled || !s.ready || !config || !Object.hasOwn(ENGINES, id)) return edit(appEnginesView(lang, t('app.engines.notReady', lang)));
+  const change = action === 'aet'
+    ? (Object.hasOwn(config.engines.allowed, id) ? { remove: id } : { add: id })
+    : { setDefault: id };
+  let saved;
+  try {
+    saved = await saveAppEngines(s.project, change, { engineIds: engineIds(), commit: true });
+  } catch (e) {
+    return edit(appEnginesView(lang, appEngineErrorText({ code: 'failed', message: e.message }, lang)));
+  }
+  if (!saved.ok) return edit(appEnginesView(lang, appEngineErrorText(saved, lang)));
+  if (saved.changed) {
+    reloadApp({ engineIds: engineIds() });
+    reloadSecrets();
+    await afterAppChange('engines');
+  }
+  const notices = [];
+  if (saved.changed) notices.push(t('app.engines.saved', lang));
+  if (saved.commit?.error) notices.push(t('app.engines.warn.commit', lang, { error: saved.commit.error }));
+  return edit(appEnginesView(lang, notices.length ? notices.join('\n\n') : null));
 }
 
 /** Экран «Защита сервера»: чек-лист проверок и подсказка, как усилить. */
@@ -90,6 +169,11 @@ export async function afterAppChange(reason) {
   }
   maybeNotifyApp();
   await verifyFeedbackTargets();
+  // в режиме приложения проверяем и прогреваем движки, разрешённые новым конфигом (например, добавленные кнопкой в настройках)
+  if (appStatus().ready) {
+    const ids = Object.keys(appConfig()?.engines.allowed ?? {});
+    await ensureEnginesChecked(ids).catch((e) => log('проверка движков приложения:', e.message));
+  }
   log('режим приложения изменён:', reason, '| пользователей приложения', users.length);
 }
 
@@ -140,8 +224,13 @@ export const cancelAppInput = (userId) => waiting.delete(String(userId));
 export const isWaitingAppFolder = (userId) => waiting.has(String(userId));
 
 /** Кнопки cfg:a*, вызывается из settingsUi (только администратор). */
-export async function onAppCallback(st, _cb, { ack, edit }, action) {
+export async function onAppCallback(st, _cb, { ack, edit }, action, arg = null) {
   const lang = langOf(st.userId);
+  if (action === 'ae') {
+    await ack();
+    return edit(appEnginesView(lang));
+  }
+  if (action === 'aet' || action === 'aed') return changeAppEngine({ ack, edit }, action, arg, lang);
   if (action === 'a') {
     await ack();
     return edit(await appViewWithGuard(lang));

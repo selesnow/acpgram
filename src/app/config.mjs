@@ -279,36 +279,46 @@ export function validateAppConfig(raw, { engineIds, projectDir }) {
 }
 
 /**
- * Читает и проверяет <projectDir>/.acpgram/app.json.
- * @param {string} projectDir @param {{engineIds: string[]}} opts @returns {AppResult}
+ * Читает и разбирает сырой <projectDir>/.acpgram/app.json (без нормализации и проверки полей).
+ * Нужен редакторам конфига, которые сохраняют остальные поля файла без изменений.
+ * @param {string} projectDir
+ * @returns {{ok: true, raw: unknown, errors: []} | {ok: false, raw: null, errors: AppError[]}}
  */
-export function loadAppConfig(projectDir, { engineIds }) {
+export function readRawAppConfig(projectDir) {
   const file = join(projectDir, APP_CONFIG_PATH);
-  const off = (/** @type {AppError} */ e) => ({ ok: /** @type {const} */ (false), config: null, errors: [e] });
+  const failRead = (/** @type {AppError} */ e) => ({ ok: /** @type {const} */ (false), raw: null, errors: [e] });
   let opened;
   try {
     opened = openRegular(file);
   } catch (e) {
     const code = /** @type {NodeJS.ErrnoException} */ (e).code;
-    if (e instanceof FileSafetyError || code === 'EISDIR') return off(fail(APP_CONFIG_PATH, 'notFile'));
-    return off(fail(APP_CONFIG_PATH, 'unreadable', { code: code ?? '?' }));
+    if (e instanceof FileSafetyError || code === 'EISDIR') return failRead(fail(APP_CONFIG_PATH, 'notFile'));
+    return failRead(fail(APP_CONFIG_PATH, 'unreadable', { code: code ?? '?' }));
   }
   let text;
   try {
-    if (opened.stat.size > MAX_FILE_BYTES) return off(fail(APP_CONFIG_PATH, 'tooBig', { kb: MAX_FILE_BYTES / 1024 }));
+    if (opened.stat.size > MAX_FILE_BYTES) return failRead(fail(APP_CONFIG_PATH, 'tooBig', { kb: MAX_FILE_BYTES / 1024 }));
     text = readFileSync(opened.fd, 'utf8');
   } catch (e) {
-    return off(fail(APP_CONFIG_PATH, 'unreadable', { code: /** @type {NodeJS.ErrnoException} */ (e).code ?? '?' }));
+    return failRead(fail(APP_CONFIG_PATH, 'unreadable', { code: /** @type {NodeJS.ErrnoException} */ (e).code ?? '?' }));
   } finally {
     closeSync(opened.fd);
   }
-  let raw;
   try {
-    raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    return { ok: true, raw: JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text), errors: [] };
   } catch (e) {
-    return off(fail(APP_CONFIG_PATH, 'badJson', { message: /** @type {Error} */ (e).message }));
+    return failRead(fail(APP_CONFIG_PATH, 'badJson', { message: /** @type {Error} */ (e).message }));
   }
-  return validateAppConfig(raw, { engineIds, projectDir });
+}
+
+/**
+ * Читает и проверяет <projectDir>/.acpgram/app.json.
+ * @param {string} projectDir @param {{engineIds: string[]}} opts @returns {AppResult}
+ */
+export function loadAppConfig(projectDir, { engineIds }) {
+  const read = readRawAppConfig(projectDir);
+  if (!read.ok) return { ok: false, config: null, errors: read.errors };
+  return validateAppConfig(read.raw, { engineIds, projectDir });
 }
 
 // ---------- текущее состояние ----------

@@ -16,6 +16,8 @@ export {
   isRequired,
   getEngine,
   setAvailability,
+  applyEngineChecks,
+  isEngineChecked,
   engineVersion,
   engineVersionState,
   versionPolicy,

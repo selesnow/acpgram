@@ -1,9 +1,10 @@
 // Команда /engine: выбор движка (Gemini CLI, Claude Code, Antigravity CLI, Codex, OpenCode). Выбор запоминается для пользователя.
 import { langOf, log, say } from './ctx.mjs';
-import { canUseEngine, grantedEngines, userEngines } from './access.mjs';
+import { canUseEngine, ensureEngineChecked, grantedEngines, userEngines } from './access.mjs';
+import { appEnabled } from './app/config.mjs';
 import { proxyEnabled, proxyUnsupportedEngineIds } from './apiKeyProxy.mjs';
 import { authMode, isPersonal, needLoginKey, personalNeedsLogin, personalStatus, supportsPersonal } from './engineAuth.mjs';
-import { DEFAULT_ENGINE, ENGINES, engineVersionState, isAvailable, needsLogin } from './engines.mjs';
+import { DEFAULT_ENGINE, ENGINES, engineVersionState, isAvailable, isEngineChecked, needsLogin } from './engines.mjs';
 import { t } from './i18n.mjs';
 import { endAgent, engineOf, isAdmin, saveEngine } from './state.mjs';
 import { tg } from './telegram.mjs';
@@ -46,11 +47,13 @@ const findEngine = (q) => {
  * Переключает движок пользователя. Текущая сессия закрывается: процесс агента работает в одном движке.
  * @returns {string} текст ответа пользователю (HTML)
  */
-function switchEngine(st, id) {
+async function switchEngine(st, id) {
   const lang = langOf(st.userId);
   const e = ENGINES[id];
   if (!e) return th('eng.unknown', lang);
   const engine = hBold(e.label);
+  // В режиме приложения на старте проверяются только разрешённые движки: выбранный админом движок вне списка проверяем лениво
+  if (appEnabled() && !isEngineChecked(id)) await ensureEngineChecked(id).catch((err) => log(`⚠️ ${e.label}: ленивая проверка не удалась — ${err.message}`));
   if (!isAvailable(id)) {
     const proxyOff = proxyOffIds();
     if (proxyOff?.has(id)) return th('eng.proxyUnavailable', lang, { engine });
@@ -89,7 +92,7 @@ export async function handleEngine(st, arg) {
   const q = (arg || '').trim();
   if (q) {
     const e = findEngine(q);
-    return say(st.to, e ? switchEngine(st, e.id) : th('eng.badArg', lang, { q, list: userEngines(st.userId).map((x) => x.id).join(', ') }), HTML);
+    return say(st.to, e ? await switchEngine(st, e.id) : th('eng.badArg', lang, { q, list: userEngines(st.userId).map((x) => x.id).join(', ') }), HTML);
   }
   const granted = grantedEngines(st.userId);
   const engines = userEngines(st.userId);
@@ -129,6 +132,6 @@ export async function handleEngine(st, arg) {
 export async function onEngineCallback(st, cb) {
   const id = (cb.data || '').slice('eng:'.length);
   await tg('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
-  const text = switchEngine(st, id);
+  const text = await switchEngine(st, id);
   return tg('editMessageText', { chat_id: cb.message?.chat?.id ?? st.chatId, message_id: cb.message?.message_id, text, ...HTML, reply_markup: { inline_keyboard: [] } }).catch(() => say(st.to, text, HTML));
 }

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { setCliLang, tc } from '../src/cli-i18n.mjs';
-import { instanceArgs, instancesReport, serviceStateOf } from '../src/instanceCli.mjs';
+import { appProjectOfHome, instanceArgs, instancesReport, serviceStateOf } from '../src/instanceCli.mjs';
 import { route } from '../src/cli.mjs';
 import { upsertInstance } from '../src/instances.mjs';
 
@@ -61,6 +61,34 @@ test('instancesReport: пустой реестр, строки экземпля�
   assert.ok(warns[0].includes('hr') && warns[1].includes('sales'));
 });
 
+test('instancesReport: показывает папку приложения из APP_PROJECT и не выводит секреты .env', () => {
+  const home = mkdtempSync(join(tmpdir(), 'acpgram-cli-app-'));
+  try {
+    const appHome = join(home, 'app');
+    const plainHome = join(home, 'plain');
+    mkdirSync(appHome, { recursive: true });
+    mkdirSync(plainHome, { recursive: true });
+    writeFileSync(join(appHome, '.env'), 'TELEGRAM_BOT_TOKEN=SECRET-TOKEN\nAPP_PROJECT=C:\\apps\\demo\nOTHER=SECRET-VALUE\n', 'utf8');
+    writeFileSync(join(plainHome, '.env'), 'TELEGRAM_BOT_TOKEN=SECRET-TOKEN\nOTHER=SECRET-VALUE\n', 'utf8');
+    const text = instancesReport({
+      registry: [
+        { name: 'demo', home: appHome, service: 'acpgram-demo' },
+        { name: 'plain', home: plainHome, service: 'acpgram-plain' },
+        { name: 'missing', home: join(home, 'missing'), service: 'acpgram-missing' },
+      ],
+      state: () => 'running',
+    });
+    assert.match(text, /demo\n\s+данные:\s+[^\n]+\n\s+приложение:\s+C:\\apps\\demo\n\s+служба:\s+acpgram-demo — работает/);
+    assert.equal((text.match(/приложение:/g) ?? []).length, 1, 'только у экземпляра с APP_PROJECT');
+    assert.ok(!text.includes('SECRET-TOKEN') && !text.includes('SECRET-VALUE'));
+    assert.equal(appProjectOfHome(appHome), 'C:\\apps\\demo');
+    assert.equal(appProjectOfHome(plainHome), null);
+    assert.equal(appProjectOfHome(join(home, 'missing')), null);
+  } finally {
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
 test('serviceStateOf: разбор состояния по платформам (подменённый запуск)', () => {
   const e = { name: 'sales', service: 'acpgram-sales' };
   const sc = (status, out) => () => ({ status, stdout: Buffer.from(out), stderr: Buffer.from('') });
@@ -76,12 +104,16 @@ test('serviceStateOf: разбор состояния по платформам 
 test('acpgram instances / --instance: команда читает реестр учётной записи (HOME подменён)', () => {
   const home = mkdtempSync(join(tmpdir(), 'acpgram-cli-inst-'));
   try {
-    upsertInstance({ name: 'sales', home: join(home, 'sales'), service: 'acpgram-sales' }, join(home, '.acpgram', 'instances.json'));
+    const appHome = join(home, 'sales');
+    mkdirSync(appHome, { recursive: true });
+    writeFileSync(join(appHome, '.env'), 'APP_PROJECT=C:\\apps\\sales\n', 'utf8');
+    upsertInstance({ name: 'sales', home: appHome, service: 'acpgram-sales' }, join(home, '.acpgram', 'instances.json'));
     const env = { ...process.env, HOME: home, USERPROFILE: home, ACPGRAM_LANG: 'ru' };
     const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
     const list = spawnSync(process.execPath, [cli, 'instances'], { env, encoding: 'utf8', timeout: 20_000 });
     assert.equal(list.status, 0, list.stderr);
     assert.match(list.stdout, /acpgram-sales/);
+    assert.match(list.stdout, /приложение:\s+C:\\apps\\sales/);
     const bad = spawnSync(process.execPath, [cli, '--instance', 'zzz', 'version'], { env, encoding: 'utf8', timeout: 20_000 });
     assert.equal(bad.status, 2);
     assert.match(bad.stderr, /Неизвестный экземпляр «zzz»/);

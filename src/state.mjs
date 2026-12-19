@@ -3,7 +3,7 @@
 import { ADMIN_ID, IDLE_MINUTES, IDLE_MS, MAX_AGENTS, db, isAppUser, isLevel, langOf, levelName, log, pending, say } from './ctx.mjs';
 import { join, relative } from 'node:path';
 import { positiveEnv } from './app.mjs';
-import { appConfig, appRoot, userWorkdir, userWritable } from './app/config.mjs';
+import { appConfig, appEnabled, appRoot, userWorkdir, userWritable } from './app/config.mjs';
 import { prepareAppEnv } from './app/environment.mjs';
 import { commandAllowOf } from './appMask.mjs';
 import { identityEnv } from './app/identity.mjs';
@@ -11,9 +11,9 @@ import { effectiveTz, userEmail } from './profileAccess.mjs';
 import { availableCommandNames, setSyncKill, syncKillEnabled } from './acp.mjs';
 import { proxySession, revokeProxyToken } from './apiKeyProxy.mjs';
 import { grokError, t } from './i18n.mjs';
-import { bumpAuthEpoch, canUseEngine, defaultEngineOf, modelAllowed, parseJson } from './access.mjs';
+import { bumpAuthEpoch, canUseEngine, defaultEngineOf, ensureEngineChecked, modelAllowed, parseJson } from './access.mjs';
 import { authWho, appEnvHomeOf, needLoginKey, personalNeedsLogin } from './engineAuth.mjs';
-import { actualModelFromUpdate, DEFAULT_ENGINE, ENGINES, createAgent, engineCommand, engineMode, getEngine, isAvailable, modeAllowed, resolveEngine } from './engines.mjs';
+import { actualModelFromUpdate, DEFAULT_ENGINE, ENGINES, createAgent, engineCommand, engineMode, getEngine, isAvailable, isEngineChecked, modeAllowed, resolveEngine } from './engines.mjs';
 import { CASE_INSENSITIVE_FS, HOME, ROOT, USER_WORKSPACES, insideRoot, isPersonalRoot, isWithin, myRootLabel, prefOfUser, pushRecent, rootModeOf, rootRel, samePath, showPath, userRoot } from './projects.mjs';
 import { SANDBOX, agentSandbox } from './sandbox.mjs';
 import { GIT_AGENT_AUTH, agentGitEnv, refreshAccounts } from './gitAccess.mjs';
@@ -633,7 +633,12 @@ async function startAgent(st, options = /** @type {{resume?: string}} */ ({})) {
   if (GIT_AGENT_AUTH) await refreshAccounts(st.userId).catch((e) => log('git: обновление входа перед запуском агента:', e.message));
   releaseSessionElsewhere(st, resume);
   reserveSlot(st);
-  const engine = engineOf(st);
+  let engine = engineOf(st);
+  // в режиме приложения движок вне стартового списка (выбор администратора) проверяется лениво перед запуском
+  if (isAdmin(st.userId) && appEnabled() && !isEngineChecked(engine.id)) {
+    await ensureEngineChecked(engine.id).catch((e) => log(`⚠️ ${engine.label}: ленивая проверка не удалась — ${e.message}`));
+    engine = engineOf(st);
+  }
   // запасной движок не подставляется: пользователь работает только в выданном ему (для пользователя приложения — в рамке приложения)
   if (isAppUser(st.userId) && !canUseEngine(st.userId, engine.id)) {
     log('⚠️ движок не выдан пользователю или недоступен — агент не запущен | пользователь', st.userId, '| движок', engine.id);

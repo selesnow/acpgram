@@ -13,8 +13,8 @@ process.env.ALLOWED_USER_ID = '42';
 process.env.ACPGRAM_TEST_PROBE_CMD = process.execPath;
 
 const { db } = await import('../src/ctx.mjs');
-const { authEpoch, bumpAuthEpoch, getCatalog, killProbes, probeCatalog, refreshCatalogs } = await import('../src/access.mjs');
-const { ENGINES, needsLogin, setAvailability, setNeedsLogin } = await import('../src/engines.mjs');
+const { authEpoch, bumpAuthEpoch, ensureEnginesChecked, getCatalog, killProbes, probeCatalog, refreshCatalogs } = await import('../src/access.mjs');
+const { ENGINES, isAvailable, isEngineChecked, needsLogin, setAvailability, setNeedsLogin } = await import('../src/engines.mjs');
 
 function fakeEngine(id) {
   const base = ENGINES[id];
@@ -148,6 +148,28 @@ test('probeCatalog: смена входа сотрудника отменяет 
   } finally {
     killProbes();
     if (pending) await pending.catch(() => {});
+  }
+});
+
+test('ensureEnginesChecked: ленивая проверка движка выполняется один раз и запоминает доступность', async () => {
+  const envVar = ENGINES.gemini.envVar;
+  const old = process.env[envVar];
+  process.env[envVar] = process.execPath; // node --version отвечает быстро
+  try {
+    setAvailability([]);
+    assert.equal(isEngineChecked('gemini'), false);
+    const first = await ensureEnginesChecked(['gemini'], { probe: false });
+    assert.equal(first.length, 1);
+    assert.equal(first[0].ok, true);
+    assert.match(first[0].version, /^v\d+/);
+    assert.equal(isEngineChecked('gemini'), true);
+    assert.equal(isAvailable('gemini'), true);
+    const second = await ensureEnginesChecked(['gemini'], { probe: false });
+    assert.deepEqual(second, [], 'повторно уже проверенный движок не запускается');
+  } finally {
+    if (old === undefined) delete process.env[envVar];
+    else process.env[envVar] = old;
+    setAvailability([]);
   }
 });
 

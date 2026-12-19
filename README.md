@@ -197,7 +197,7 @@ You need this when one server hosts several applications (application mode: "one
 acpgram --home C:\bots\sales setup                 # the wizard asks for an instance name (sales) and writes ACPGRAM_INSTANCE to .env
 acpgram --instance sales service install            # service acpgram-sales, display name "AcpGram (sales)"
 acpgram --instance sales service restart | stop | status | uninstall
-acpgram instances                                   # all instances, their folders, services and state
+acpgram instances                                   # all instances, their data folders, services, state and application folder (APP_PROJECT)
 ```
 
 - **Instance name** — `ACPGRAM_INSTANCE` in `.env` (a–z, 0–9, hyphen, up to 32 characters). The names are derived from it: service `acpgram-<name>` (nssm, systemd), launchd label `io.github.acpgram.<name>`, display name `AcpGram (<name>)`. Without a name it is the default instance: everything as before (`acpgram`). The wizard asks for the name by itself when the registry already holds another instance or the `acpgram` service is taken.
@@ -417,6 +417,8 @@ The second way to use AcpGram is a **wrapper around a coding agent for people wh
 **Setting it up**
 
 A starter project can be created or completed with `acpgram app init [folder]`: it adds only the missing `.acpgram/app.json`, `AGENTS.md`, `welcome.md`, `HELP.md`, `.gitignore` and `writable` folders without overwriting existing files, validates the config and (on confirmation or for a new folder) initializes a git repository with a first commit of the created files only. Options: `--name`, `--engine`, `--model`, `--writable`, `--no-git`, `--yes`, `--dry-run`; help — `acpgram app init --help`. To check the project's readiness without changing anything, run `acpgram app check [folder]` (`--json` — JSON report, `--strict` — treat warnings as errors; without a folder it takes `APP_PROJECT` of the current instance).
+
+Application engines can be managed without editing JSON by hand: in `/settings` → "🧩 Application" → "🔧 Application engines" (enable/disable an engine, pick the default; one engine — `fixed`, several — `choice`; a new engine gets `auth: "shared"` and any models) or with `acpgram app engines [--project <folder>]` / `add <id>` / `remove <id>` / `default <id>` (`--no-commit` — do not commit). From the bot the change applies immediately and `.acpgram/app.json` is committed to the project git repository; from the CLI apply it with "Reload config" or by restarting the instance. In application mode only allowed engines are checked and warmed up at startup; an engine outside the list is checked lazily when the administrator selects it.
 
 1. Prepare the application project: `AGENTS.md`, skills, MCP. The folder must be a git repository with at least one commit — the project protection relies on it.
 2. Create `.acpgram/app.json` (described below).

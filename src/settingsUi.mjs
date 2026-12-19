@@ -161,7 +161,7 @@ export async function onSettingsCallback(st, cb) {
   const s = settingByKey(arg);
   // любая кнопка, кроме начала ввода, отменяет ожидание числа
   if (action !== 'i') cancelSettingsInput(st.userId);
-  if (action === 'a' || action === 'ar' || action === 'ap' || action === 'ad' || action === 'ady' || action === 'ah') return onAppCallback(st, cb, { ack, edit }, action);
+  if (['a', 'ar', 'ap', 'ad', 'ady', 'ah', 'ae', 'aet', 'aed'].includes(action)) return onAppCallback(st, cb, { ack, edit }, action, arg);
 
   if (action === 'h') {
     await ack();

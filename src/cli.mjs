@@ -40,6 +40,7 @@ export function route(argv) {
       if (rest[0] === 'init') return { run: 'appInit.mjs', args: rest.slice(1) };
       if (rest[0] === 'check') return { run: 'appCheck.mjs', args: rest.slice(1) };
       if (rest[0] === 'link' || rest[0] === 'unlink') return { run: 'appLink.mjs', args: rest };
+      if (rest[0] === 'engines') return { run: 'appEnginesCli.mjs', args: rest.slice(1) };
       return { error: tc('appCheck.appUsage') };
     case 'update':
       return { update: true };

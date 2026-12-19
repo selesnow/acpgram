@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { brotliCompressSync } from 'node:zlib';
 import {
-  DEFAULT_ENGINE, ENGINES, PROVIDER_KEYS, agentEnv, checkEngines, cleanupGrokHomeBins, createAgent, copilotHome, copilotProcessEnv, engineCommand, engineMode, engineVersionState, getEngine, grokAuthSource, grokHome, grokLaunch, grokProcessEnv, isAvailable, isRequired, modeAllowed, permissionOptions, resolveEngine, setAvailability, isAuthError, needsLogin, setNeedsLogin, opencodeConfig, opencodeGoogleKey, opencodeModelsPath, parseCatalog, parseOpencodeModels, parseOpencodeModelsJson, vendorName,
+  DEFAULT_ENGINE, ENGINES, PROVIDER_KEYS, agentEnv, applyEngineChecks, checkEngines, cleanupGrokHomeBins, createAgent, copilotHome, copilotProcessEnv, engineCommand, engineMode, engineVersion, engineVersionState, getEngine, grokAuthSource, grokHome, grokLaunch, grokProcessEnv, isAvailable, isEngineChecked, isRequired, modeAllowed, permissionOptions, resolveEngine, setAvailability, isAuthError, needsLogin, setNeedsLogin, opencodeConfig, opencodeGoogleKey, opencodeModelsPath, parseCatalog, parseOpencodeModels, parseOpencodeModelsJson, vendorName,
 } from '../src/engines.mjs';
 import { parseTool } from '../src/tools.mjs';
 import { agyDirFlags } from '../src/engines/helpers/agy.mjs';
@@ -361,6 +361,30 @@ test('agentEnv: QWEN_SETTINGS_FILE не передаётся агенту', () =
   const out = agentEnv(ENGINES.qwen, env);
   assert.equal(out.QWEN_SETTINGS_FILE, undefined);
   assert.equal(out.OPENAI_API_KEY, 'k');
+});
+
+test('applyEngineChecks: добавляет движок к состоянию без сброса остальных, setAvailability очищает', () => {
+  const a = ENGINES.gemini;
+  const b = ENGINES.claude;
+  setAvailability([{ engine: a, ok: true, version: '1.0.0' }]);
+  assert.equal(isEngineChecked('gemini'), true);
+  assert.equal(isEngineChecked('claude'), false);
+  assert.equal(engineVersion('gemini'), '1.0.0');
+  applyEngineChecks([{ engine: b, ok: false, error: 'нет' }]);
+  assert.equal(isEngineChecked('gemini'), true, 'прежний результат сохранён');
+  assert.equal(isEngineChecked('claude'), true);
+  assert.equal(engineVersion('gemini'), '1.0.0');
+  assert.equal(isAvailable('gemini'), true);
+  assert.equal(isAvailable('claude'), false);
+  assert.equal(engineVersion('claude'), null);
+  applyEngineChecks([{ engine: b, ok: true, version: '2.0.0', versionState: { level: 'warn', kind: 'newer', version: '2.0.0' } }]);
+  assert.equal(isAvailable('claude'), true, 'повторная успешная проверка снимает недоступность');
+  assert.equal(engineVersion('claude'), '2.0.0');
+  assert.equal(engineVersionState('claude')?.level, 'warn');
+  setAvailability([]);
+  assert.equal(isEngineChecked('gemini'), false);
+  assert.equal(isAvailable('gemini'), true);
+  assert.equal(engineVersion('claude'), null);
 });
 
 test('checkEngines: доступный и недоступный движок проверяются параллельно', async () => {

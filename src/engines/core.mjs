@@ -55,23 +55,45 @@ export const isRequired = (engine) => engine.id === DEFAULT_ENGINE_ID;
 /** Движок по id; неизвестный id — движок по умолчанию. */
 export const getEngine = (id) => ENGINES[id] ?? ENGINES[DEFAULT_ENGINE_ID];
 
-// ---- доступность движков (заполняется проверкой при старте) ----
+// ---- доступность движков (заполняется проверкой при старте и ленивыми проверками) ----
 const unavailable = new Set();
-const versions = new Map(); // движок → версия из проверки при старте
+const checkedEngines = new Set(); // движки, для которых проверка версии уже выполнялась
+const versions = new Map(); // движок → версия из проверки
 const versionStates = new Map(); // движок → предупреждение/блокировка по версии (versionState из checkEngines)
 
-/** Отмечает движки, которые не запустились при старте; таймаут проверки считаем доступным (медленный, но есть). */
+/**
+ * Применяет результаты проверки движков к состоянию доступности. Прежние отметки других движков сохраняются.
+ * @param {Array<{engine: object, ok?: boolean, timeout?: boolean, version?: string, versionState?: object}>} results
+ * @param {string[]} [blockedIds]
+ */
+export function applyEngineChecks(results, blockedIds = []) {
+  for (const r of results) {
+    const id = r.engine.id;
+    checkedEngines.add(id);
+    if (!r.ok && !r.timeout) unavailable.add(id);
+    else unavailable.delete(id);
+    if (r.ok && r.version) versions.set(id, r.version);
+    else versions.delete(id);
+    if (r.versionState) versionStates.set(id, r.versionState);
+    else versionStates.delete(id);
+  }
+  for (const id of blockedIds) {
+    checkedEngines.add(id);
+    unavailable.add(id);
+  }
+}
+
+/** Отмечает движки, которые не запустились при старте (сбрасывает прежнее состояние); таймаут проверки считаем доступным. */
 export function setAvailability(results, blockedIds = []) {
   unavailable.clear();
+  checkedEngines.clear();
   versions.clear();
   versionStates.clear();
-  for (const r of results) {
-    if (!r.ok && !r.timeout) unavailable.add(r.engine.id);
-    if (r.ok && r.version) versions.set(r.engine.id, r.version);
-    if (r.versionState) versionStates.set(r.engine.id, r.versionState);
-  }
-  for (const id of blockedIds) unavailable.add(id);
+  applyEngineChecks(results, blockedIds);
 }
+
+/** Выполнялась ли проверка версии движка (нужна ленивая проверка движков вне стартового списка). */
+export const isEngineChecked = (id) => checkedEngines.has(id);
 
 /** Версия движка по проверке при старте (вывод `--version`) или null. */
 export const engineVersion = (id) => versions.get(id) ?? null;
