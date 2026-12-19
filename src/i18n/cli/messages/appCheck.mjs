@@ -128,6 +128,42 @@ Options:
   'appCheck.msg.writable.ok': { en: 'writable folders exist: {list}', ru: 'папки для записи существуют: {list}', uk: 'теки для запису існують: {list}' },
   'appCheck.msg.writable.missing': { en: 'writable folders do not exist yet: {list}', ru: 'папки для записи ещё не созданы: {list}', uk: 'теки для запису ще не створено: {list}' },
   'appCheck.msg.writable.bad': { en: 'writable path is not a folder: {list}', ru: 'путь для записи — не папка: {list}', uk: 'шлях для запису — не тека: {list}' },
+  'appCheck.msg.isolation.skipConfig': { en: 'settings isolation check skipped: app.json is invalid', ru: 'проверка изоляции настроек пропущена: app.json невалиден', uk: 'перевірку ізоляції налаштувань пропущено: app.json невалідний' },
+  'appCheck.msg.isolation.ok': {
+    en: 'settings isolation is on: global prompts, skills and MCP of code agents are not read',
+    ru: 'изоляция настроек включена: глобальные промпты, навыки и MCP код-агентов не читаются',
+    uk: 'ізоляцію налаштувань увімкнено: глобальні промпти, навички та MCP код-агентів не читаються',
+  },
+  'appCheck.msg.isolation.off': {
+    en: 'settings isolation is off (isolated: false): global prompts, skills and MCP of the server account may be read',
+    ru: 'изоляция настроек выключена (isolated: false): глобальные промпты, навыки и MCP учётной записи сервера могут читаться',
+    uk: 'ізоляцію налаштувань вимкнено (isolated: false): глобальні промпти, навички та MCP облікового запису сервера можуть читатися',
+  },
+  'appCheck.msg.isolation.external': {
+    en: 'external instruction/system config files remain visible ({count}):',
+    ru: 'внешние файлы инструкций/системных настроек остаются видимыми ({count}):',
+    uk: 'зовнішні файли інструкцій/системних налаштувань залишаються видимими ({count}):',
+  },
+  'appCheck.msg.home.skip': {
+    en: 'shared application settings template (.acpgram/home) is not used',
+    ru: 'шаблон общих настроек приложения (.acpgram/home) не используется',
+    uk: 'шаблон спільних налаштувань застосунку (.acpgram/home) не використовується',
+  },
+  'appCheck.msg.home.ok': {
+    en: 'shared application settings template is valid: {count} file(s) will be synced into every user environment',
+    ru: 'шаблон общих настроек приложения корректен: {count} файл(ов) синхронизируется в среду каждого пользователя',
+    uk: 'шаблон спільних налаштувань застосунку коректний: {count} файл(ів) синхронізується в середовище кожного користувача',
+  },
+  'appCheck.msg.home.bad': {
+    en: 'shared settings template “{path}” must be a regular folder inside the project (not a link)',
+    ru: 'шаблон общих настроек «{path}» должен быть обычной папкой внутри проекта (не ссылкой)',
+    uk: 'шаблон спільних налаштувань «{path}» має бути звичайною текою всередині проєкту (не посиланням)',
+  },
+  'appCheck.msg.home.issues': {
+    en: 'shared settings template has skipped entries ({count}):',
+    ru: 'в шаблоне общих настроек есть пропущенные элементы ({count}):',
+    uk: 'у шаблоні спільних налаштувань є пропущені елементи ({count}):',
+  },
   'appCheck.msg.git.none': {
     en: 'no git repository found — the project guard will be off',
     ru: 'git-репозиторий не найден — защита проекта будет отключена',

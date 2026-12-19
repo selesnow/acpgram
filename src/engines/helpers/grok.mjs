@@ -4,8 +4,9 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { dirname, join } from 'node:path';
 import { brotliDecompressSync } from 'node:zlib';
 import { DATA_DIR } from '../../app.mjs';
+import { homeDir } from './personal.mjs';
 
-export const grokHome = (userId, base = DATA_DIR) => join(base, 'homes', String(userId ?? 0), '.grok');
+export const grokHome = (userId, base = DATA_DIR) => homeDir(userId, '.grok', base);
 
 export function grokAuthSource(userId, base = DATA_DIR, env = process.env) {
   if (env.XAI_API_KEY) return 'apiKey';
@@ -14,7 +15,7 @@ export function grokAuthSource(userId, base = DATA_DIR, env = process.env) {
 }
 
 export function grokProcessEnv(who = {}, base = DATA_DIR) {
-  const home = grokHome(who?.userId ?? 0, base);
+  const home = grokHome(who, base);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   try {
     chmodSync(home, 0o700);

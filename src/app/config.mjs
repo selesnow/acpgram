@@ -39,6 +39,7 @@ const MAX_FILE_BYTES = 256 * 1024;
  *   groups: import('./groups.mjs').Groups,
  *   secrets: {files: string[], minLength: number, ignore: string[]},
  *   userFolders: boolean,
+ *   isolated: boolean,
  *   limits: import('./limits.mjs').Limits,
  *   retentionDays: number,
  * }} AppConfig
@@ -241,6 +242,8 @@ export function validateAppConfig(raw, { engineIds, projectDir }) {
   const templates = normalizeTemplates(o.templates, errors);
   const groups = normalizeGroups(o.groups, errors);
   if (o.userFolders !== undefined && typeof o.userFolders !== 'boolean') errors.push(fail('userFolders', 'notBoolean'));
+  if (o.isolated !== undefined && typeof o.isolated !== 'boolean') errors.push(fail('isolated', 'notBoolean'));
+  const isolated = o.isolated !== false;
   const secrets = normalizeSecrets(o.secrets, errors);
   const userFolders = o.userFolders === true;
   if (userFolders && !writable.length) errors.push(fail('userFolders', 'userFoldersNeedWritable'));
@@ -268,6 +271,7 @@ export function validateAppConfig(raw, { engineIds, projectDir }) {
       groups,
       secrets,
       userFolders,
+      isolated,
       retentionDays,
       limits: lim.limits,
     },

@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DATA_DIR } from './app.mjs';
+import { homeDir } from './engines/helpers/personal.mjs';
 
 /** Адрес OpenAI-совместимого API OpenRouter: бесплатные модели с поддержкой инструментов. */
 export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
@@ -96,7 +97,7 @@ export function qwenBaseUrl(env = process.env) {
 }
 
 /** Каталог Qwen для сотрудника: внутри его домашней папки в песочнице (она доступна агенту на запись). */
-export const qwenHome = (userId, base = DATA_DIR) => join(base, 'homes', String(userId ?? 0), '.qwen');
+export const qwenHome = (userId, base = DATA_DIR) => homeDir(userId, '.qwen', base);
 
 /** Путь к глобальному settings.json Qwen Code: явный QWEN_SETTINGS_FILE, иначе ~/.qwen/settings.json. */
 export function globalQwenSettingsPath(env = process.env) {
@@ -194,17 +195,33 @@ function settingsEqual(a, b) {
 }
 
 /**
+ * Сохраняет поля шаблона приложения (MCP, навыки, прочие настройки) при обновлении модели/провайдера в settings.json.
+ */
+function mergeQwenSettings(existing, generated) {
+  const out = { ...existing, ...generated };
+  if (existing.general || generated.general) out.general = { ...(existing.general ?? {}), ...(generated.general ?? {}) };
+  if (existing.modelProviders || generated.modelProviders) out.modelProviders = { ...(existing.modelProviders ?? {}), ...(generated.modelProviders ?? {}) };
+  if (existing.security || generated.security) out.security = { ...(existing.security ?? {}), ...(generated.security ?? {}) };
+  return out;
+}
+
+function qwenGlobalSettings(who, personal, explicitModels, existing, env) {
+  if (personal || who?.envHome || explicitModels || existing) return null;
+  return readQwenSettingsFile(globalQwenSettingsPath(env));
+}
+
+/**
  * Окружение процесса Qwen Code: каталог настроек сотрудника (с готовым settings.json), ключ API в переменной
  * своего типа входа и адрес API. При прокси ключей — всегда тип openai: бот подставляет адрес и токен прокси.
  *
  * Приоритет моделей: QWEN_MODELS > существующий per-user settings.json > глобальный ~/.qwen/settings.json > дефолт.
  * Это позволяет использовать уже настроенный на машине Qwen Code без ручной копии моделей. На личном входе сотрудника
- * глобальные настройки администратора не читаются.
- * @param {{userId?: number|string}} who
+ * и в изолированной среде приложения глобальные настройки администратора не читаются.
+ * @param {{userId?: number|string, envHome?: string}} who
  * @param {object} [opts] personal — личный вход сотрудника (без настроек администратора)
  */
 export function qwenProcessEnv(who = {}, env = process.env, base = DATA_DIR, proxy = null, { personal = false } = {}) {
-  const home = qwenHome(who.userId, base);
+  const home = qwenHome(who, base);
   const file = join(home, 'settings.json');
   const authType = proxy ? 'openai' : qwenAuthType(env);
   const provider = qwenAuthProvider(authType);
@@ -219,7 +236,7 @@ export function qwenProcessEnv(who = {}, env = process.env, base = DATA_DIR, pro
 
   const explicitModels = env.QWEN_MODELS?.trim() ? parseQwenModels(env.QWEN_MODELS) : null;
   const existing = readQwenSettingsFile(file);
-  const global = personal || explicitModels || existing ? null : readQwenSettingsFile(globalQwenSettingsPath(env));
+  const global = qwenGlobalSettings(who, personal, explicitModels, existing, env);
 
   const isOpenRouter = authType === 'openai' && (baseUrl === OPENROUTER_BASE_URL || proxy?.provider === 'openrouter');
   const existingModels = existing ? extractQwenModels(existing, provider.bucket) : [];
@@ -233,7 +250,8 @@ export function qwenProcessEnv(who = {}, env = process.env, base = DATA_DIR, pro
   const finalModels = seeded.length ? seeded : defaultPreset.map((m) => ({ ...m }));
   const selectedModel = String(existing?.model?.name ?? '').trim() || null;
 
-  const settings = qwenSettings({ models: finalModels, baseUrl, selectedModel, authType });
+  const generated = qwenSettings({ models: finalModels, baseUrl, selectedModel, authType });
+  const settings = who?.envHome && existing ? mergeQwenSettings(existing, generated) : generated;
   if (!existing || !settingsEqual(existing, settings)) ensureQwenSettings(home, settings);
 
   const baseUrlVar = authType === 'openai' ? 'OPENAI_BASE_URL' : provider.baseUrlVar;

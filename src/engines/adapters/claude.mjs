@@ -1,9 +1,9 @@
 import { defineEngine, envMode } from '../contract.mjs';
 import { claudeCloud, hasClaudeLogin, hasEnv } from '../helpers/auth.mjs';
-import { ensurePersonalDir, personalDir, removePersonalDir, removePersonalFiles } from '../helpers/personal.mjs';
+import { ensureHomeDir, homeDir, removeHomeDir, removePersonalFiles } from '../helpers/personal.mjs';
 
 /** Каталог настроек и входа Claude Code сотрудника (CLAUDE_CONFIG_DIR). */
-const claudeConfigEnv = (who) => ({ CLAUDE_CONFIG_DIR: ensurePersonalDir(who?.userId, '.claude') });
+const claudeConfigEnv = (who) => ({ CLAUDE_CONFIG_DIR: ensureHomeDir(who, '.claude') });
 
 /** Имя инструмента по умолчанию: метаданные Claude Code, имя или вид действия. */
 const genericToolName = (u) => u._meta?.claudeCode?.toolName || u.name || u.kind || u.toolCallId || 'tool';
@@ -61,15 +61,17 @@ export default defineEngine({
   sandboxHomeEnv: ['CLAUDE_CONFIG_DIR'],
   personal: {
     env: claudeConfigEnv,
-    status: (who) => (hasClaudeLogin({ CLAUDE_CONFIG_DIR: personalDir(who?.userId, '.claude') }) ? 'login' : 'unknown'),
+    status: (who) => (hasClaudeLogin({ CLAUDE_CONFIG_DIR: homeDir(who, '.claude') }) ? 'login' : 'unknown'),
     login: { command: ['--cli', 'auth', 'login', '--claudeai'], env: claudeConfigEnv, prompt: true },
     // «Выйти» убирает только данные входа: история и настройки Claude Code (.claude.json) остаются у сотрудника
-    logout: (who) => removePersonalFiles(personalDir(who?.userId, '.claude'), ['.credentials.json']),
+    logout: (who) => removePersonalFiles(homeDir(who, '.claude'), ['.credentials.json']),
     // доступ отозван: личный каталог Claude Code удаляется целиком (вход, настройки, история и проекты)
-    wipe: (who) => removePersonalDir(who?.userId, '.claude'),
+    wipe: (who) => removeHomeDir(who, '.claude'),
   },
   // В песочнице HOME сотрудника — data/homes/<id>, и `~/.claude` совпадает с его личным CLAUDE_CONFIG_DIR.
   configDirs: ['.claude'],
+  // Изолированная среда приложения: каталог настроек Claude — всегда свой, даже при общем входе
+  processEnv: (who) => (who?.envHome ? claudeConfigEnv(who) : {}),
   setup: { keys: [{ name: 'ANTHROPIC_API_KEY', hintKey: 'setup.keyClaude' }] },
   // «Полный» — без подтверждений вообще (bypassPermissions); по умолчанию мост стартует в режиме auto, поэтому режим задаём всегда
   modes: { read: 'plan', normal: 'default', full: 'bypassPermissions' },

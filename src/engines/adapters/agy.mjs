@@ -37,7 +37,7 @@ export default defineEngine({
   proxyProvider: () => 'google',
   authEnv: ['GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION', 'GOOGLE_APPLICATION_CREDENTIALS'],
   // вход Google у каждого сотрудника свой (каталог `.gemini` в его домашней папке; бот токены не хранит)
-  authStatus: (who, env = process.env) => (googleCloud(env) ? 'cloud' : anyKey(env, GOOGLE_KEYS) ? 'apiKey' : agyHasLogin(who?.userId) ? 'login' : 'unknown'),
+  authStatus: (who, env = process.env) => (googleCloud(env) ? 'cloud' : anyKey(env, GOOGLE_KEYS) ? 'apiKey' : agyHasLogin(who) ? 'login' : 'unknown'),
   setup: { noteKey: 'setup.agyNote' },
   // подкоманда `agy acp` появилась в 1.5: более старая версия запускается, но работать с ботом не может
   minVersion: '1.5.0',
@@ -68,11 +68,11 @@ export default defineEngine({
       ensureAgyDirs(who);
       return {};
     },
-    status: (who) => (agyHasLogin(who?.userId) ? 'login' : 'unknown'),
+    status: (who) => (agyHasLogin(who) ? 'login' : 'unknown'),
     login: agyLogin,
-    logout: (who) => removePersonalFiles(agyGeminiDir(who?.userId), ['antigravity/.acpgram-login', 'antigravity/state.json']),
+    logout: (who) => removePersonalFiles(agyGeminiDir(who), ['antigravity/.acpgram-login', 'antigravity/state.json']),
     // доступ отозван: личный каталог Antigravity удаляется целиком
-    wipe: (who) => rmSync(agyGeminiDir(who?.userId), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
+    wipe: (who) => rmSync(agyGeminiDir(who), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
   },
   cleanText: (s) => s,
   toolName: genericToolName,

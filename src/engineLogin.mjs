@@ -4,6 +4,7 @@
 //     и завершаются сами, когда вход подтверждён.
 // Секретов в чате нет: код одноразовый и виден только тому, кто открыл ссылку. Процессы входа закрываются при отмене.
 import { spawnCommand, killTree } from './acp.mjs';
+import { appIsolationEnv, stripIsolationEnv } from './app/environment.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
@@ -92,8 +93,10 @@ export function runEngineLogin(engine, { who = null, onElicitation, timeoutMs = 
 export function runCommandLogin(engine, { who = null, onNotice, onToken, timeoutMs = 600_000, spawn: spawnFn = spawnCommand, envFor = agentEnv, spec = engine.loginFromBot } = {}) {
   const args = typeof spec.command === 'function' ? spec.command(who) : [...spec.command];
   const personal = isPersonalWho(engine, who);
-  const shared = { ...envFor(engine, process.env, { personal }), ...(engine.processEnv ? engine.processEnv(who) : {}) };
-  const env = { ...(personal ? stripSharedAuth(engine, shared) : shared), ...(personal ? engine.personal.env(who) : {}), ...(spec.env ? spec.env(who) : {}) };
+  const inherited = envFor(engine, process.env, { personal });
+  if (who?.envHome) stripIsolationEnv(inherited);
+  const shared = { ...inherited, ...(engine.processEnv ? engine.processEnv(who) : {}) };
+  const env = { ...(personal ? stripSharedAuth(engine, shared) : shared), ...(who?.envHome ? appIsolationEnv(who.envHome) : {}), ...(personal ? engine.personal.env(who) : {}), ...(spec.env ? spec.env(who) : {}) };
   // Вход по учётной записи: ключи API и токены движка из окружения убираем, иначе CLI может «войти» по ним
   // и не показать ссылку с кодом.
   const authOwn = envMatcher(engine.authEnv);

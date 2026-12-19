@@ -7,20 +7,21 @@ import { closeSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DATA_DIR } from '../../app.mjs';
+import { homeDir } from './personal.mjs';
 import { FileSafetyError, openRegular, writeNewText, writeTextAtomic } from '../../safeFs.mjs';
 
 /** Каталог `.gemini` сотрудника — аналог домашнего `~/.gemini` для Antigravity. */
-export const agyGeminiDir = (userId, base = DATA_DIR) => join(base, 'homes', String(userId ?? 0), '.gemini');
+export const agyGeminiDir = (who, base = DATA_DIR) => homeDir(who, '.gemini', base);
 
 /** Каталог приложения Antigravity сотрудника (по умолчанию — `antigravity-cli` рядом с настройками). */
-export const agyAppDir = (userId, base = DATA_DIR) => join(agyGeminiDir(userId, base), 'antigravity-cli');
+export const agyAppDir = (who, base = DATA_DIR) => join(agyGeminiDir(who, base), 'antigravity-cli');
 
 /** Отметка «вход из бота выполнен»: файл в каталоге сотрудника, по нему /engine показывает сохранённый вход. */
-export const agyLoginMarker = (userId, base = DATA_DIR) => join(agyGeminiDir(userId, base), 'antigravity', '.acpgram-login');
+export const agyLoginMarker = (who, base = DATA_DIR) => join(agyGeminiDir(who, base), 'antigravity', '.acpgram-login');
 
 /** Есть ли у сотрудника сохранённый вход Antigravity (по отметке бота или по данным CLI). */
-export const agyHasLogin = (userId, base = DATA_DIR) =>
-  existsSync(agyLoginMarker(userId, base)) || existsSync(join(agyGeminiDir(userId, base), 'antigravity', 'state.json'));
+export const agyHasLogin = (who, base = DATA_DIR) =>
+  existsSync(agyLoginMarker(who, base)) || existsSync(join(agyGeminiDir(who, base), 'antigravity', 'state.json'));
 
 const SETTINGS_KEYS = ['modelProvider'];
 const MAX_SETTINGS_BYTES = 64 * 1024;
@@ -106,10 +107,12 @@ function stripSeededSettings(target) {
  * @returns {{geminiDir: string, appDir: string}}
  */
 export function ensureAgyDirs(who = {}, base = DATA_DIR, globalHome = homedir()) {
-  const geminiDir = agyGeminiDir(who?.userId, base);
-  const appDir = agyAppDir(who?.userId, base);
+  const geminiDir = agyGeminiDir(who, base);
+  const appDir = agyAppDir(who, base);
   const legacyDir = join(geminiDir, 'antigravity');
   for (const dir of [geminiDir, appDir, legacyDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // изолированная среда приложения: глобальные настройки администратора не копируются, шаблон проекта — в HOME
+  if (who?.envHome) return { geminiDir, appDir };
   if (who?.auth?.mode === 'personal') {
     stripSeededSettings(join(appDir, 'settings.json'));
     stripSeededSettings(join(legacyDir, 'settings.json'));
@@ -126,7 +129,7 @@ export function ensureAgyDirs(who = {}, base = DATA_DIR, globalHome = homedir())
  * (`language server failed to start: must not be absolute`). Относительное имя по умолчанию — `antigravity-cli`,
  * agy раскрывает его внутри `--gemini-dir`, то есть ровно в `agyAppDir` сотрудника.
  */
-export const agyDirFlags = (who = {}, base = DATA_DIR) => ['--gemini-dir', agyGeminiDir(who?.userId, base)];
+export const agyDirFlags = (who = {}, base = DATA_DIR) => ['--gemini-dir', agyGeminiDir(who, base)];
 
 /** Флаги Antigravity с каталогами сотрудника: одинаковые для входа и для сессии. */
 export const agyDirsArgs = (who = {}, base = DATA_DIR) => {

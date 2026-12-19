@@ -3,7 +3,7 @@
 // в режиме команды CLI завершается сам, а бот видит успех по коду возврата 0.
 import { canUseEngine, dropPersonalCatalog, probeCatalog } from './access.mjs';
 import { langOf, log, say } from './ctx.mjs';
-import { authMode, authWho, clearPersonalKeys, isPersonal, loginSpecFor, modeSetByKey, personalStatus, savePersonalKey, setUserAuthMode, supportsPersonal, userAuthOverride } from './engineAuth.mjs';
+import { appEnvHomeOf, authMode, authWho, clearPersonalKeys, isPersonal, loginSpecFor, modeSetByKey, personalStatus, savePersonalKey, setUserAuthMode, supportsPersonal, userAuthOverride } from './engineAuth.mjs';
 import { loginCode, loginEngineList, runCommandLogin, runEngineLogin } from './engineLogin.mjs';
 import { ENGINES, isAvailable } from './engines.mjs';
 import { errText, t } from './i18n.mjs';
@@ -108,7 +108,8 @@ export async function startLogout(st, engineId) {
   // процессы в этом движке закрываем до удаления данных входа: работающий CLI иначе успел бы записать токен обратно
   applyAuthChange(st.userId, engineId, { sync: true });
   try {
-    engine.personal.logout({ userId: st.userId });
+    const envHome = appEnvHomeOf(st.userId);
+    engine.personal.logout({ userId: st.userId, ...(envHome ? { envHome } : {}) });
   } catch (e) {
     log('выход из личного входа не выполнен:', st.userId, engineId, e.message);
     return say(st.to, t('login.failed', lang, { error: errText(e, lang) }));
@@ -218,7 +219,9 @@ export async function startLogin(st, engineId, { run = runEngineLogin, runComman
   }, LOGIN_TIMEOUT_MS);
   login.timer.unref?.();
   // личный вход идёт в каталоге сотрудника и без ключей администратора, какой бы режим ему ни задали
-  const who = { userId: st.userId, admin: isAdmin(st.userId), ...(personal ? { auth: { mode: 'personal' } } : authWho(st.userId, engine)) };
+  const authPart = personal ? { mode: 'personal' } : authWho(st.userId, engine).auth;
+  const envHome = appEnvHomeOf(st.userId);
+  const who = { userId: st.userId, admin: isAdmin(st.userId), ...(envHome ? { envHome } : {}), auth: authPart };
   login.prompt = Boolean(spec.prompt);
   login.personal = personal;
   let handle;

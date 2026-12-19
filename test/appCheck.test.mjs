@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, parse as parsePath, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -92,7 +92,7 @@ const fakeGit = ({ hasCommits = true, dirty = '', toplevel = null, missing = fal
 
 const opts = (base, extra = {}) => {
   const home = join(base, 'home');
-  return { engineIds: ENGINE_IDS, homeDir: home, lang: 'en', spawn: fakeGit(), ...extra };
+  return { engineIds: ENGINE_IDS, homeDir: home, lang: 'en', spawn: fakeGit(), parentRoot: base, ...extra };
 };
 
 test('parseCheckArgs: флаги, папка, ошибки', () => {
@@ -139,6 +139,8 @@ test('checkProject: полностью валидный проект — все 
     ['welcome', 'ok'],
     ['help', 'skip'],
     ['writable', 'ok'],
+    ['isolation', 'ok'],
+    ['home', 'skip'],
     ['git', 'ok'],
     ['lock', 'ok'],
   ]);
@@ -205,6 +207,64 @@ test('checkProject: AGENTS.md, welcome и writable — warn/fail по прави
   const p6 = makeProject(base, { dir: 'no-writable', config: { writable: [] }, git: true });
   const r6 = checkProject(p6, opts(base));
   assert.equal(r6.checks.find((c) => c.id === 'writable').status, 'skip');
+});
+
+test('checkProject: изоляция настроек — включена по умолчанию, выключение и внешние промпты в предупреждениях', () => {
+  const base = tempDir();
+  const off = makeProject(base, { dir: 'iso-off', config: { isolated: false }, git: true });
+  const rOff = checkProject(off, opts(base));
+  assert.equal(rOff.checks.find((c) => c.id === 'isolation').code, 'isolation.off');
+  assert.equal(rOff.checks.find((c) => c.id === 'isolation').status, 'warn');
+
+  const outer = join(base, 'outer');
+  mkdirSync(outer, { recursive: true });
+  writeFileSync(join(outer, 'CLAUDE.md'), '# parent prompt\n', 'utf8');
+  const child = makeProject(outer, { dir: 'child-app', git: true });
+  const rParent = checkProject(child, opts(base));
+  const iso = rParent.checks.find((c) => c.id === 'isolation');
+  assert.equal(iso.code, 'isolation.external');
+  assert.equal(iso.status, 'warn');
+  assert.ok(iso.details.some((p) => p.endsWith('CLAUDE.md')));
+  assert.equal(rParent.checks.find((c) => c.id === 'isolation' && c.vars?.count)?.vars.count, 1);
+});
+
+test('checkProject: шаблон общих настроек .acpgram/home — ok, skip и bad', () => {
+  const base = tempDir();
+  const ok = makeProject(base, { dir: 'home-ok', git: true });
+  mkdirSync(join(ok, '.acpgram', 'home', '.claude'), { recursive: true });
+  writeFileSync(join(ok, '.acpgram', 'home', '.claude', 'CLAUDE.md'), '# app prompt\n', 'utf8');
+  const rOk = checkProject(ok, opts(base));
+  const homeCheck = rOk.checks.find((c) => c.id === 'home');
+  assert.equal(homeCheck.status, 'ok');
+  assert.equal(homeCheck.code, 'home.ok');
+  assert.equal(homeCheck.vars.count, 1);
+
+  const bad = makeProject(base, { dir: 'home-bad', git: true });
+  mkdirSync(join(bad, '.acpgram', 'home', 'dir'), { recursive: true });
+  writeFileSync(join(bad, '.acpgram', 'home', '.hidden'), 'x');
+  // .acpgram/home как файл — не папка шаблона
+  const bad2 = makeProject(base, { dir: 'home-bad2', git: true });
+  writeFileSync(join(bad2, '.acpgram', 'home'), 'not a folder\n');
+  const rBad2 = checkProject(bad2, opts(base));
+  assert.equal(rBad2.checks.find((c) => c.id === 'home').status, 'warn');
+  assert.equal(rBad2.checks.find((c) => c.id === 'home').code, 'home.bad');
+});
+
+test('checkProject: ссылку в шаблоне .acpgram/home не считает файлом для синхронизации', (t) => {
+  const base = tempDir();
+  const project = makeProject(base, { dir: 'home-link', git: true });
+  mkdirSync(join(project, '.acpgram', 'home'), { recursive: true });
+  try {
+    symlinkSync(join(base, 'outside'), join(project, '.acpgram', 'home', 'leak'));
+  } catch {
+    t.skip('ссылки недоступны');
+    return;
+  }
+  const r = checkProject(project, opts(base));
+  const h = r.checks.find((c) => c.id === 'home');
+  assert.equal(h.status, 'warn');
+  assert.equal(h.code, 'home.issues');
+  assert.ok(h.details.some((d) => d.includes('leak')));
 });
 
 test('checkProject: help — ok, missing, notFile, big и skip без настройки', () => {
@@ -295,7 +355,7 @@ test('runAppCheck: без папки читает APP_PROJECT из .env, без 
   const project = makeProject(base, { git: true });
   writeFileSync(join(home, '.env'), `APP_PROJECT=${project}\n`, 'utf8');
   const io = collect();
-  const code = await runAppCheck([], { cwd: base, homeDir: home, engineIds: ENGINE_IDS, log: io.log, error: io.error, spawn: fakeGit() });
+  const code = await runAppCheck([], { cwd: base, homeDir: home, engineIds: ENGINE_IDS, log: io.log, error: io.error, spawn: fakeGit(), parentRoot: base });
   assert.equal(code, 0, io.err.join('\n'));
   assert.ok(io.out.some((l) => l.includes(project)));
 
@@ -312,7 +372,7 @@ test('runAppCheck: --json отдаёт один валидный JSON без var
   const home = join(base, 'home');
   const project = makeProject(base, { dir: 'warn-app', agents: false, git: true });
   const io = collect();
-  const code = await runAppCheck([project, '--json'], { cwd: base, homeDir: home, engineIds: ENGINE_IDS, log: io.log, error: io.error, spawn: fakeGit() });
+  const code = await runAppCheck([project, '--json'], { cwd: base, homeDir: home, engineIds: ENGINE_IDS, log: io.log, error: io.error, spawn: fakeGit(), parentRoot: base });
   assert.equal(code, 0, io.err.join('\n'));
   assert.equal(io.out.length, 1);
   const json = JSON.parse(io.out[0]);
@@ -325,7 +385,7 @@ test('runAppCheck: --json отдаёт один валидный JSON без var
   assert.deepEqual(Object.keys(json).sort(), ['checks', 'config', 'ok', 'project', 'strict', 'summary']);
 
   const io2 = collect();
-  const code2 = await runAppCheck([project, '--json', '--strict'], { cwd: base, homeDir: home, engineIds: ENGINE_IDS, log: io2.log, error: io2.error, spawn: fakeGit() });
+  const code2 = await runAppCheck([project, '--json', '--strict'], { cwd: base, homeDir: home, engineIds: ENGINE_IDS, log: io2.log, error: io2.error, spawn: fakeGit(), parentRoot: base });
   assert.equal(code2, 1);
   const json2 = JSON.parse(io2.out[0]);
   assert.equal(json2.ok, false);

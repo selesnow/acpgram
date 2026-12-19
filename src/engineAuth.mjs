@@ -10,6 +10,7 @@
 // API-ключу можно. Администратор вправе выдать общий режим и по подписке, но бот предупреждает об этом (sharedKind).
 import { ADMIN_ID, db, isAppUser } from './ctx.mjs';
 import { appConfig } from './app/config.mjs';
+import { appEnvHome } from './app/environment.mjs';
 import { appAuthMode } from './app/policy.mjs';
 import { ENGINES, sharedKind } from './engines.mjs';
 
@@ -107,17 +108,29 @@ export const isPersonal = (userId, engine) => authMode(userId, engine) === 'pers
 /** Личные ключи API сотрудника в движке ({ИМЯ: значение}); у движка без личных ключей — пусто. */
 export const personalKeys = (userId, engine) => (engine?.personal?.keys ? db.getEngineKeys(userId, engine.id) : {});
 
+/** Изолированный HOME пользователя приложения (когда включена изоляция настроек) или null. */
+export function appEnvHomeOf(userId) {
+  if (!isAppUser(userId)) return null;
+  return appConfig()?.isolated === true ? appEnvHome(userId) : null;
+}
+
 /** Часть who для процесса агента: режим входа и, на личном входе, личные ключи (createAgent берёт каталог входа из engine.personal.env). */
 export function authWho(userId, engine) {
   const mode = authMode(userId, engine);
-  return { auth: mode === 'personal' ? { mode, keys: personalKeys(userId, engine) } : { mode } };
+  const envHome = appEnvHomeOf(userId);
+  return { auth: mode === 'personal' ? { mode, keys: personalKeys(userId, engine) } : { mode }, ...(envHome ? { envHome } : {}) };
 }
+
+const withEnvHome = (userId, rest = {}) => {
+  const envHome = appEnvHomeOf(userId);
+  return { ...rest, ...(envHome ? { envHome } : {}) };
+};
 
 /**
  * Состояние личного входа сотрудника: 'login' (вошёл), 'apiKey' (задан личный ключ) или 'unknown'.
  * Для движка без личного входа — null.
  */
-export const personalStatus = (userId, engine) => (supportsPersonal(engine) ? engine.personal.status({ userId, auth: { mode: 'personal', keys: personalKeys(userId, engine) } }) : null);
+export const personalStatus = (userId, engine) => (supportsPersonal(engine) ? engine.personal.status(withEnvHome(userId, { userId, auth: { mode: 'personal', keys: personalKeys(userId, engine) } })) : null);
 
 /** Личный вход нужен, но ещё не выполнен: движок без входа не запускаем (у OpenCode бесплатные модели идут и так). */
 export const personalNeedsLogin = (userId, engine) =>

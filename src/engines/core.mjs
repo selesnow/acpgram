@@ -1,6 +1,7 @@
 // Ядро движков: реестр, доступность, режимы доступа, каталог моделей, создание ACP-клиента и проверка версий.
 // Описания конкретных CLI — в src/engines/adapters; ядро не знает их id и не содержит веток по движку.
 import { AcpAgent, checkCommand } from '../acp.mjs';
+import { appIsolationEnv, stripIsolationEnv } from '../app/environment.mjs';
 import { envMatcher } from './contract.mjs';
 
 const GOOGLE_KEYS = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'];
@@ -450,9 +451,13 @@ export function createAgent(engine, { who, wrap = null, extraEnv = null, proxy: 
   // получает ничего «от администратора»: ни ключей, ни токенов, ни прокси ключей — даже если их задал адаптер в processEnv.
   const personal = isPersonalWho(engine, who);
   const proxy = personal ? null : proxyOpt;
-  const shared = { ...agentEnv(engine, process.env, { personal }), ...(who && engine.processEnv ? engine.processEnv(who, proxy) : {}) };
+  const inherited = agentEnv(engine, process.env, { personal });
+  if (who?.envHome) stripIsolationEnv(inherited);
+  const shared = { ...inherited, ...(who && engine.processEnv ? engine.processEnv(who, proxy) : {}) };
   const base = {
     ...(personal ? stripSharedAuth(engine, shared) : shared),
+    // изолированная среда приложения: свой HOME/XDG/AppData — движки не читают глобальные настройки учётной записи бота
+    ...(who?.envHome ? appIsolationEnv(who.envHome) : {}),
     ...(personal ? engine.personal.env(who) : {}),
     ...(personal ? personalKeyEnv(engine, who) : {}),
     ...(extraEnv ?? {}),

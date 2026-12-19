@@ -302,6 +302,7 @@ Describe here what this application does and for whom (TODO).
 
 - Add skills according to the convention of the engine chosen for this application (TODO).
 - Configure MCP servers for the chosen engine; keep credentials in .env and do not commit them.
+- Shared settings, prompts, skills and MCP for all application users: put them in the project or in \`.acpgram/home/\` — it mirrors the isolated \`HOME\` of every user (for example \`.acpgram/home/.claude/CLAUDE.md\`, \`.claude/skills/…\`, \`.gemini/settings.json\`, \`.config/opencode/opencode.json\`). Global settings of agents on the server are not read (application isolation is on by default).
 
 ## Before finishing
 
@@ -325,6 +326,7 @@ Describe here what this application does and for whom (TODO).
 
 - Добавляйте навыки по правилам выбранного для приложения движка (TODO).
 - Настройте MCP-серверы для выбранного движка; секреты держите в .env и не коммитьте их.
+- Общие настройки, промпты, навыки и MCP для всех пользователей приложения: кладите их в проект или в \`.acpgram/home/\` — он повторяет изолированный \`HOME\` каждого пользователя (например, \`.acpgram/home/.claude/CLAUDE.md\`, \`.claude/skills/…\`, \`.gemini/settings.json\`, \`.config/opencode/opencode.json\`). Глобальные настройки агентов на сервере не читаются (изоляция приложения включена по умолчанию).
 
 ## Перед завершением
 
@@ -348,6 +350,7 @@ Describe here what this application does and for whom (TODO).
 
 - Додавайте навички за правилами рушія, вибраного для застосунку (TODO).
 - Налаштуйте MCP-сервери для вибраного рушія; секрети тримайте в .env і не комітьте їх.
+- Спільні налаштування, промпти, навички та MCP для всіх користувачів застосунку: кладіть їх у проєкт або в \`.acpgram/home/\` — він повторює ізольований \`HOME\` кожного користувача (наприклад, \`.acpgram/home/.claude/CLAUDE.md\`, \`.claude/skills/…\`, \`.gemini/settings.json\`, \`.config/opencode/opencode.json\`). Глобальні налаштування агентів на сервері не читаються (ізоляція застосунку увімкнена за замовчуванням).
 
 ## Перед завершенням
 

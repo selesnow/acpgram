@@ -169,9 +169,24 @@ export function opencodePersonalDirs(userId, base = DATA_DIR) {
   };
 }
 
+/** Каталоги OpenCode пользователя: изолированный envHome (пользователь приложения) или data/homes/<id>. */
+export function opencodeDirsFor(who, base = DATA_DIR) {
+  const o = who && typeof who === 'object' ? who : { userId: who };
+  if (o.envHome) {
+    const home = String(o.envHome);
+    return {
+      XDG_DATA_HOME: join(home, '.local', 'share'),
+      XDG_CACHE_HOME: join(home, '.cache'),
+      XDG_STATE_HOME: join(home, '.local', 'state'),
+      XDG_CONFIG_HOME: join(home, '.config'),
+    };
+  }
+  return opencodePersonalDirs(o.userId, base);
+}
+
 /** Окружение процесса OpenCode сотрудника на личном входе (каталоги создаются). */
 export function opencodePersonalEnv(who = {}, base = DATA_DIR) {
-  const dirs = opencodePersonalDirs(who?.userId, base);
+  const dirs = opencodeDirsFor(who, base);
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dirs;
 }
@@ -181,11 +196,11 @@ export function opencodePersonalEnv(who = {}, base = DATA_DIR) {
  * Соседние папки других движков в его домашней папке не трогаются.
  */
 export function opencodePersonalWipe(userId, base = DATA_DIR) {
-  for (const dir of Object.values(opencodePersonalDirs(userId, base))) removePersonalFiles(dir, ['opencode']);
+  for (const dir of Object.values(opencodeDirsFor(userId, base))) removePersonalFiles(dir, ['opencode']);
 }
 
 /** Отметка «вход из бота выполнен» у сотрудника: рядом с данными его OpenCode (выход удаляет её вместе с ними). */
-export const opencodePersonalMarker = (userId, base = DATA_DIR) => join(opencodePersonalDirs(userId, base).XDG_DATA_HOME, 'opencode', 'acpgram-login.ok');
+export const opencodePersonalMarker = (userId, base = DATA_DIR) => join(opencodeDirsFor(userId, base).XDG_DATA_HOME, 'opencode', 'acpgram-login.ok');
 
 /**
  * Таблицы входа в базе OpenCode 2.x (`opencode.db`): ключи и токены интеграций (`credential`) и учётные записи
@@ -237,13 +252,13 @@ export function opencodeDbHasAuth(dataHome) {
 
 /** Есть ли у сотрудника сохранённый вход OpenCode (auth.json, вход в opencode.db или отметка бота). */
 export const opencodePersonalHasLogin = (userId, base = DATA_DIR) => {
-  const dirs = opencodePersonalDirs(userId, base);
+  const dirs = opencodeDirsFor(userId, base);
   return nonEmptyFile(opencodeAuthPath(dirs)) || existsSync(opencodePersonalMarker(userId, base)) || opencodeDbHasAuth(dirs.XDG_DATA_HOME);
 };
 
 /** «Выйти» в OpenCode сотрудника: вход из opencode.db, auth.json (OpenCode 1.x) и отметка бота; сессии остаются. */
 export function opencodePersonalLogout(userId, base = DATA_DIR) {
-  const dataHome = opencodePersonalDirs(userId, base).XDG_DATA_HOME;
+  const dataHome = opencodeDirsFor(userId, base).XDG_DATA_HOME;
   opencodeClearDbAuth(dataHome);
   for (const name of ['opencode/auth.json', 'opencode/acpgram-login.ok']) rmSync(join(dataHome, name), { force: true, maxRetries: 5, retryDelay: 100 });
 }

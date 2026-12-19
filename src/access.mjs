@@ -14,7 +14,7 @@ import { appDefaultEngine, appGrantedEngines, appModelRestriction } from './app/
 import { checkCommand } from './acp.mjs';
 import { invalidateProxyCatalog, proxySession, revokeProxyToken } from './apiKeyProxy.mjs';
 import { DEFAULT_ENGINE, ENGINES, agentEnv, autoValue, brokenInSandbox, createAgent, engineCommand, engineVersion, isAuthError, isAvailable, parseCatalog, selectionRequest, setNeedsLogin } from './engines.mjs';
-import { authWho, clearPersonalKeys, clearUserAuthMode, isPersonal, migrateAuthModes } from './engineAuth.mjs';
+import { appEnvHomeOf, authWho, clearPersonalKeys, clearUserAuthMode, isPersonal, migrateAuthModes } from './engineAuth.mjs';
 import { t } from './i18n.mjs';
 
 /** JSON из строки; пусто или не разобралось — fallback. */
@@ -330,7 +330,8 @@ export function forgetPersonalAuth(userId, engineId) {
   const engine = ENGINES[engineId];
   if (!engine?.personal) return;
   try {
-    engine.personal.logout({ userId });
+    const envHome = appEnvHomeOf(userId);
+    engine.personal.logout({ userId, ...(envHome ? { envHome } : {}) });
   } catch (e) {
     log(`⚠️ ${engine.label}: личный вход сотрудника не удалён — ${e.message} | пользователь`, userId);
   }
@@ -349,7 +350,8 @@ export function forgetAllPersonalAuth(userId) {
   for (const [id, engine] of Object.entries(ENGINES)) {
     if (!engine?.personal) continue;
     try {
-      (engine.personal.wipe ?? engine.personal.logout)({ userId });
+      const envHome = appEnvHomeOf(userId);
+      (engine.personal.wipe ?? engine.personal.logout)({ userId, ...(envHome ? { envHome } : {}) });
     } catch (e) {
       log(`⚠️ ${engine.label}: личные данные сотрудника не удалены — ${e.message} | пользователь`, userId);
     }

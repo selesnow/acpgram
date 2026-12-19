@@ -5,7 +5,7 @@ import { DATA_DIR } from '../../app.mjs';
 import { DASHSCOPE_BASE_URL, qwenAuthType, qwenProcessEnv } from '../../qwen.mjs';
 import { defineEngine, envMode } from '../contract.mjs';
 import { anyKey } from '../helpers/auth.mjs';
-import { personalKeyStatus, removePersonalDir } from '../helpers/personal.mjs';
+import { personalKeyStatus, removeHomeDir } from '../helpers/personal.mjs';
 
 /** Ключи, которые Qwen принимает при типе входа openai (OpenRouter, OpenAI, DashScope): их может задать сотрудник. */
 const QWEN_PERSONAL_KEYS = ['OPENROUTER_API_KEY', 'OPENAI_API_KEY', 'DASHSCOPE_API_KEY'];
@@ -163,7 +163,7 @@ export default defineEngine({
     status: personalKeyStatus(QWEN_PERSONAL_KEYS),
     logout: () => {},
     // доступ отозван: каталог Qwen сотрудника (настройки и сессии) удаляется целиком
-    wipe: (who) => removePersonalDir(who?.userId, '.qwen'),
+    wipe: (who) => removeHomeDir(who, '.qwen'),
   },
   cleanText: (s) => s,
   // имя инструмента — в _meta.toolName (read_file, run_shell_command…), иначе заголовок или вид действия

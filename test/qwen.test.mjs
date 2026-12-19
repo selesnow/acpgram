@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -218,6 +218,22 @@ test('qwenProcessEnv: не перезаписывает per-user settings и с�
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
+});
+
+test('qwenProcessEnv: изолированная среда приложения игнорирует глобальный settings и сохраняет настройки шаблона', () => {
+  const dir = temp();
+  const envHome = join(dir, 'app-home');
+  const globalFile = join(dir, 'global-settings.json');
+  writeFileSync(globalFile, JSON.stringify({ modelProviders: { openai: [{ id: 'global/secret-model', name: 'Global' }] } }), 'utf8');
+  mkdirSync(join(envHome, '.qwen'), { recursive: true });
+  writeFileSync(join(envHome, '.qwen', 'settings.json'), JSON.stringify({ mcpServers: { app: { command: 'node' } }, modelProviders: { openai: [{ id: 'template/model', name: 'Template' }] } }), 'utf8');
+  const env = qwenProcessEnv({ userId: 900, envHome }, { QWEN_SETTINGS_FILE: globalFile, OPENAI_API_KEY: 'k', QWEN_MODELS: '' }, dir);
+  assert.equal(env.QWEN_HOME, join(envHome, '.qwen'));
+  const saved = JSON.parse(readFileSync(join(envHome, '.qwen', 'settings.json'), 'utf8'));
+  assert.deepEqual(saved.mcpServers, { app: { command: 'node' } }, 'MCP из шаблона приложения сохранён');
+  assert.ok(saved.modelProviders.openai.some((m) => m.id === 'template/model'));
+  assert.ok(!saved.modelProviders.openai.some((m) => m.id === 'global/secret-model'), 'глобальные модели не читаются');
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('qwenProcessEnv: QWEN_MODELS имеет приоритет и обновляет per-user settings', () => {

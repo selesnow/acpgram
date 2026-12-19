@@ -4,6 +4,7 @@ import { ADMIN_ID, IDLE_MINUTES, IDLE_MS, MAX_AGENTS, db, isAppUser, isLevel, la
 import { join, relative } from 'node:path';
 import { positiveEnv } from './app.mjs';
 import { appConfig, appRoot, userWorkdir, userWritable } from './app/config.mjs';
+import { prepareAppEnv } from './app/environment.mjs';
 import { commandAllowOf } from './appMask.mjs';
 import { identityEnv } from './app/identity.mjs';
 import { effectiveTz, userEmail } from './profileAccess.mjs';
@@ -11,7 +12,7 @@ import { availableCommandNames, setSyncKill, syncKillEnabled } from './acp.mjs';
 import { proxySession, revokeProxyToken } from './apiKeyProxy.mjs';
 import { grokError, t } from './i18n.mjs';
 import { bumpAuthEpoch, canUseEngine, defaultEngineOf, modelAllowed, parseJson } from './access.mjs';
-import { authWho, needLoginKey, personalNeedsLogin } from './engineAuth.mjs';
+import { authWho, appEnvHomeOf, needLoginKey, personalNeedsLogin } from './engineAuth.mjs';
 import { actualModelFromUpdate, DEFAULT_ENGINE, ENGINES, createAgent, engineCommand, engineMode, getEngine, isAvailable, modeAllowed, resolveEngine } from './engines.mjs';
 import { CASE_INSENSITIVE_FS, HOME, ROOT, USER_WORKSPACES, insideRoot, isPersonalRoot, isWithin, myRootLabel, prefOfUser, pushRecent, rootModeOf, rootRel, samePath, showPath, userRoot } from './projects.mjs';
 import { SANDBOX, agentSandbox } from './sandbox.mjs';
@@ -174,14 +175,18 @@ const engineLevel = (userId) => {
 };
 
 /** Кто работает в сессии — для адаптеров движков (режимы, окружение, конфиг прав). */
-export const whoOf = (userId, auth = {}) => ({
-  userId,
-  admin: isAdmin(userId),
-  level: engineLevel(userId),
-  // пользователь приложения: папки, куда разрешена запись (относительно проекта); адаптеры с правами по путям используют их
-  app: isAppUser(userId) ? { writable: userWritable(userId) } : null,
-  ...auth,
-});
+export const whoOf = (userId, auth = {}) => {
+  const envHome = appEnvHomeOf(userId);
+  return {
+    userId,
+    admin: isAdmin(userId),
+    level: engineLevel(userId),
+    // пользователь приложения: папки, куда разрешена запись (относительно проекта); адаптеры с правами по путям используют их
+    app: isAppUser(userId) ? { writable: userWritable(userId) } : null,
+    ...(envHome ? { envHome } : {}),
+    ...auth,
+  };
+};
 
 /** Режим сессии для пользователя в его движке; для неизвестного уровня — самый безопасный (чтение). */
 export function modeFor(userId, engine = getEngine(DEFAULT_ENGINE)) {
@@ -597,9 +602,11 @@ function sandboxFor(st, cwd, engine) {
   if (!sandboxed(st.userId, cwd)) return null;
   const root = rootOf(st.userId);
   try {
-    // пользователь приложения пишет только в свои папки writable: проект приложения — на чтение
+    // пользователь приложения пишет только в свои папки writable: проект приложения — на чтение;
+    // изолированная среда приложения монтирует его собственный HOME (data/app-homes/<id>)
     const rwOnly = isAppUser(st.userId) && root ? userWritable(st.userId).map((w) => join(root, ...w.split('/').filter(Boolean))) : null;
-    return agentSandbox({ userId: st.userId, cwd, root, command: engineCommand(engine), protect: isPersonalRoot(root) ? [ROOT] : [], rwOnly });
+    const home = appEnvHomeOf(st.userId) ?? undefined;
+    return agentSandbox({ userId: st.userId, cwd, root, command: engineCommand(engine), protect: isPersonalRoot(root) ? [ROOT] : [], rwOnly, ...(home ? { home } : {}) });
   } catch (e) {
     log('⚠️ песочница не собрана — агент не запущен:', e.message, '| пользователь', st.userId);
     throw new ProjectError(t('state.sandboxFail', langOf(st.userId)), { cause: e });
@@ -631,6 +638,17 @@ async function startAgent(st, options = /** @type {{resume?: string}} */ ({})) {
   if (isAppUser(st.userId) && !canUseEngine(st.userId, engine.id)) {
     log('⚠️ движок не выдан пользователю или недоступен — агент не запущен | пользователь', st.userId, '| движок', engine.id);
     throw new ProjectError(t('state.engineDenied', langOf(st.userId)));
+  }
+  // Изолированная среда приложения: общие настройки из .acpgram/home синхронизируются в HOME пользователя перед запуском
+  if (appEnvHomeOf(st.userId)) {
+    try {
+      const prepared = prepareAppEnv({ userId: st.userId, project: appRoot() });
+      if (prepared.issues?.length) {
+        log('⚠️ общие настройки приложения (шаблон .acpgram/home) синхронизированы не полностью:', prepared.issues.map((i) => `${i.rel || '.'} (${i.code})`).join(', '), '| пользователь', st.userId);
+      }
+    } catch (e) {
+      log('⚠️ не удалось подготовить изолированную среду пользователя приложения:', e.message, '| пользователь', st.userId);
+    }
   }
   const allowed = modeFor(st.userId, engine);
   // режим входа: на личном входе процесс получает каталог входа сотрудника, а ключей и токенов администратора не получает;

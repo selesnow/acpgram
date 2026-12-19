@@ -5,11 +5,13 @@ import { mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR } from './app.mjs';
 import { inOtherUserFolder, userWorkdir, userWritable } from './app/config.mjs';
+import { appIsolationEnv, stripIsolationEnv } from './app/environment.mjs';
 import { prescanFiles, prescannedScanner } from './app/fileScan.mjs';
 import { audit } from './appAudit.mjs';
 import { guardBegin, guardEnd } from './appGuard.mjs';
 import { limitsOf } from './appLimits.mjs';
 import { ADMIN_ID, db, isAppUser, langOf, log, say } from './ctx.mjs';
+import { appEnvHomeOf } from './engineAuth.mjs';
 import { agentEnv, stripProviderKeys } from './engines/core.mjs';
 import { outboxDir, resolveSendable } from './files.mjs';
 import { t } from './i18n.mjs';
@@ -107,7 +109,10 @@ async function runScriptLive({ pin, userId, title, st }) {
   const mask = (/** @type {string} */ text) => (masker ? masker.mask(text) : text);
   mkdirSync(srcDir, { recursive: true });
   // ключи моделей скрипту не нужны; остальное окружение — как у агента, плюс личность пользователя и папка вывода
-  const env = { ...stripProviderKeys(agentEnv(engine, process.env)), ...userIdentityEnv(userId), ACPGRAM_PIN_OUT: srcDir };
+  const envHome = appEnvHomeOf(userId);
+  const inherited = stripProviderKeys(agentEnv(engine, process.env));
+  if (envHome) stripIsolationEnv(inherited);
+  const env = { ...inherited, ...(envHome ? appIsolationEnv(envHome) : {}), ...userIdentityEnv(userId), ACPGRAM_PIN_OUT: srcDir };
   const root = rootOf(userId);
   const sessionId = db.startSession(`pinned:${pin.id}:${Date.now()}`, userId, st.chatId, 'pinned', copyDir, engine.id);
   const requestId = db.startRequest(sessionId, `📌 ${title}`);
@@ -129,7 +134,7 @@ async function runScriptLive({ pin, userId, title, st }) {
       wrap: sandboxed(userId, copyDir)
         ? ({ args, env: base }) => {
             const rwOnly = isAppUser(userId) ? [srcDir, ...userWritable(userId).map((w) => join(root ?? '', ...w.split('/').filter(Boolean)))] : [srcDir];
-            const sb = agentSandbox({ userId, cwd: srcDir, root, command: cmd.command, roTrusted: [copyDir], rwOnly, protect: isPersonalRoot(root) ? [ROOT] : [] });
+            const sb = agentSandbox({ userId, cwd: srcDir, root, command: cmd.command, roTrusted: [copyDir], rwOnly, protect: isPersonalRoot(root) ? [ROOT] : [], ...(envHome ? { home: envHome } : {}) });
             return { command: sb.command, args: [...sb.args, ...args], env: sb.env(base) };
           }
         : null,

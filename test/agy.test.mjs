@@ -48,6 +48,18 @@ test('agyHasLogin: отметка входа бота или state.json CLI', ()
   assert.equal(agyHasLogin(9, base), false, 'вход одного сотрудника не виден другому');
 });
 
+test('ensureAgyDirs: изолированная среда приложения — каталоги в envHome и без переноса глобальных настроек', () => {
+  const globalSettings = join(globalHome, '.gemini', 'antigravity-cli');
+  mkdirSync(globalSettings, { recursive: true });
+  writeFileSync(join(globalSettings, 'settings.json'), JSON.stringify({ modelProvider: 'gemini' }));
+  const root = join(base, 'app-user');
+  const who = { userId: 15, envHome: root };
+  const dirs = ensureAgyDirs(who, base, globalHome);
+  assert.equal(dirs.geminiDir, join(root, '.gemini'));
+  assert.equal(dirs.appDir, join(root, '.gemini', 'antigravity-cli'));
+  assert.equal(existsSync(join(dirs.appDir, 'settings.json')), false, 'глобальный modelProvider не переносится');
+});
+
 test('ensureAgyDirs: на личном входе убирается перенесённый modelProvider, но свой выбор сотрудника сохраняется', () => {
   const globalSettings = join(globalHome, '.gemini', 'antigravity-cli');
   mkdirSync(globalSettings, { recursive: true });

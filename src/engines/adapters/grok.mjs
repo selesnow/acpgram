@@ -3,11 +3,11 @@ import { join } from 'node:path';
 import { i18nError } from '../../i18n.mjs';
 import { defineEngine } from '../contract.mjs';
 import { grokAuthSource, grokHome, grokLaunch, grokProcessEnv } from '../helpers/grok.mjs';
-import { removePersonalDir, removePersonalFiles } from '../helpers/personal.mjs';
+import { removeHomeDir, removePersonalFiles } from '../helpers/personal.mjs';
 
 /** Вход Grok через grok.com: у каждого сотрудника свой GROK_HOME, вход пишет в него сам CLI. */
 const grokLogin = {
-  command: (who) => ['login', '--device-auth', '--leader-socket', join(grokHome(who?.userId), 'login-leader.sock')],
+  command: (who) => ['login', '--device-auth', '--leader-socket', join(grokHome(who), 'login-leader.sock')],
   env: (who) => grokProcessEnv(who),
 };
 
@@ -122,17 +122,17 @@ export default defineEngine({
   sessionParams: (_mode, who) => (who?.admin || who?.level === 'full' ? { _meta: { yoloMode: true } } : {}),
   processEnv: (who) => grokProcessEnv(who),
   launch: (command) => grokLaunch(command),
-  authStatus: (who) => grokAuthSource(who?.userId),
+  authStatus: (who) => grokAuthSource(who),
   // Вход из бота: `grok login --device-auth` печатает ссылку и код, а auth.json пишет в GROK_HOME сотрудника.
   loginFromBot: grokLogin,
   // Личный вход: тот же вход, но без общего ключа XAI_API_KEY (его процесс сотрудника не получает).
   personal: {
     env: (who) => grokProcessEnv(who),
-    status: (who) => (existsSync(join(grokHome(who?.userId), 'auth.json')) ? 'login' : 'unknown'),
+    status: (who) => (existsSync(join(grokHome(who), 'auth.json')) ? 'login' : 'unknown'),
     login: grokLogin,
-    logout: (who) => removePersonalFiles(grokHome(who?.userId), ['auth.json']),
+    logout: (who) => removePersonalFiles(grokHome(who), ['auth.json']),
     // доступ отозван: каталог Grok сотрудника (GROK_HOME) удаляется целиком — вход, сессии и история
-    wipe: (who) => removePersonalDir(who?.userId, '.grok'),
+    wipe: (who) => removeHomeDir(who, '.grok'),
   },
   authNoteKey: 'final.grokAuth',
   chatNoteKey: 'grok.note',

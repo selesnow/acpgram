@@ -1,9 +1,9 @@
 import { defineEngine, envMode } from '../contract.mjs';
 import { anyKey, hasCodexLogin } from '../helpers/auth.mjs';
-import { ensurePersonalDir, personalDir, removePersonalDir, removePersonalFiles } from '../helpers/personal.mjs';
+import { ensureHomeDir, homeDir, removeHomeDir, removePersonalFiles } from '../helpers/personal.mjs';
 
 /** Каталог настроек и входа Codex сотрудника (CODEX_HOME). */
-const codexHomeEnv = (who) => ({ CODEX_HOME: ensurePersonalDir(who?.userId, '.codex') });
+const codexHomeEnv = (who) => ({ CODEX_HOME: ensureHomeDir(who, '.codex') });
 
 /** Имя инструмента по умолчанию: метаданные Claude Code, имя или вид действия. */
 const genericToolName = (u) => u._meta?.claudeCode?.toolName || u.name || u.kind || u.toolCallId || 'tool';
@@ -39,13 +39,16 @@ export default defineEngine({
   // Личный вход: у сотрудника свой CODEX_HOME, вход ChatGPT (тот же ACP-способ) сохраняет сам Codex в его auth.json.
   personal: {
     env: codexHomeEnv,
-    status: (who) => (hasCodexLogin({ CODEX_HOME: personalDir(who?.userId, '.codex') }) ? 'login' : 'unknown'),
+    status: (who) => (hasCodexLogin({ CODEX_HOME: homeDir(who, '.codex') }) ? 'login' : 'unknown'),
     login: { acp: 'chat-gpt-device-code' },
-    logout: (who) => removePersonalFiles(personalDir(who?.userId, '.codex'), ['auth.json']),
+    logout: (who) => removePersonalFiles(homeDir(who, '.codex'), ['auth.json']),
     // доступ отозван: личный каталог Codex удаляется целиком (вход, сессии и история)
-    wipe: (who) => removePersonalDir(who?.userId, '.codex'),
+    wipe: (who) => removeHomeDir(who, '.codex'),
   },
   configDirs: ['.codex'],
+  sandboxHomeEnv: ['CODEX_HOME'],
+  // Изолированная среда приложения: CODEX_HOME всегда свой, даже при общем входе
+  processEnv: (who) => (who?.envHome ? codexHomeEnv(who) : {}),
   setup: { keys: [{ name: 'OPENAI_API_KEY', hintKey: 'setup.keyCodex' }] },
   // «Полный» — доступ ко всему без подтверждений; «workspace-write» — правки в рабочей папке, остальное по запросу
   modes: { read: 'read-only', normal: 'workspace-write', full: 'agent-full-access' },

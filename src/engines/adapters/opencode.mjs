@@ -42,13 +42,13 @@ export default defineEngine({
   // Личный вход: свои XDG-каталоги сотрудника; бесплатные модели OpenCode Zen работают и без входа.
   personal: {
     env: (who) => opencodePersonalEnv(who),
-    status: (who) => (opencodePersonalHasLogin(who?.userId) ? 'login' : 'unknown'),
+    status: (who) => (opencodePersonalHasLogin(who) ? 'login' : 'unknown'),
     loginRequired: false,
-    login: { command: OPENCODE_PERSONAL_LOGIN, env: (who) => opencodePersonalEnv(who), marker: (who) => opencodePersonalMarker(who?.userId) },
+    login: { command: OPENCODE_PERSONAL_LOGIN, env: (who) => opencodePersonalEnv(who), marker: (who) => opencodePersonalMarker(who) },
     // «Выйти» убирает только вход (записи входа в opencode.db, auth.json и отметку бота): сессии, логи и кэш остаются
-    logout: (who) => opencodePersonalLogout(who?.userId),
+    logout: (who) => opencodePersonalLogout(who),
     // доступ отозван: папки OpenCode сотрудника (данные, настройки, кэш, состояние) удаляются целиком
-    wipe: (who) => opencodePersonalWipe(who?.userId),
+    wipe: (who) => opencodePersonalWipe(who),
   },
   setup: {
     noteKey: 'setup.opencodeNote',
@@ -78,8 +78,12 @@ export default defineEngine({
   adminMode: envMode('OPENCODE_ADMIN_MODE', 'build', ['plan', 'build']),
   // права пользователя приложения — правилами по путям (who.app.writable, helpers/opencode.mjs); требуют живой проверки версии
   appWritable: true,
-  // ключ Google администратора личному входу не передаётся
-  processEnv: (who) => ({ OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeConfig(who)), ...(who?.auth?.mode === 'personal' ? {} : opencodeGoogleKey()) }),
+  // ключ Google администратора личному входу не передаётся; в изолированной среде приложения XDG-каталоги всегда свои
+  processEnv: (who) => ({
+    OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeConfig(who)),
+    ...(who?.envHome ? opencodePersonalEnv(who) : {}),
+    ...(who?.auth?.mode === 'personal' ? {} : opencodeGoogleKey()),
+  }),
   cleanText: (s) => s,
   // имя инструмента (bash, todowrite, webfetch…) — в title начального tool_call; в обновлениях и запросах разрешения
   // title — уже путь к файлу или команда, там — вид действия

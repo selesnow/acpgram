@@ -3,7 +3,7 @@ import { DATA_DIR } from '../../app.mjs';
 import { defineEngine, envMode } from '../contract.mjs';
 import { anyKey } from '../helpers/auth.mjs';
 import { copilotProcessEnv } from '../helpers/copilot.mjs';
-import { personalKeyStatus, removePersonalDir } from '../helpers/personal.mjs';
+import { removeHomeDir, personalKeyStatus } from '../helpers/personal.mjs';
 
 const COPILOT_VERSION = '1.0.122';
 // id режимов ACP у Copilot — полные URI (проверено на 1.0.122); короткие имена session/set_mode не принимает.
@@ -63,7 +63,7 @@ export default defineEngine({
     status: personalKeyStatus(['COPILOT_GITHUB_TOKEN']),
     logout: () => {},
     // доступ отозван: личный каталог Copilot сотрудника удаляется целиком
-    wipe: (who) => removePersonalDir(who?.userId, '.copilot'),
+    wipe: (who) => removeHomeDir(who, '.copilot'),
   },
   authStatus: (_who, env = process.env) =>
     anyKey(env, ['COPILOT_PROVIDER_API_KEY', 'COPILOT_PROVIDER_BEARER_TOKEN', 'COPILOT_PROVIDER_API_KEY_COMMAND'])

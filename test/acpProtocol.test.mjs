@@ -279,15 +279,15 @@ test('AcpAgent: Gemini с Vertex AI выбирает vertex-ai, а без клю
   } finally {
     await closeAgent(vertex.agent);
   }
-  const oauth = makeAgent({ scenario: 'lazy_gemini' });
-  oauth.agent.engine = { auth: ENGINES.gemini.auth, lazyAuth: true, skipSessionMode: true };
-  delete oauth.agent.env.GEMINI_API_KEY;
-  delete oauth.agent.env.GOOGLE_GENAI_USE_VERTEXAI;
+  const lazyGemini = makeAgent({ scenario: 'lazy_gemini' });
+  lazyGemini.agent.engine = { auth: ENGINES.gemini.auth, lazyAuth: true, skipSessionMode: true };
+  delete lazyGemini.agent.env.GEMINI_API_KEY;
+  delete lazyGemini.agent.env.GOOGLE_GENAI_USE_VERTEXAI;
   try {
-    await assert.rejects(oauth.agent.init('default'), /Authentication required/);
-    assert.equal(oauth.messages().some((m) => m.method === 'authenticate'), false, 'вход Google не запускается');
+    await assert.rejects(lazyGemini.agent.init('default'), /Authentication required/);
+    assert.equal(lazyGemini.messages().some((m) => m.method === 'authenticate'), false, 'вход Google не запускается');
   } finally {
-    await closeAgent(oauth.agent);
+    await closeAgent(lazyGemini.agent);
   }
 });
 

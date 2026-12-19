@@ -1,7 +1,7 @@
 // Команда acpgram app check: read-only проверка готовности проекта режима приложения.
 // Ничего не меняет: не пишет файлы, не трогает git, .env и службы; не печатает секреты.
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { parseEnv } from 'node:util';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -9,6 +9,7 @@ import { getCliLang, tc } from './cli-i18n.mjs';
 import { resolveHomeDir } from './app.mjs';
 import { ENGINES } from './engines.mjs';
 import { APP_CONFIG_PATH, loadAppConfig } from './app/config.mjs';
+import { inspectAppHomeTemplate, APP_HOME_TEMPLATE } from './app/environment.mjs';
 import { errorLine } from './app/errorText.mjs';
 import { t } from './i18n.mjs';
 import { expandPath, checkTarget, ownerStatus, welcomeFileState, helpFileState, inspectGit as inspectRepo } from './appProject.mjs';
@@ -114,6 +115,68 @@ function writableCheck(target, config) {
   return makeCheck('writable', 'ok', 'writable.ok', { list: ok.join(', ') });
 }
 
+const PARENT_PROMPTS = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'QWEN.md'];
+
+function parentPrompts(project, parentRoot = null) {
+  const found = [];
+  if (parentRoot && project === parentRoot) return found;
+  let cur = dirname(project);
+  if (cur === project) return found;
+  for (;;) {
+    for (const name of PARENT_PROMPTS) {
+      const file = join(cur, name);
+      try {
+        const info = lstatSync(file);
+        if (info.isFile() || info.isSymbolicLink()) found.push(file);
+      } catch {
+        /* файла нет */
+      }
+    }
+    if (parentRoot && cur === parentRoot) break;
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return found;
+}
+
+/** Системные (управляемые) конфиги движков, которые изоляция каталогов пользователя не отключает. */
+function systemManagedConfigs(platform = process.platform, env = process.env) {
+  const paths = [];
+  if (platform === 'win32') {
+    paths.push(join(env.ProgramData || 'C:\\ProgramData', 'ClaudeCode', 'managed-settings.json'));
+  } else if (platform === 'darwin') {
+    paths.push('/Library/Application Support/ClaudeCode/managed-settings.json');
+  } else {
+    paths.push('/etc/claude-code/managed-settings.json', '/etc/codex/config.toml');
+  }
+  return paths.filter((p) => {
+    try {
+      return existsSync(p);
+    } catch {
+      return false;
+    }
+  });
+}
+
+function isolationCheck(project, config, platform, parentRoot = null) {
+  if (!config) return makeCheck('isolation', 'skip', 'isolation.skipConfig');
+  if (config.isolated === false) return makeCheck('isolation', 'warn', 'isolation.off');
+  const found = [...parentPrompts(project, parentRoot), ...systemManagedConfigs(platform)];
+  if (found.length) return makeCheck('isolation', 'warn', 'isolation.external', { count: found.length }, found);
+  return makeCheck('isolation', 'ok', 'isolation.ok');
+}
+
+function appHomeCheck(project) {
+  const info = inspectAppHomeTemplate(project);
+  if (info.state === 'none') return makeCheck('home', 'skip', 'home.skip');
+  if (info.state === 'bad') return makeCheck('home', 'warn', 'home.bad', { path: APP_HOME_TEMPLATE });
+  if (info.issues.length) {
+    return makeCheck('home', 'warn', 'home.issues', { count: info.issues.length }, info.issues.map((i) => `${i.rel || APP_HOME_TEMPLATE}: ${i.code}`));
+  }
+  return makeCheck('home', 'ok', 'home.ok', { count: info.files.length });
+}
+
 function gitCheck(target, { spawn = spawnSync, platform = process.platform } = {}) {
   const opts = { encoding: 'utf8', windowsHide: true, timeout: 15_000 };
   const info = inspectRepo(target, { spawn, platform });
@@ -146,7 +209,7 @@ function lockCheck(target, { homeDir, now = Date.now(), isAlive } = {}) {
 }
 
 /** Собирает все проверки проекта и нормализованный конфиг (если он валиден). */
-export function collectProjectChecks(project, { engineIds, homeDir, lang = 'en', now = Date.now(), spawn = spawnSync, platform = process.platform, isAlive } = {}) {
+export function collectProjectChecks(project, { engineIds, homeDir, lang = 'en', now = Date.now(), spawn = spawnSync, platform = process.platform, isAlive, parentRoot = null } = {}) {
   if (!existsSync(project)) return { checks: [makeCheck('path', 'fail', 'path.notFound')], config: null };
   const checks = [agentsCheck(project)];
   const cfg = configCheck(project, engineIds, lang);
@@ -160,6 +223,8 @@ export function collectProjectChecks(project, { engineIds, homeDir, lang = 'en',
     checks.push(makeCheck('help', 'skip', 'help.skipConfig'));
     checks.push(makeCheck('writable', 'skip', 'writable.skipConfig'));
   }
+  checks.push(isolationCheck(project, cfg.config, platform, parentRoot));
+  checks.push(appHomeCheck(project));
   checks.push(gitCheck(project, { spawn, platform }));
   checks.push(lockCheck(project, { homeDir, now, isAlive }));
   return { checks, config: cfg.config };
@@ -201,7 +266,9 @@ export function formatCheckLines(result, { lang = getCliLang(), onlyProblems = f
   for (const check of result.checks) {
     if (onlyProblems && check.status !== 'warn' && check.status !== 'fail') continue;
     lines.push(`${statusIcon(check.status)} ${tc(`appCheck.msg.${check.code}`, check.vars, lang)}`);
-    if (check.code === 'config.invalid' && check.details) for (const line of check.details) lines.push(`    ${line}`);
+    if (Array.isArray(check.details) && ['config.invalid', 'isolation.external', 'home.issues'].includes(check.code)) {
+      for (const line of check.details) lines.push(`    ${line}`);
+    }
   }
   if (!onlyProblems) lines.push(tc('appCheck.summary', result.summary, lang));
   return lines;
@@ -252,6 +319,7 @@ export async function runAppCheck(argv = process.argv.slice(2), options = {}) {
       spawn: options.spawn ?? spawnSync,
       platform,
       isAlive: options.isAlive,
+      parentRoot: options.parentRoot ?? null,
     });
     if (parsed.opts.json) {
       out(JSON.stringify(toJsonReport(result), null, 2));

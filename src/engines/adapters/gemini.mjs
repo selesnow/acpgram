@@ -1,8 +1,28 @@
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { defineEngine, envMode } from '../contract.mjs';
 import { anyKey, googleCloud, hasGeminiLogin } from '../helpers/auth.mjs';
-import { ensurePersonalDir, personalKeyStatus, removePersonalDir } from '../helpers/personal.mjs';
+import { ensureHomeDir, ensureUserHome, removeHomeDir, removePersonalDir, personalKeyStatus } from '../helpers/personal.mjs';
 
 const GOOGLE_KEYS = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'];
+
+/** Изолированный каталог Gemini в среде приложения: HOME пользователя, системные настройки отключены пустым файлом. */
+function geminiIsolatedEnv(who) {
+  const home = ensureUserHome(who);
+  const system = join(home, '.gemini-system-settings.json');
+  try {
+    if (!existsSync(system)) writeFileSync(system, '{}\n', { flag: 'wx', mode: 0o600 });
+  } catch (e) {
+    if (/** @type {any} */ (e)?.code !== 'EEXIST') throw e;
+  }
+  return { GEMINI_CLI_HOME: home, GEMINI_CLI_SYSTEM_SETTINGS_PATH: system };
+}
+
+/** Каталог настроек Gemini CLI сотрудника: в среде приложения — изолированный HOME, иначе его личный gemini-home. */
+function geminiHomeEnv(who) {
+  if (who?.envHome) return geminiIsolatedEnv(who);
+  return { GEMINI_CLI_HOME: ensureHomeDir(who, 'gemini-home') };
+}
 
 /** Служебная строка Gemini «[MODE_UPDATE] <режим>» приходит как текст ответа — убираем её из начала. */
 const stripGeminiModeUpdate = (s) => s.replace(/^\s*\[MODE_UPDATE\]\s*(?:default|autoEdit|auto_edit|yolo|plan)/, '');
@@ -37,17 +57,19 @@ export default defineEngine({
   // процессу сотрудника недоступны, а способ входа по ключу выбирает бот (auth ниже). По умолчанию движок общий:
   // сотрудник сам задаёт свой ключ командой /login.
   // личный каталог Gemini CLI (GEMINI_CLI_HOME) в песочнице: иначе Gemini работал бы в HOME/.gemini — каталоге Antigravity
-  sandboxHomeEnv: ['GEMINI_CLI_HOME'],
+  sandboxHomeEnv: ['GEMINI_CLI_HOME', 'GEMINI_CLI_SYSTEM_SETTINGS_PATH'],
   personal: {
     defaultMode: 'shared',
     keys: [{ name: 'GEMINI_API_KEY', prefix: ['AIza'] }],
-    env: (who) => ({ GEMINI_CLI_HOME: ensurePersonalDir(who?.userId, 'gemini-home') }),
+    env: geminiHomeEnv,
     status: personalKeyStatus(['GEMINI_API_KEY']),
     logout: () => {},
-    // доступ отозван: личный каталог Gemini CLI сотрудника удаляется целиком
-    wipe: (who) => removePersonalDir(who?.userId, 'gemini-home'),
+    // доступ отозван: личный каталог Gemini CLI сотрудника удаляется целиком; в среде приложения — только .gemini
+    wipe: (who) => (who?.envHome ? removeHomeDir(who, '.gemini') : removePersonalDir(who?.userId, 'gemini-home')),
   },
   configDirs: ['.gemini'],
+  // Изолированная среда приложения: даже при общем входе Gemini пишет только в свой HOME
+  processEnv: (who) => (who?.envHome ? geminiIsolatedEnv(who) : {}),
   setup: { keys: [{ name: 'GEMINI_API_KEY' }] },
   modes: { read: 'plan', normal: 'default', full: 'yolo' },
   modeRank: ['plan', 'default', 'autoEdit', 'yolo'],

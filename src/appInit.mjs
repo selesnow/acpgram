@@ -41,6 +41,7 @@ export function buildAppConfig({ name, engine, model, writable }) {
     name: String(name ?? '').trim(),
     welcome: 'welcome.md',
     help: 'HELP.md',
+    isolated: true,
     engines: {
       mode: 'fixed',
       default: engine,
