@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -125,6 +125,31 @@ test('saveAppEngines: пишет app.json атомарно, без git комм�
     assert.equal(JSON.parse(readFileSync(join(dir, APP_CONFIG_PATH), 'utf8')).engines.mode, 'fixed');
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('commitAppConfig: путь проекта через символическую ссылку (macOS /var → /private/var)', async (t) => {
+  if (git(['--version'], process.cwd()).status !== 0) return t.skip('git недоступен');
+  const dir = makeProject();
+  const parent = mkdtempSync(join(tmpdir(), 'acpgram-app-engines-link-'));
+  const link = join(parent, 'app-link');
+  try {
+    assert.equal(git(['init', '-q'], dir).status, 0);
+    assert.equal(git(['add', '--', '.acpgram/app.json'], dir).status, 0);
+    assert.equal(git(['-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init'], dir).status, 0);
+    try {
+      symlinkSync(dir, link, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch (e) {
+      t.skip(`ссылки недоступны: ${e.code ?? e.message}`);
+      return;
+    }
+    const saved = await saveAppEngines(link, { add: 'claude' }, { engineIds: ENGINE_IDS, commit: true });
+    assert.equal(saved.ok, true);
+    assert.equal(saved.commit?.committed, true, JSON.stringify(saved.commit));
+    assert.match(saved.commit.sha ?? '', /^[0-9a-f]{4,}$/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(parent, { recursive: true, force: true });
   }
 });
 

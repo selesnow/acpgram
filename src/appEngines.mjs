@@ -1,7 +1,7 @@
 // @ts-check
 // Редактирование списка движков приложения в <project>/.acpgram/app.json: общая логика для настроек в боте и CLI.
 // Остальные поля файла сохраняются как есть; результат проверяется validateAppConfig и пишется атомарно.
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { APP_CONFIG_PATH, readRawAppConfig, validateAppConfig } from './app/config.mjs';
 import { gitEnv, runGit } from './git.mjs';
@@ -85,10 +85,18 @@ export function engineChangeMessage(change) {
 export async function commitAppConfig(projectDir, message) {
   if (!existsSync(join(projectDir, '.git'))) return { committed: false, skipped: 'no-git' };
   const cwd = resolve(projectDir);
+  /** Канонический путь: на macOS /var — ссылка на /private/var, и git возвращает уже раскрытый путь. */
+  const canonical = (/** @type {string} */ p) => {
+    try {
+      return realpathSync.native(p);
+    } catch {
+      return resolve(p);
+    }
+  };
   const env = gitEnv({ identity: GIT_IDENTITY });
   try {
     const top = (await runGit(['rev-parse', '--show-toplevel'], { cwd, env, timeoutMs: 15_000 })).trim();
-    const same = process.platform === 'win32' ? resolve(top).toLowerCase() === cwd.toLowerCase() : resolve(top) === cwd;
+    const same = process.platform === 'win32' ? canonical(top).toLowerCase() === canonical(cwd).toLowerCase() : canonical(top) === canonical(cwd);
     if (!same) return { committed: false, skipped: 'not-own-repo' };
     await runGit(['add', '--', APP_CONFIG_REL], { cwd, env, timeoutMs: 15_000 });
     const staged = (await runGit(['diff', '--cached', '--name-only', '--', APP_CONFIG_REL], { cwd, env, timeoutMs: 15_000 })).trim();
