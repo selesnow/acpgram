@@ -10,6 +10,7 @@ import { resolveHomeDir } from './app.mjs';
 import { ENGINES } from './engines.mjs';
 import { APP_CONFIG_PATH, loadAppConfig } from './app/config.mjs';
 import { inspectAppHomeTemplate, APP_HOME_TEMPLATE } from './app/environment.mjs';
+import { skillTargets } from './skills/install.mjs';
 import { errorLine } from './app/errorText.mjs';
 import { t } from './i18n.mjs';
 import { expandPath, checkTarget, ownerStatus, welcomeFileState, helpFileState, inspectGit as inspectRepo } from './appProject.mjs';
@@ -177,6 +178,13 @@ function appHomeCheck(project) {
   return makeCheck('home', 'ok', 'home.ok', { count: info.files.length });
 }
 
+/** Навык разработчика внутри приложения: пользователи приложения увидели бы его. */
+function devSkillCheck(project) {
+  const inside = (root) => skillTargets(Object.values(ENGINES), { scope: 'project', project: root }).some(({ dir }) => existsSync(join(dir, 'SKILL.md')));
+  const found = [project, join(project, APP_HOME_TEMPLATE)].find(inside);
+  return found ? makeCheck('devskill', 'warn', 'devskill', { path: found }) : null;
+}
+
 function gitCheck(target, { spawn = spawnSync, platform = process.platform } = {}) {
   const opts = { encoding: 'utf8', windowsHide: true, timeout: 15_000 };
   const info = inspectRepo(target, { spawn, platform });
@@ -225,6 +233,8 @@ export function collectProjectChecks(project, { engineIds, homeDir, lang = 'en',
   }
   checks.push(isolationCheck(project, cfg.config, platform, parentRoot));
   checks.push(appHomeCheck(project));
+  const devSkill = devSkillCheck(project);
+  if (devSkill) checks.push(devSkill);
   checks.push(gitCheck(project, { spawn, platform }));
   checks.push(lockCheck(project, { homeDir, now, isAlive }));
   return { checks, config: cfg.config };

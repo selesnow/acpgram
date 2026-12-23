@@ -137,7 +137,7 @@
     $update = Test-Path (Join-Path $AppHome 'src\main.mjs')
     New-Item -ItemType Directory -Path $AppHome -Force | Out-Null
     # code is replaced, settings (.env), data (data\) and the private Node.js are kept
-    foreach ($d in 'src', 'test') { $p = Join-Path $AppHome $d; if (Test-Path $p) { Remove-Item -Recurse -Force $p } }
+    foreach ($d in 'src', 'test', 'skills') { $p = Join-Path $AppHome $d; if (Test-Path $p) { Remove-Item -Recurse -Force $p } }
     Get-ChildItem -Path $src -Force | ForEach-Object { Copy-Item -Path $_.FullName -Destination $AppHome -Recurse -Force }
 
     # ---------- the acpgram command ----------

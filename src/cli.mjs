@@ -3,6 +3,7 @@
 //   acpgram [start]            запустить бота (первый запуск без .env — мастер настройки)
 //   acpgram setup              мастер настройки
 //   acpgram service <install|restart|stop|status|uninstall> [--name <имя>] [--dry-run] [--system]
+//   acpgram skill <install|list|uninstall>   навык AcpGram для код-агентов (создание приложений)
 //   acpgram instances          экземпляры (несколько ботов на одном сервере) и их службы
 //   acpgram --home <папка> | --instance <имя> <команда>   выбрать экземпляр
 //   acpgram update             обновить до последнего релиза (повторный запуск установщика)
@@ -42,6 +43,9 @@ export function route(argv) {
       if (rest[0] === 'link' || rest[0] === 'unlink') return { run: 'appLink.mjs', args: rest };
       if (rest[0] === 'engines') return { run: 'appEnginesCli.mjs', args: rest.slice(1) };
       return { error: tc('appCheck.appUsage') };
+    case 'skill':
+    case 'skills':
+      return { run: 'skillCli.mjs', args: rest };
     case 'update':
       return { update: true };
     case 'version':
@@ -92,6 +96,24 @@ const isMain = () => {
   }
 };
 
+/** Ставился ли навык AcpGram: без этого после обновления лишний процесс не запускаем. */
+async function hasSkillCopies() {
+  try {
+    return (await import('./skills/install.mjs')).readInstalledDirs().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function refreshSkill() {
+  try {
+    const updated = (await import('./skills/install.mjs')).refreshSkills();
+    if (updated.length) console.log(tc('skill.refreshed', { count: updated.length }));
+  } catch {
+    // навык — не повод мешать запуску бота
+  }
+}
+
 if (isMain()) {
   // --home / --instance выбирают экземпляр: папка данных попадает в окружение дочернего процесса (до импорта app.mjs)
   let argv = process.argv.slice(2);
@@ -113,6 +135,8 @@ if (isMain()) {
   } else {
     // отдельный процесс: так у мастера и службы честный терминал и свой код выхода
     const before = version();
+    // копии навыка AcpGram, не изменённые вручную, догоняют версию бота (после npm update — здесь)
+    if (['main.mjs', 'setup.mjs'].includes(r.run) || (r.run === 'service.mjs' && ['install', 'restart'].includes(r.args[0]))) await refreshSkill();
     if (r.update) console.log(tc('cli.updating', { before }));
     const [cmd, args] = r.update ? updateCommand() : [process.execPath, [...NODE_FLAGS, fileURLToPath(new URL(`./${r.run}`, import.meta.url)), ...r.args]];
     const env = r.update ? updateEnv(childEnv) : childEnv;
@@ -135,6 +159,8 @@ if (isMain()) {
       if (r.update) console.error(tc('cli.updateManual', { cmd: UPDATE_MANUAL }));
     } else if (r.update) {
       const after = version();
+      // отдельным процессом: в этом остался код прежней версии
+      if (res.status === 0 && (await hasSkillCopies())) spawnSync(process.execPath, [...NODE_FLAGS, fileURLToPath(new URL('./cli.mjs', import.meta.url)), 'skill', 'refresh'], { stdio: 'inherit', env });
       console.log(res.status === 0 ? tc('cli.updated', { before, after, same: before === after ? tc('cli.alreadyLatest') : '' }) : tc('cli.updateFailed', { code: res.status, after }));
     }
     process.exitCode = res.status ?? 1;

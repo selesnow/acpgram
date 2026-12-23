@@ -12,6 +12,7 @@ export const cliMessages_cli = {
   acpgram service stop     stop the service (it starts again after a reboot)
   acpgram service status | uninstall
   acpgram instances        bots (instances) on this server and their services
+  acpgram skill install    teach your coding agent to build AcpGram applications
   acpgram app init [dir]   create or complete an application project (Application Mode)
   acpgram app check [dir]  check an application project without changing anything
   acpgram app link [dir]   set APP_PROJECT of the selected instance
@@ -32,6 +33,7 @@ https://github.com/{repo}`,
   acpgram service stop     остановить службу (после перезагрузки запустится снова)
   acpgram service status | uninstall
   acpgram instances        боты (экземпляры) на этом сервере и их службы
+  acpgram skill install    научить код-агента создавать приложения AcpGram
   acpgram app init [папка] создать или дополнить проект приложения (режим приложения)
   acpgram app check [папка] проверить проект приложения, ничего не меняя
   acpgram app link [папка] привязать проект к экземпляру (APP_PROJECT)
@@ -52,6 +54,7 @@ https://github.com/{repo}`,
   acpgram service stop     зупинити службу (після перезавантаження запуститься знову)
   acpgram service status | uninstall
   acpgram instances        боти (екземпляри) на цьому сервері та їхні служби
+  acpgram skill install    навчити код-агента створювати застосунки AcpGram
   acpgram app init [тека]  створити або доповнити проєкт застосунку (режим застосунку)
   acpgram app check [тека] перевірити проєкт застосунку, нічого не змінюючи
   acpgram app link [тека]  прив’язати проєкт до екземпляра (APP_PROJECT)

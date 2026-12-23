@@ -413,6 +413,24 @@ With `AGENT_SANDBOX=bwrap` application users get **exact write access**: the app
 - **Windows:** a separate account without administrator rights, an nssm service under it; read access to the application project folder, write access to the `writable` folders.
 - **Docker (Linux, Windows through Docker Desktop/WSL):** the ready template `docker/app` — project read-only, `writable` read-write.
 
+### A skill for your coding agent: build the application for you
+
+AcpGram ships the `acpgram-app` skill: with it your coding agent interviews you, builds the application project, connects it and helps to troubleshoot it. No need to learn `app.json` or the commands; only what the agent cannot reach stays manual: the bot token and keys, BotFather and invitations in Telegram.
+
+```sh
+acpgram skill install     # tick the agents (↑↓, space, Enter), then choose "global or project"
+```
+
+Then, in a new agent session: "create an AcpGram application for …". The skill is written in English, the agent answers in your language. It is installed only on request; the `acpgram setup` wizard offers it too (the default is "no").
+
+| Command | What it does |
+|---|---|
+| `acpgram skill install` | install or update; `--agent claude,codex`, `--global` (default) or `--project [folder]`, `--yes` |
+| `acpgram skill list` | where the skill is installed and whether it is up to date |
+| `acpgram skill uninstall` | remove |
+
+`skills` is the same as `skill`. Claude Code reads `.claude/skills`, the other seven engines share `.agents/skills`, so installing for one of them makes the skill visible to all seven. Copies not changed by hand are updated together with AcpGram; changed ones are overwritten only with `--force`. Do not install the skill inside an application folder: its users would see it. Other agents: `npx skills add selesnow/acpgram`.
+
 ### Application mode
 
 The second way to use AcpGram is a **wrapper around a coding agent for people who do not develop**. A developer builds an agent project: its own `AGENTS.md`, skills with scripts and subagents, MCP servers (for example, access to company data sources and export to spreadsheets). Colleagues who just need results get access to the bot and ask in plain text ("export this customer's sales for the month to a spreadsheet") instead of asking a department. The main scenario — an AI development environment in Telegram — is unchanged: application mode is switched on only by the `APP_PROJECT` setting. One installation serves one application; several departments mean several installations (each with its own data folder, `.env` and service).
@@ -630,7 +648,9 @@ npm ci && npm run lint && npm run typecheck   # ESLint and gradual TypeScript ch
 install.ps1       one-line installer for Windows
 install.sh        one-line installer for Linux and macOS
 src/
-  cli.mjs         the acpgram command: start, setup, service, update, version
+  cli.mjs         the acpgram command: start, setup, service, app, skill, update, version
+  skillCli.mjs    acpgram skill: install the AcpGram skill into coding agents
+  skills/install.mjs  engine folders, copy marker, update and removal (the skill itself: skills/acpgram-app/)
   cli-i18n.mjs    terminal i18n facade: re-exports src/i18n/cli/ (existing imports keep working)
   i18n.mjs        bot texts facade: re-exports src/i18n/ (existing imports keep working)
   i18n/
@@ -704,7 +724,7 @@ Releases are built by GitHub Actions on a version tag: tests on all three OSes, 
 
 ## Adding an engine
 
-1. Create `src/engines/adapters/<id>.mjs` with `defineEngine({...})`: `id` matches the file name; required fields are `id`, `label`, `short`, `envVar`, `defaultCommand`, `install`, `apiKeys` (array or `null`), `modes` for `read`/`normal`/`full`, `adminMode`, `modeRank`, `cleanText`, `toolName`. Optional hooks (`proxyProvider`, `reverseRequests`, `setup`, `processArgs`, `formatError`, `configDirs`, `sandboxEnv`, `authEnv`, `authStatus`, `canFallbackToLogin` and others) are documented in `src/engines/contract.mjs`.
+1. Create `src/engines/adapters/<id>.mjs` with `defineEngine({...})`: `id` matches the file name; required fields are `id`, `label`, `short`, `envVar`, `defaultCommand`, `install`, `apiKeys` (array or `null`), `modes` for `read`/`normal`/`full`, `adminMode`, `modeRank`, `cleanText`, `toolName`. Optional hooks (`skillInstallDir` — the skills folder for `acpgram skill install`, default `.agents/skills`; `proxyProvider`, `reverseRequests`, `setup`, `processArgs`, `formatError`, `configDirs`, `sandboxEnv`, `authEnv`, `authStatus`, `canFallbackToLogin` and others) are documented in `src/engines/contract.mjs`.
 2. Describe the engine sign-in (for personal sign-in add `personal`: `{ env(who), status(who), login, logout(who), wipe(who)?, loginRequired? }` — `env` points the process at the teammate's folder in `data/homes/<id>/…` and creates it, `login` is the sign-in from the bot (`command` or `acp`, available to everyone; tokens are not captured: the CLI stores the sign-in itself), `logout` deletes only the sign-in data (history and settings stay), `wipe` — optional full cleanup of the personal folder when access is revoked; `keys` — personal API keys (`[{ name }]`: environment variable names a teammate sends in `/login`; stored in `engine_keys`, passed only to their process, `status` sees them in `who.auth.keys`); `defaultMode: 'shared'` — the engine is shared by default (for engines where the key itself turns personal mode on); an engine without `personal` works on the shared sign-in only): `authEnv` — secret sign-in variables it gets instead of all other engines (a name, `PREFIX*` or `*SUFFIX`; they also pass into the sandbox); `authStatus` — how it signs in right now (key, token, saved login, cloud, free models, "not detected") for the `/engine` line; `canFallbackToLogin` — whether a request can be retried after a key rejection without the key, using the saved login. Shared sign-in file checks live in `src/engines/helpers/auth.mjs`.
 3. Add the adapter to the static list in `src/engines/index.mjs` — list order is the engine order in the UI.
 4. Add i18n keys for en/ru/uk to the domain file in `src/i18n/messages/` and, for the terminal, `src/i18n/cli/messages/`: `install.<id>` (when `installKey` is set), notes and level labels — only if the engine overrides them (`chatNoteKey`, `authNoteKey`, `levelI18nPrefix`). A new sign-in status gets an `eng.auth.<status>` key. The `src/i18n.mjs` and `src/cli-i18n.mjs` facades do not grow: they only re-export the new layer.

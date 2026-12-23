@@ -9,6 +9,7 @@ import { getCliLang, tc } from './cli-i18n.mjs';
 import { resolveHomeDir } from './app.mjs';
 import { ENGINES } from './engines.mjs';
 import { prompter } from './prompt.mjs';
+import { readInstalledDirs, skillTargets, skillsRegistry } from './skills/install.mjs';
 import { APP_CONFIG_PATH, validateAppConfig, loadAppConfig } from './app/config.mjs';
 import { errorLine } from './app/errorText.mjs';
 import { t } from './i18n.mjs';
@@ -180,6 +181,9 @@ export function parseArgs(argv) {
   }
   return { ok: true, opts, folder };
 }
+
+/** Стоит ли уже навык AcpGram где-нибудь у этого пользователя. */
+const skillInstalled = ({ env }) => [...readInstalledDirs(skillsRegistry(env)), ...skillTargets(Object.values(ENGINES), { env }).map((target) => target.dir)].some((dir) => existsSync(join(dir, 'SKILL.md')));
 
 const targetError = (e) => tc(`appInit.err.${e.code}`, { path: e.path });
 
@@ -394,6 +398,7 @@ export async function runAppInit(argv = process.argv.slice(2), options = {}) {
     out(tc('appInit.next.title'));
     out(tc('appInit.next.current', { path: target }));
     out(tc('appInit.next.newInstance'));
+    if (!(options.skillInstalled ?? skillInstalled)({ env })) out(tc('appInit.next.skill'));
     if (!gitOk) out(tc('appInit.next.guard'));
     return 0;
   } catch (e) {

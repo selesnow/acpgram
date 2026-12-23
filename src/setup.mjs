@@ -546,6 +546,23 @@ export async function setupApiKeys(p, env, available) {
   }
 }
 
+/** Навык AcpGram для код-агентов (создание приложений): только по желанию, по умолчанию не ставится. */
+export async function setupSkill(p, env, available) {
+  if (!(await p.yes(tc('setup.skillAsk'), false))) return;
+  try {
+    const { runSkillCli } = await import('./skillCli.mjs');
+    await runSkillCli(['install'], {
+      env: { ...process.env, ...env },
+      interactive: true,
+      // диалог — тот же, что у мастера; закрывает его сам мастер
+      makePrompter: () => ({ ...p, close() {} }),
+      isInstalled: (engine) => available.includes(engine.id),
+    });
+  } catch (e) {
+    warn(tc('skill.err.failed', { msg: e.message }));
+  }
+}
+
 export async function saveEnvAndDb(env) {
   // 6. запись
   step(6, tc('setup.s6'));
@@ -608,6 +625,7 @@ export async function runSetup({ fromStart = false } = {}) {
     if (!(await saveEnvAndDb(env))) return { ok: false, service: false };
     registerSetupInstance(env, instance);
     await sendTestMessage(env, adminId);
+    await setupSkill(p, env, available);
     return await startSetupService(p, fromStart, null, instance);
   } finally {
     p.close();

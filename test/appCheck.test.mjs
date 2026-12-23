@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { setCliLang, tc } from '../src/cli-i18n.mjs';
 import { APP_CONFIG_PATH } from '../src/app/config.mjs';
-import { checkProject, parseCheckArgs, readAppProject, runAppCheck, toJsonReport } from '../src/appCheck.mjs';
+import { checkProject, collectProjectChecks, parseCheckArgs, readAppProject, runAppCheck, toJsonReport } from '../src/appCheck.mjs';
 
 setCliLang('en');
 
@@ -454,4 +454,17 @@ test('cli.mjs: app check --json работает через CLI, app bogus по�
 
 test('i18n: usage app check содержит команду на всех языках', () => {
   for (const lang of ['en', 'ru', 'uk']) assert.ok(tc('appCheck.usage', {}, lang).includes('acpgram app check'));
+});
+
+test('app check: предупреждает о навыке разработчика внутри приложения', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'acpgram-devskill-'));
+  try {
+    const has = () => collectProjectChecks(dir, { engineIds: ['opencode'], homeDir: dir }).checks.some((c) => c.id === 'devskill' && c.status === 'warn');
+    assert.equal(has(), false);
+    mkdirSync(join(dir, '.agents', 'skills', 'acpgram-app'), { recursive: true });
+    writeFileSync(join(dir, '.agents', 'skills', 'acpgram-app', 'SKILL.md'), 'x');
+    assert.equal(has(), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -49,6 +49,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY src ./src
+COPY skills ./skills
 
 # data/ (база бота) и домашние папки движков (настройки, вход, история сессий) — тома, чтобы переживать пересоздание контейнера.
 # Antigravity CLI хранит вход в ~/.gemini, как и Gemini CLI; OpenCode — вход и сессии в ~/.local/share/opencode.

@@ -262,6 +262,24 @@ Telegram-шлюз к AI-агентам разработки **Gemini CLI**, **Cl
 - **Windows:** отдельная учётная запись без прав администратора, служба nssm от неё; на папку проекта приложения — чтение, на папки `writable` — запись.
 - **Docker (Linux, Windows через Docker Desktop/WSL):** готовый шаблон `docker/app` — проект на чтение, `writable` на запись.
 
+### Навык для код-агента: приложение под ключ
+
+AcpGram поставляется с навыком `acpgram-app`: с ним ваш код-агент сам расспросит о задаче, соберёт проект приложения, подключит его и поможет разобраться с ошибками. Разбираться в `app.json` и командах не нужно; вручную остаётся только то, что агенту недоступно: токен бота и ключи, BotFather и приглашения в Telegram.
+
+```sh
+acpgram skill install     # агенты отмечаются галочками (↑↓, пробел, Enter), затем «глобально или проект»
+```
+
+Затем в новой сессии агента: «создай приложение AcpGram для …». Навык написан на английском, агент отвечает на вашем языке. Ставится только по запросу; мастер `acpgram setup` тоже предлагает его (по умолчанию «нет»).
+
+| Команда | Что делает |
+|---|---|
+| `acpgram skill install` | установить или обновить; `--agent claude,codex`, `--global` (по умолчанию) или `--project [папка]`, `--yes` |
+| `acpgram skill list` | где навык стоит и актуален ли |
+| `acpgram skill uninstall` | удалить |
+
+`skills` — то же, что `skill`. Claude Code читает `.claude/skills`, остальные семь движков — общую `.agents/skills`, поэтому установка для одного из них открывает навык всем семи. Копии, не изменённые вручную, обновляются вместе с AcpGram; изменённые перезаписываются только с `--force`. Не ставьте навык внутрь папки приложения: его увидят пользователи. Для других агентов: `npx skills add selesnow/acpgram`.
+
 ### Режим приложения
 
 Второй сценарий использования AcpGram — **оболочка над код-агентом для людей, которые не разрабатывают**. Разработчик собирает проект агента: свой `AGENTS.md`, навыки со скриптами и субагентами, MCP-серверы (например, доступ к корпоративным источникам данных и выгрузка в таблицы). Сотрудникам-заказчикам он даёт доступ к боту, и они ставят задачи обычным текстом («выгрузи продажи по клиенту за месяц в таблицу»), не обращаясь к отделу. Основной сценарий — среда AI-разработки в Telegram — не меняется: режим приложения включается только настройкой `APP_PROJECT`. Одна инсталляция обслуживает одно приложение; несколько отделов — несколько инсталляций (у каждой своя папка данных, `.env` и служба).
@@ -708,7 +726,9 @@ npm test
 
 ```
 src/
-  cli.mjs         команда acpgram: start, setup, service, update, version
+  cli.mjs         команда acpgram: start, setup, service, app, skill, update, version
+  skillCli.mjs    acpgram skill: установка навыка AcpGram в код-агенты
+  skills/install.mjs  папки движков, маркер копии, обновление и удаление (сам навык — skills/acpgram-app/)
   cli-i18n.mjs    фасад терминального i18n: реэкспорт src/i18n/cli/ (прежние импорты продолжают работать)
   i18n.mjs        фасад текстов бота: реэкспорт src/i18n/ (прежние импорты продолжают работать)
   i18n/
@@ -805,7 +825,7 @@ data/             (не в Git) bot.db, debug.log, service.log
 
 ## Как добавить движок
 
-1. Создайте `src/engines/adapters/<id>.mjs` с `defineEngine({...})`: `id` совпадает с именем файла, обязательны `id`, `label`, `short`, `envVar`, `defaultCommand`, `install`, `apiKeys` (массив или `null`), `modes` для `read`/`normal`/`full`, `adminMode`, `modeRank`, `cleanText`, `toolName`. Необязательные hooks (`proxyProvider`, `reverseRequests`, `setup`, `processArgs`, `formatError`, `configDirs`, `sandboxEnv`, `authEnv`, `authStatus`, `canFallbackToLogin` и др.) описаны в `src/engines/contract.mjs`.
+1. Создайте `src/engines/adapters/<id>.mjs` с `defineEngine({...})`: `id` совпадает с именем файла, обязательны `id`, `label`, `short`, `envVar`, `defaultCommand`, `install`, `apiKeys` (массив или `null`), `modes` для `read`/`normal`/`full`, `adminMode`, `modeRank`, `cleanText`, `toolName`. Необязательные hooks (`skillInstallDir` — папка навыков для `acpgram skill install`, по умолчанию `.agents/skills`; `proxyProvider`, `reverseRequests`, `setup`, `processArgs`, `formatError`, `configDirs`, `sandboxEnv`, `authEnv`, `authStatus`, `canFallbackToLogin` и др.) описаны в `src/engines/contract.mjs`.
 2. Опишите вход движка: `authEnv` — секретные переменные входа, которые он получает вместо всех остальных движков (имя, `ПРЕФИКС*` или `*СУФФИКС`; в песочнице они тоже проходят); `authStatus` — как он входит сейчас (ключ, токен, сохранённый вход, облако, бесплатные модели, «не определён») для строки в `/engine`; `canFallbackToLogin` — можно ли после отказа по ключу повторить запрос без него, по сохранённому входу; `loginFromBot` — способ ACP `authenticate` для входа из бота (`{ method, admin }`, сейчас у Codex — `chat-gpt-device-code`; ссылку и код агент присылает через `reverseRequests: { 'elicitation/create': 'onElicitation' }`). `personal` — личный вход сотрудника (`{ env(who), status(who), login, logout(who), wipe(who)?, loginRequired? }`): `env` указывает процессу на каталог сотрудника в `data/homes/<id>/…` (создаёт его), `login` — способ входа из бота (`command` или `acp`, доступен каждому, токены не перехватываются: вход сохраняет сам CLI), `logout` удаляет только данные входа (история и настройки остаются), `wipe` — необязательный полный убор личного каталога при отзыве доступа; `keys` — личные ключи API (`[{ name }]`: имена переменных, которые сотрудник присылает в `/login`; хранятся в `engine_keys`, передаются только его процессу, `status` видит их в `who.auth.keys`); `defaultMode: 'shared'` — по умолчанию движок общий (так у движков, где личный режим включается самим ключом); движок без `personal` работает только на общем входе. Общие проверки файлов входа — в `src/engines/helpers/auth.mjs`, личные каталоги — в `src/engines/helpers/personal.mjs`.
 3. Добавьте адаптер в статический список `src/engines/index.mjs` — порядок списка задаёт порядок движков в интерфейсе.
 4. Добавьте i18n-ключи на en/ru/uk в доменный файл `src/i18n/messages/` и, для терминала, `src/i18n/cli/messages/`: `install.<id>` (если задан `installKey`), заметки и подписи уровней — только если движок их переопределяет (`chatNoteKey`, `authNoteKey`, `levelI18nPrefix`). Новый статус входа — ключ `eng.auth.<статус>`. Фасады `src/i18n.mjs` и `src/cli-i18n.mjs` не разрастаются: они только реэкспортируют новый слой.

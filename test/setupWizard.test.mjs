@@ -339,6 +339,7 @@ test('runSetup: порядок шагов, сохранение .env, тесто
       { method: 'yes', answer: false },
       { method: 'yes', answer: false },
       { method: 'yes', answer: false },
+      { method: 'yes', answer: false }, // навык AcpGram
     ],
     fetchRules: [ADMIN_ME, { match: '/setMySettings', result: true }, ...adminFetch().slice(1), { match: '/sendMessage', result: { message_id: 1 } }],
     engineChecks: [[]],
@@ -352,6 +353,8 @@ result.registry = existsSync(process.env.ACPGRAM_REGISTRY) ? readFileSync(proces
 `);
   assert.deepEqual(result.setup, { ok: true, service: false }, stdout);
   assert.equal(result.db, true);
+  const skill = calls.find((c) => c.method === 'yes' && c.args[0].includes('навык AcpGram'));
+  assert.equal(skill?.args[1], false, 'навык по умолчанию не ставится');
   const registry = JSON.parse(result.registry).instances;
   assert.equal(registry.length, 1, 'экземпляр зарегистрирован');
   assert.equal(registry[0].name, null);
@@ -362,7 +365,7 @@ result.registry = existsSync(process.env.ACPGRAM_REGISTRY) ? readFileSync(proces
   assert.ok(result.envFile.toLowerCase().includes(('PROJECTS_ROOT=' + h.root).toLowerCase()), result.envFile);
   assert.match(result.envFile, /GIT_AGENT_AUTH=1/);
   assert.deepEqual(calls.filter((c) => ['secret', 'ask', 'yes', 'close'].includes(c.method)).map((c) => c.method), [
-    'secret', 'yes', 'yes', 'ask', 'yes', 'yes', 'yes', 'close',
+    'secret', 'yes', 'yes', 'ask', 'yes', 'yes', 'yes', 'yes', 'close',
   ]);
   assert.deepEqual(calls.filter((c) => c.method === 'installService'), []);
   assert.ok(calls.some((c) => c.method === 'fetch' && c.args[0].includes('/setMySettings')));

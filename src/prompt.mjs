@@ -48,6 +48,68 @@ function readSecretRaw(question) {
 }
 
 /**
+ * Выбор галочками: ↑/↓ (или k/j) — курсор, пробел — отметить, a — все, Enter — готово, Ctrl+C — прервать.
+ * Возвращает номера отмеченных пунктов (с нуля); null — терминала нет, спрашивать нужно иначе.
+ * @param {{input?: any, output?: any, title: string, hint: string, empty: string, items: string[], checked?: number[]}} o
+ */
+export function checkboxSelect({ input = stdin, output = stdout, title, hint, empty, items, checked = [] }) {
+  if (!input.isTTY || !output.isTTY || typeof input.setRawMode !== 'function') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const marked = new Set(checked);
+    let cursor = 0;
+    let warning = false;
+    let drawn = 0;
+    // строка не должна переноситься: иначе перерисовка поднимется не на то число строк
+    const fit = (line) => {
+      const width = Math.max((output.columns || 80) - 1, 10);
+      return line.length > width ? `${line.slice(0, width - 1)}…` : line;
+    };
+    const draw = () => {
+      const lines = [title, ...items.map((item, i) => `${i === cursor ? '>' : ' '} [${marked.has(i) ? 'x' : ' '}] ${item}`), warning ? empty : hint];
+      output.write(`${drawn ? `\u001b[${drawn}A\r\u001b[J` : ''}${lines.map(fit).join('\n')}\n`);
+      drawn = lines.length;
+    };
+    const finish = () => {
+      input.off('data', onData);
+      input.setRawMode(false);
+      input.pause();
+    };
+    const onData = (buf) => {
+      // eslint-disable-next-line no-control-regex
+      for (const key of buf.toString('utf8').match(/\u001b[[O][A-D]|[\s\S]/g) ?? []) {
+        if (key === '\u0003') {
+          finish();
+          process.exit(130);
+        }
+        warning = false;
+        if (key === '\r' || key === '\n') {
+          if (marked.size) {
+            finish();
+            return resolve([...marked].sort((a, b) => a - b));
+          }
+          warning = true;
+        } else if (key.endsWith('[A') || key.endsWith('OA') || key === 'k') cursor = (cursor + items.length - 1) % items.length;
+        else if (key.endsWith('[B') || key.endsWith('OB') || key === 'j') cursor = (cursor + 1) % items.length;
+        else if (key === ' ') {
+          if (!marked.delete(cursor)) marked.add(cursor);
+        } else if (key === 'a' || key === 'ф') {
+          const all = marked.size === items.length;
+          for (let i = 0; i < items.length; i++) {
+            if (all) marked.delete(i);
+            else marked.add(i);
+          }
+        }
+      }
+      draw();
+    };
+    input.setRawMode(true);
+    input.resume();
+    input.on('data', onData);
+    draw();
+  });
+}
+
+/**
  * Диалог. readline создаётся на каждый обычный вопрос и закрывается перед вводом секрета —
  * так секрет не попадает ни в эхо, ни в историю.
  */
@@ -98,6 +160,10 @@ export function prompter() {
     yes: async (q, def = true) => {
       const a = (await question(`${q} [${def ? 'Y/n' : 'y/N'}]: `)).trim().toLowerCase();
       return a ? ['y', 'yes', 'д', 'да', 'т', 'так'].includes(a) : def;
+    },
+    multiselect: (question) => {
+      closeRl();
+      return checkboxSelect(question);
     },
     close: closeRl,
   };

@@ -37,7 +37,7 @@ export function envMatcher(patterns) {
 }
 
 const REQUIRED_STRINGS = ['id', 'label', 'short', 'envVar', 'defaultCommand', 'install'];
-const OPTIONAL_STRINGS = ['installKey', 'chatNoteKey', 'authNoteKey', 'levelI18nPrefix', 'minVersion', 'testedVersion'];
+const OPTIONAL_STRINGS = ['installKey', 'chatNoteKey', 'authNoteKey', 'levelI18nPrefix', 'minVersion', 'testedVersion', 'skillInstallDir', 'skillHomeEnv'];
 const HOOK_FUNCTIONS = [
   'launch', 'processArgs', 'processEnv', 'sessionParams', 'permanentOption', 'optionMode',
   'toolDescription', 'formatError', 'modelFilter', 'proxyProvider', 'proxyEnv', 'authStatus', 'catalogEnvSig',
@@ -167,6 +167,8 @@ function validatePersonal(id, value) {
   if (value.login.capture) fail(id, 'personal.login.capture', 'бот не перехватывает токены личного входа: вход сохраняет сам CLI');
 }
 
+// skillInstallDir — куда acpgram skill install кладёт навык (путь от домашней папки или проекта, по умолчанию
+// .agents/skills); skillHomeEnv — переменная с каталогом настроек движка, заменяющим домашний при глобальной установке
 function validateLists(id, spec) {
   // sandboxHomeEnv — переменные-каталоги движка, которые проходят в песочницу, только если указывают внутрь домашней
   // папки сотрудника в песочнице (личный каталог входа); каталог администратора туда не попадает
