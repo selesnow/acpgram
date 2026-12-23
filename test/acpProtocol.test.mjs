@@ -97,7 +97,8 @@ async function waitStable(path, stableMs = 700, timeoutMs = 5000) {
 }
 
 after(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  // Windows не сразу отпускает папку только что завершённого процесса: повторяем, чтобы один сбой не выглядел как два
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('availableCommandNames: команды из session/new и session/update нормализуются', () => {
@@ -610,7 +611,8 @@ test('AcpAgent: строка агента больше 32 МБ завершае�
     assert.equal(error?.i18n?.key, 'err.agentLineTooLong');
     assert.match(error.message, /строка агента больше 32 МБ/);
     await waitFor(() => existsSync(heartbeat));
-    await waitStable(heartbeat);
+    // на загруженном CI под SYSTEM taskkill отрабатывает заметно дольше обычных долей секунды
+    await waitStable(heartbeat, 700, 20_000);
     assert.equal(exitCode, null);
   } finally {
     await closeAgent(agent);

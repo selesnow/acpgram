@@ -145,6 +145,15 @@ test('engineCommand: переменная окружения важнее ком
   }
 });
 
+test('Gemini: рабочая папка доверяется на Полном уровне и у администратора, иначе — нет', () => {
+  const g = ENGINES.gemini;
+  assert.deepEqual(g.processEnv({ admin: true, level: 'read' }), { GEMINI_CLI_TRUST_WORKSPACE: 'true' });
+  assert.deepEqual(g.processEnv({ admin: false, level: 'full' }), { GEMINI_CLI_TRUST_WORKSPACE: 'true' });
+  assert.deepEqual(g.processEnv({ admin: false, level: 'normal' }), {});
+  assert.deepEqual(g.processEnv({ admin: false, level: 'read' }), {});
+  assert.deepEqual(g.processEnv(null), {});
+});
+
 test('cleanText: служебная строка Gemini убирается, у других движков текст не трогается', () => {
   assert.equal(ENGINES.gemini.cleanText('[MODE_UPDATE] autoEdit Готово'), ' Готово');
   assert.equal(ENGINES.gemini.cleanText('Текст [MODE_UPDATE] plan'), 'Текст [MODE_UPDATE] plan');

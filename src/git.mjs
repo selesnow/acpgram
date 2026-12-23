@@ -179,23 +179,53 @@ const DENIED_CONFIG = (key, value = '') =>
 const isFalse = (value) => /^(false|no|off|0)$/i.test(String(value).trim());
 
 /**
+ * Булево значение настройки по правилам git (git_parse_maybe_bool): ключ без значения и true/yes/on — истина, пустое
+ * значение и false/no/off — ложь, число (десятичное, восьмеричное, 0x…, с суффиксом k/m/g) — «не ноль». null — git значение не понимает.
+ */
+export function parseGitBool(value, bare = false) {
+  if (bare) return true;
+  const v = String(value).trim().toLowerCase();
+  if (v === '') return false;
+  if (/^(true|yes|on)$/.test(v)) return true;
+  if (/^(false|no|off)$/.test(v)) return false;
+  if (/^[-+]?(0x0+|0+)[kmg]?$/.test(v)) return false;
+  if (/^[-+]?([1-9]\d*|0x[0-9a-f]*[1-9a-f][0-9a-f]*|0[0-7]*[1-7][0-7]*)[kmg]?$/.test(v)) return true;
+  return null;
+}
+
+/** Записи вывода `git config --list -z`: ключ (в нижнем регистре), значение и признак «ключ без значения». */
+function configRecords(text) {
+  return text.split('\0').filter(Boolean).map((rec) => {
+    const cut = rec.indexOf('\n');
+    return { key: (cut < 0 ? rec : rec.slice(0, cut)).toLowerCase(), value: cut < 0 ? '' : rec.slice(cut + 1), bare: cut < 0 };
+  });
+}
+
+/**
  * Проверяет настройки репозитория перед сетевой командой или записью. Читаются обе области, которые git применяет к
  * репозиторию: общий .git/config (--local) и config.worktree (--worktree: при extensions.worktreeConfig=true лежит
  * отдельно, а «--local --list» его не показывает). Общий и системный конфиги не смотрим: ими владеет администратор сервера.
  */
 export async function assertPlainConfig(cwd, opts = {}) {
-  // git старше 2.20 не знает --worktree, но и расширения worktreeConfig у него нет: отдельного файла настроек там не бывает
-  const noWorktree = (e) => (e instanceof GitError && e.code === 129 ? '' : Promise.reject(e));
-  const lists = await Promise.all([
-    runGit(['config', '--local', '--list', '-z'], { cwd, ...opts }),
-    runGit(['config', '--worktree', '--list', '-z'], { cwd, ...opts }).catch(noWorktree),
-  ]);
+  // Значение, которое git не может разобрать (например, extensions.worktreeConfig = abc), он отвергает сам, при любой команде:
+  // вместо сырого «fatal: bad boolean config value» сообщаем о небезопасной настройке, имя ключа — из сообщения git.
+  const listed = await runGit(['config', '--local', '--list', '-z'], { cwd, ...opts }).catch((e) => {
+    const bad = e instanceof GitError ? /bad (?:boolean|numeric) config value '[^']*' for '([^']+)'/i.exec(e.message) : null;
+    throw bad ? new GitConfigError([bad[1].toLowerCase()]) : e;
+  });
+  const records = configRecords(listed);
+  // Отдельный config.worktree git применяет только при extensions.worktreeConfig. Значение разбираем так же, как git
+  // (parseGitBool: при повторах действует последний ключ), а не «true или нет»: иначе «2» git посчитает включённым, а мы
+  // пропустим опасные настройки. Отдельный процесс git для этого не нужен — запись уже есть в списке. Значение, которое
+  // git не понимает, считаем небезопасным: что именно применит git, неизвестно. Без расширения читать --worktree нечего,
+  // а у репозитория с несколькими рабочими копиями git даже отказывается его читать. Ошибки чтения пробрасываем:
+  // настоящую проблему с конфигом прятать нельзя.
+  const ext = records.filter((r) => r.key === 'extensions.worktreeconfig').at(-1);
+  const enabled = ext ? parseGitBool(ext.value, ext.bare) : false;
+  if (enabled === null) throw new GitConfigError(['extensions.worktreeconfig']);
+  if (enabled) records.push(...configRecords(await runGit(['config', '--worktree', '--list', '-z'], { cwd, ...opts })));
   const bad = [];
-  for (const rec of lists.join('\0').split('\0')) {
-    if (!rec) continue;
-    const cut = rec.indexOf('\n');
-    const key = (cut < 0 ? rec : rec.slice(0, cut)).toLowerCase();
-    const value = cut < 0 ? '' : rec.slice(cut + 1);
+  for (const { key, value } of records) {
     if (DENIED_CONFIG(key, value) || (/^http(\..+)?\.sslverify$/.test(key) && isFalse(value))) bad.push(key);
   }
   if (bad.length) throw new GitConfigError([...new Set(bad)]);

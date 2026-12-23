@@ -95,7 +95,22 @@ export const repoFolder = (url) => showRemote(url).split('/').filter(Boolean).po
  */
 export const authConfig = (host, token) => [[`http.${host.web}/.extraheader`, `Authorization: Basic ${Buffer.from(`${host.user}:${token}`).toString('base64')}`]];
 
-/** Ошибка обращения к сервису: code — 'auth' (токен не подошёл), 'http' или 'network'. */
+/**
+ * Класс ошибки по ответу сервиса: 'rate' (лимит запросов: 429, либо 403 с исчерпанным лимитом или Retry-After),
+ * 'forbidden' (токену не хватает прав; при чтении профиля это тоже «токен не подошёл»), 'notfound' (404),
+ * 'server' (5xx), иначе 'http' — обычная ошибка с пояснением сервиса (например, «имя занято»).
+ */
+function errorCode(res, detail = '') {
+  const header = (name) => res.headers?.get?.(name) ?? null;
+  if (res.status === 429) return 'rate';
+  // вторичный лимит GitHub иногда приходит без заголовков лимита, только с пояснением в теле; ищем его конкретные фразы,
+  // а не любое «rate limit»: слова могут оказаться в тексте о правах токена
+  if (res.status === 403) return header('x-ratelimit-remaining') === '0' || header('retry-after') != null || /secondary rate limit|api rate limit exceeded|abuse detection/i.test(detail) ? 'rate' : 'forbidden';
+  if (res.status === 404) return 'notfound';
+  return res.status >= 500 ? 'server' : 'http';
+}
+
+/** Ошибка обращения к сервису: code — 'auth' (токен не подошёл), 'network', 'rate', 'forbidden', 'notfound', 'server', 'disabled' (issues выключены), 'nowrite' (нет прав на создание issue), 'nocomment' (нет прав на комментарий), 'nostate' (нет прав закрыть или открыть issue), 'locked' (обсуждение заблокировано), 'archived' (репозиторий только для чтения), 'sso' (токен не авторизован для организации через SSO/SAML) или 'http'. */
 export class HostError extends Error {
   constructor(code, message, status = null) {
     super(message);
@@ -132,10 +147,16 @@ export async function api(host, token, path, { fetchImpl = fetch, method = null,
   if (res.status === 401) throw new HostError('auth', `${host.label}: HTTP 401`, 401);
   if (!res.ok) {
     const detail = errorDetail(await res.json().catch(() => null));
-    // 403 при чтении профиля — тоже «токен не подошёл»; при остальном — не хватает прав
-    throw new HostError(res.status === 403 ? 'forbidden' : 'http', `${host.label}: ${detail || `HTTP ${res.status}`}`, res.status);
+    throw new HostError(errorCode(res, detail), `${host.label}: ${detail || `HTTP ${res.status}`}`, res.status);
   }
-  return { data: res.status === 204 ? null : await res.json(), headers: res.headers };
+  if (res.status === 204) return { data: null, headers: res.headers };
+  // Сервис уже ответил успехом, но тело не дочитано: запись могла выполниться. Это не «ошибка запроса», а неопределённый
+  // исход — обрыв и таймаут чтения дают 'network', повреждённый JSON — 'server'; вызывающий решает, можно ли повторять.
+  try {
+    return { data: await res.json(), headers: res.headers };
+  } catch (e) {
+    throw new HostError(e instanceof SyntaxError ? 'server' : 'network', `${host.label}: ${e.message}`, res.status);
+  }
 }
 
 const isoDate = (v) => {

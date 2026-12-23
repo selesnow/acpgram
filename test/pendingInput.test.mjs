@@ -26,6 +26,9 @@ const EXPECTED_KINDS = [
   'gitCommitMessage',
   'gitStashMessage',
   'gitTagName',
+  'gitIssueTitle',
+  'gitIssueBody',
+  'gitIssueComment',
   'gitTagMessage',
   'gitRemoteName',
   'gitRemoteUrl',
@@ -50,8 +53,8 @@ const EXPECTED_KINDS = [
   'templateRun',
 ];
 
-test('pendingInput: в таблице ровно 31 вид ожидания', () => {
-  assert.equal(PENDING_INPUT_KINDS.length, 31);
+test('pendingInput: в таблице ровно 34 вида ожидания', () => {
+  assert.equal(PENDING_INPUT_KINDS.length, 34);
   assert.deepEqual([...PENDING_INPUT_KINDS].sort(), [...EXPECTED_KINDS].sort());
   for (const kind of PENDING_INPUT_KINDS) assert.equal(isPendingKind(kind), true, kind);
   assert.equal(isPendingKind('unknown'), false);

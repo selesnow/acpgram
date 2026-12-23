@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -229,4 +229,115 @@ test('после неудачного клона удаляется только
   assert.ok(existsSync(outside));
   U.cleanFailedClone({ userId: 7301 }, target, base);
   assert.equal(existsSync(target), false);
+});
+
+// репозиторий с одной коммит-историей и второй рабочей копией (git worktree)
+async function repoWithWorktree(name) {
+  const repo = join(home, name);
+  mkdirSync(repo);
+  await git(repo, 'init', '-q');
+  writeFileSync(join(repo, 'a.txt'), 'a\n');
+  await git(repo, 'add', 'a.txt');
+  await git(repo, 'commit', '-qm', 'init');
+  await git(repo, 'worktree', 'add', '-q', join(home, `${name}-second`), '-b', 'second');
+  return repo;
+}
+
+test('assertPlainConfig: несколько рабочих копий без extensions.worktreeConfig — проверка проходит, опасные настройки отклоняются', needGit, async () => {
+  const repo = await repoWithWorktree('multi-wt-repo');
+  await G.assertPlainConfig(repo, { env }); // раньше падало: «--worktree cannot be used with multiple working trees»
+  await G.assertPlainConfig(join(home, 'multi-wt-repo-second'), { env });
+  await git(repo, 'config', '--local', 'core.sshCommand', 'secret-command');
+  await assert.rejects(
+    () => G.assertPlainConfig(repo, { env }),
+    (e) => e instanceof G.GitConfigError && e.keys.includes('core.sshcommand') && !e.message.includes('secret-command'),
+  );
+});
+
+test('assertPlainConfig: несколько рабочих копий с extensions.worktreeConfig — config.worktree по-прежнему проверяется', needGit, async () => {
+  const repo = await repoWithWorktree('multi-wt-ext-repo');
+  await git(repo, 'config', '--local', 'extensions.worktreeConfig', 'true');
+  await git(repo, 'config', '--worktree', 'core.sshCommand', 'secret-worktree-command');
+  await assert.rejects(
+    () => G.assertPlainConfig(repo, { env }),
+    (e) => e instanceof G.GitConfigError && e.keys.includes('core.sshcommand'),
+  );
+  await git(repo, 'config', '--worktree', '--unset', 'core.sshCommand');
+  await G.assertPlainConfig(repo, { env });
+});
+
+test('assertPlainConfig: расширение включено ключом без значения — config.worktree тоже проверяется', needGit, async () => {
+  const repo = await repoWithWorktree('multi-wt-bare-repo');
+  const gitDir = (await git(repo, 'rev-parse', '--git-dir')).trim();
+  const configPath = join(repo, gitDir, 'config');
+  writeFileSync(configPath, `${readFileSync(configPath, 'utf8')}[extensions]\n\tworktreeConfig\n`);
+  await git(repo, 'config', '--worktree', 'core.sshCommand', 'secret-worktree-command');
+  await assert.rejects(() => G.assertPlainConfig(repo, { env }), (e) => e instanceof G.GitConfigError && e.keys.includes('core.sshcommand'));
+});
+
+test('assertPlainConfig: ошибка чтения config.worktree не скрывается', needGit, async () => {
+  const repo = await repoWithWorktree('multi-wt-broken-repo');
+  await git(repo, 'config', '--local', 'extensions.worktreeConfig', 'true');
+  const gitDir = (await git(repo, 'rev-parse', '--git-dir')).trim();
+  writeFileSync(join(repo, gitDir, 'config.worktree'), '[[[ not a config\n');
+  await assert.rejects(() => G.assertPlainConfig(repo, { env }), (e) => e instanceof G.GitError && !(e instanceof G.GitConfigError));
+});
+
+test('assertPlainConfig: не репозиторий — ошибка git, а не тихий успех', needGit, async () => {
+  const notRepo = join(home, 'not-a-repo');
+  mkdirSync(notRepo);
+  await assert.rejects(() => G.assertPlainConfig(notRepo, { env }), (e) => e instanceof G.GitError);
+});
+
+// git разбирает extensions.worktreeConfig как bool: любое ненулевое число (2, -1) означает «включено»
+for (const value of ['2', '-1', 'yes', 'on']) {
+  test(`assertPlainConfig: extensions.worktreeConfig = ${value} — config.worktree тоже проверяется`, needGit, async () => {
+    const repo = await repoWithWorktree(`multi-wt-bool-${value.replace('-', 'm')}-repo`);
+    await git(repo, 'config', '--local', 'extensions.worktreeConfig', 'true');
+    await git(repo, 'config', '--worktree', 'core.sshCommand', 'secret-worktree-command');
+    await git(repo, 'config', '--local', 'extensions.worktreeConfig', value);
+    await assert.rejects(
+      () => G.assertPlainConfig(repo, { env }),
+      (e) => e instanceof G.GitConfigError && e.keys.includes('core.sshcommand') && !e.message.includes('secret-worktree-command'),
+    );
+  });
+}
+
+test('assertPlainConfig: extensions.worktreeConfig = 0 — config.worktree не читается', needGit, async () => {
+  const repo = await repoWithWorktree('multi-wt-off-repo');
+  await git(repo, 'config', '--local', 'extensions.worktreeConfig', 'false');
+  await G.assertPlainConfig(repo, { env });
+});
+
+test('parseGitBool: разбор значений как у git', () => {
+  for (const v of ['true', 'TRUE', 'yes', 'on', '1', '2', '-1', '+3', '0x10', '010', '1k']) assert.equal(G.parseGitBool(v), true, v);
+  for (const v of ['false', 'No', 'off', '0', '', '  ', '-0', '0x0', '00', '0k']) assert.equal(G.parseGitBool(v), false, v);
+  assert.equal(G.parseGitBool('', true), true, 'ключ без значения — истина');
+  for (const v of ['abc', '1.5', '08', '0x', 'tru']) assert.equal(G.parseGitBool(v), null, v);
+});
+
+test('assertPlainConfig: без расширения worktreeConfig — один процесс git, с расширением — два (#26)', needGit, async () => {
+  // wrap.env вызывается на каждый запуск git: так считаем процессы, не меняя команду
+  const counting = () => {
+    const counter = { n: 0 };
+    return { counter, wrap: { command: G.gitCommand(), args: [], env: (e) => { counter.n += 1; return e; } } };
+  };
+  const plain = await repoWithWorktree('multi-wt-count-repo');
+  const one = counting();
+  await G.assertPlainConfig(plain, { env, wrap: one.wrap });
+  assert.equal(one.counter.n, 1);
+  await git(plain, 'config', '--local', 'extensions.worktreeConfig', 'true');
+  await git(plain, 'config', '--worktree', 'sparse.expectFilesOutsideOfPatterns', 'true'); // чтобы config.worktree существовал
+  const two = counting();
+  await G.assertPlainConfig(plain, { env, wrap: two.wrap });
+  assert.equal(two.counter.n, 2);
+});
+
+test('assertPlainConfig: значение extensions.worktreeConfig, которое git не понимает, — небезопасный конфиг, а не сырая ошибка git (#26)', needGit, async () => {
+  const repo = await repoWithWorktree('multi-wt-invalid-repo');
+  await git(repo, 'config', '--local', 'extensions.worktreeConfig', 'abc');
+  await assert.rejects(
+    () => G.assertPlainConfig(repo, { env }),
+    (e) => e instanceof G.GitConfigError && e.keys.includes('extensions.worktreeconfig'),
+  );
 });

@@ -1,5 +1,6 @@
 import { db, log, say } from './ctx.mjs';
 import { findHost } from './gitAccess.mjs';
+import { hostErrorText } from './gitCtx.mjs';
 import { deviceLogin, DeviceError, startDeviceLogin, waitDeviceLogin } from './gitDevice.mjs';
 import { fetchProfile, HostError, missingScopes } from './gitHosts.mjs';
 import { errText, t } from './i18n.mjs';
@@ -66,7 +67,9 @@ async function startCodeLogin(st, host, cfg, lang, edit, view) {
       if (e instanceof DeviceError && e.code === 'cancelled') return null;
       log('git: вход по коду:', e.code ?? '', e.message, '| пользователь', st.userId);
       const key = e instanceof DeviceError && e.code === 'expired' ? 'git.dv.expired' : e instanceof DeviceError && e.code === 'denied' ? 'git.dv.denied' : 'git.dv.fail';
-      return edit({ text: th(key, lang, { msg: errText(e, lang) }) });
+      // ошибка сервиса (например, сбой запроса профиля после входа) — локализованный текст без технических деталей
+      const known = key === 'git.dv.fail' && e instanceof HostError ? hostErrorText(e, lang, host) : null;
+      return edit({ text: known ?? th(key, lang, { msg: errText(e, lang) }) });
     });
 }
 
@@ -128,7 +131,10 @@ export async function onTokenInput(st, text, h) {
     profile = await fetchProfile(host, token);
   } catch (e) {
     log('git: проверка токена:', e.message, '| пользователь', st.userId);
-    const textFail = e instanceof HostError && ['auth', 'forbidden'].includes(e.code) ? t('git.tokenBad', lang) : t('git.tokenFail', lang, { msg: e.message });
+    const known = hostErrorText(e, lang, host);
+    const textFail = e instanceof HostError && ['auth', 'forbidden'].includes(e.code) ? t('git.tokenBad', lang)
+      : known ? `${known}
+${t('git.tokenResend', lang)}` : t('git.tokenFail', lang, { msg: e.message });
     return (await say(st.to, textFail, { reply_markup: cancelRow('gt', lang) }), true); // ожидание остаётся: можно прислать ещё раз
   }
   clearPendingInput(st);

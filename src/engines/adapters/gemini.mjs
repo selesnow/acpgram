@@ -27,6 +27,15 @@ function geminiHomeEnv(who) {
 /** Служебная строка Gemini «[MODE_UPDATE] <режим>» приходит как текст ответа — убираем её из начала. */
 const stripGeminiModeUpdate = (s) => s.replace(/^\s*\[MODE_UPDATE\]\s*(?:default|autoEdit|auto_edit|yolo|plan)/, '');
 
+/**
+ * Gemini CLI 0.72+ в недоверенной папке запрещает привилегированные режимы (`autoEdit`, `yolo`) и отвечает
+ * через ACP ошибкой -32603 Internal error. Бот сам выдаёт эти режимы на «Полном» уровне и администратору,
+ * поэтому для таких сессий доверяем текущую рабочую папку через штатную переменную Gemini CLI.
+ */
+function workspaceTrustEnv(who) {
+  return who && (who.admin || who.level === 'full') ? { GEMINI_CLI_TRUST_WORKSPACE: 'true' } : {};
+}
+
 export default defineEngine({
   id: 'gemini',
   label: 'Gemini CLI',
@@ -68,8 +77,9 @@ export default defineEngine({
     wipe: (who) => (who?.envHome ? removeHomeDir(who, '.gemini') : removePersonalDir(who?.userId, 'gemini-home')),
   },
   configDirs: ['.gemini'],
-  // Изолированная среда приложения: даже при общем входе Gemini пишет только в свой HOME
-  processEnv: (who) => (who?.envHome ? geminiIsolatedEnv(who) : {}),
+  // Изолированная среда приложения: даже при общем входе Gemini пишет только в свой HOME; на «Полном» и у
+  // администратора дополнительно доверяем рабочую папку, иначе yolo/autoEdit падают в недоверенном каталоге
+  processEnv: (who) => ({ ...(who?.envHome ? geminiIsolatedEnv(who) : {}), ...workspaceTrustEnv(who) }),
   setup: { keys: [{ name: 'GEMINI_API_KEY' }] },
   modes: { read: 'plan', normal: 'default', full: 'yolo' },
   modeRank: ['plan', 'default', 'autoEdit', 'yolo'],

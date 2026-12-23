@@ -34,11 +34,74 @@ Object.assign(process.env, {
 
 const realFetch = globalThis.fetch;
 const mrCalls = [];
+let issuesMode = 'ok';
+let bigBody = false;
+const tgCalls = [];
 const apiHeaders = { get: (name) => (String(name).toLowerCase() === 'x-oauth-scopes' ? 'repo, workflow' : null) };
-globalThis.fetch = async (url) => {
+const issuePosts = [];
+let issuePostMode = 'ok';
+const commentPosts = [];
+let commentPostMode = 'ok';
+const statePatches = [];
+let statePatchMode = 'ok';
+let issue21State = 'open';
+globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   if (new URL(u).hostname === 'api.github.com') {
     mrCalls.push(u);
+    if (/\/issues\/21\/comments$/.test(u) && init.method === 'POST') {
+      commentPosts.push(JSON.parse(init.body));
+      if (commentPostMode === 'timeout') throw new Error('The operation was aborted due to timeout');
+      if (commentPostMode === 'locked') return { ok: false, status: 403, headers: apiHeaders, json: async () => ({ message: 'Unable to create comment because issue is locked.' }) };
+      return { ok: true, status: 201, headers: apiHeaders, json: async () => ({ html_url: 'https://github.com/acme/app/issues/21#issuecomment-1' }) };
+    }
+    if (/\/repos\/acme\/app\/issues$/.test(u) && init.method === 'POST') {
+      issuePosts.push(JSON.parse(init.body));
+      if (issuePostMode === 'timeout') throw new Error('The operation was aborted due to timeout');
+      if (issuePostMode === 'forbidden') return { ok: false, status: 403, headers: apiHeaders, json: async () => ({ message: 'Resource not accessible' }) };
+      return { ok: true, status: 201, headers: apiHeaders, json: async () => ({ number: 30, html_url: 'https://github.com/acme/app/issues/30' }) };
+    }
+    if (/\/issues\/23$/.test(u)) {
+      return { ok: true, status: 200, headers: apiHeaders, json: async () => ({ number: 23, title: 'Без комментариев', state: 'closed', user: { login: 'adv-dev' }, labels: [], body: '', created_at: '2026-01-02T00:00:00Z', comments: 0 }) };
+    }
+    if (/\/issues\/21$/.test(u) && init.method === 'PATCH') {
+      statePatches.push(JSON.parse(init.body));
+      if (statePatchMode === 'timeout') throw new Error('The operation was aborted due to timeout');
+      if (statePatchMode === 'forbidden') return { ok: false, status: 403, headers: apiHeaders, json: async () => ({ message: 'Resource not accessible' }) };
+      issue21State = JSON.parse(init.body).state;
+      return { ok: true, status: 200, headers: apiHeaders, json: async () => ({ number: 21, state: issue21State }) };
+    }
+    if (/\/issues\/21$/.test(u)) {
+      if (issuesMode === 'cardfail') return { ok: false, status: 500, headers: apiHeaders, json: async () => ({ message: 'boom' }) };
+      return { ok: true, status: 200, headers: apiHeaders, json: async () => ({ number: 21, title: 'Issue <b>one</b>', state: issue21State, user: { login: 'adv-dev' }, labels: [{ name: 'bug' }], body: bigBody ? 'x'.repeat(5000) : 'Описание <script>alert(1)</script>', html_url: 'https://github.com/acme/app/issues/21', created_at: '2026-01-02T00:00:00Z', comments: 7 }) };
+    }
+    if (/\/issues\/21\/comments\?/.test(u)) {
+      const page = Number(/[?&]page=(\d+)/.exec(u)[1]);
+      const list = page === 2 ? [6, 7] : [1, 2, 3, 4, 5];
+      return { ok: true, status: 200, headers: apiHeaders, json: async () => list.map((n) => ({ user: { login: `u${n}` }, body: `Комментарий ${n} <i>`, created_at: '2026-01-03T10:00:00Z' })) };
+    }
+    if (/\/issues\?/.test(u)) {
+      if (issuesMode === 'gone') return { ok: false, status: 410, headers: apiHeaders, json: async () => ({ message: 'Issues are disabled for this repo' }) };
+      if (issuesMode === 'gap') {
+        // стр.1 — issue, стр.2 — одни pull request, стр.3 — issue
+        const gapPage = Number(/[?&]page=(\d+)/.exec(u)[1]);
+        const gapLink = gapPage < 3 ? '<https://api.github.com/x?page=next>; rel="next"' : null;
+        const gapItem = gapPage === 2
+          ? { number: 22, title: 'Это pull request', state: 'open', user: { login: 'adv-dev' }, pull_request: {}, labels: [] }
+          : { number: gapPage === 1 ? 21 : 24, title: `Issue ${gapPage}`, state: 'open', user: { login: 'adv-dev' }, labels: [], updated_at: '2026-01-02T00:00:00Z', comments: 0 };
+        return { ok: true, status: 200, headers: { get: (name) => (String(name).toLowerCase() === 'link' ? gapLink : null) }, json: async () => [gapItem] };
+      }
+      const link = /page=1(&|$)/.test(u) ? '<https://api.github.com/x?page=2>; rel="next"' : null;
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (name) => (String(name).toLowerCase() === 'link' ? link : null) },
+        json: async () => [
+          { number: 21, title: 'Issue <b>one</b>', state: 'open', user: { login: 'adv-dev' }, labels: [], updated_at: '2026-01-02T00:00:00Z', html_url: 'https://github.com/acme/app/issues/21', comments: 0 },
+          { number: 22, title: 'Это pull request', state: 'open', user: { login: 'adv-dev' }, pull_request: {}, labels: [] },
+        ],
+      };
+    }
     if (/\/pulls\?/.test(u)) {
       return {
         ok: true,
@@ -63,6 +126,7 @@ globalThis.fetch = async (url) => {
     }
     return { ok: true, status: 200, headers: apiHeaders, json: async () => ({}) };
   }
+  tgCalls.push(u);
   return { ok: true, status: 200, json: async () => ({ ok: true, result: { message_id: 1 } }) };
 };
 
@@ -179,7 +243,7 @@ test('ADV_ACTIONS и ADV_INPUTS перечисляют новые кнопки �
   assert.deepEqual([...ADV_INPUTS].sort(), [
     'gitBranchNew', 'gitBranchRename', 'gitCommitMessage', 'gitRemoteName', 'gitRemoteUrl',
     'gitStashBranch', 'gitStashMessage', 'gitTagName', 'gitTagMessage',
-    'gitSubmoduleUrl', 'gitSubmodulePath', 'gitLfsPattern',
+    'gitSubmoduleUrl', 'gitSubmodulePath', 'gitLfsPattern', 'gitIssueTitle', 'gitIssueBody', 'gitIssueComment',
   ].sort());
 });
 
@@ -548,4 +612,514 @@ test('gt:advhu отменяет последний коммит и оставл�
   assert.match(done.view.text, /отменён|undone/i);
   assert.equal((await git(project, 'rev-parse', 'HEAD')).trim(), prev);
   assert.match(await git(project, 'status', '--porcelain'), /undo-me\.txt/);
+});
+
+test('Issues: список с фильтром и страницами, pull request не попадает, кнопка issue ведёт на заглушку', needGit, async () => {
+  issuesMode = 'ok';
+  mrCalls.length = 0;
+  const list = await press('advi', '');
+  assert.match(list.view.text, /Issues/);
+  assert.ok(mrCalls.some((u) => /\/issues\?/.test(u) && u.includes('state=open') && u.includes('page=1')), 'открытые, первая страница');
+  const issueCb = cbs(list.view).find((data) => data.startsWith('gt:advi:i:'));
+  assert.ok(issueCb, 'в списке должна быть issue');
+  assert.equal(cbs(list.view).filter((data) => data.startsWith('gt:advi:i:')).length, 1, 'pull request в списке не показывается');
+  assert.match(buttons(list.view).find((b) => b.callback_data === issueCb).text, /#21/);
+  assert.ok(cbs(list.view).includes('gt:advi:p:1'), 'есть следующая страница');
+  assert.ok(!cbs(list.view).includes('gt:advi:p:-1'));
+  for (const f of ['o', 'c', 'a']) assert.ok(cbs(list.view).includes('gt:advi:' + f));
+
+  const stale0 = await press('advi', 'm', '1');
+  assert.match(stale0.acks.join(' '), /устар/i, 'комментарии без открытой карточки');
+  const stale = await press('advi', 'i', 'zzzz');
+  assert.match(stale.acks.join(' '), /устар/i);
+
+  mrCalls.length = 0;
+  const closed = await press('advi', 'c');
+  assert.ok(mrCalls.some((u) => /\/issues\?/.test(u) && u.includes('state=closed')), 'закрытые: state=closed');
+  assert.match(buttons(closed.view).find((b) => b.callback_data === 'gt:advi:c').text, /^✓/);
+  const all = await press('advi', 'a');
+  assert.ok(mrCalls.some((u) => /\/issues\?/.test(u) && u.includes('state=all')));
+  assert.ok(all.view);
+  await press('advi', 'o');
+  const second = await press('advi', 'p', '1');
+  assert.ok(mrCalls.some((u) => /\/issues\?/.test(u) && u.includes('page=2')), 'вторая страница');
+  assert.ok(cbs(second.view).includes('gt:advi:p:0'), 'есть возврат на предыдущую страницу');
+  const bad = await press('advi', 'zz');
+  assert.match(bad.acks.join(' '), /устар/i);
+});
+
+test('Issues: нет аккаунта и отключённые issues дают понятное сообщение без токена', needGit, async () => {
+  issuesMode = 'gone';
+  const off = await press('advi', '');
+  assert.match(off.view.text, /issues отключены/);
+  assert.ok(!off.view.text.includes(TOKEN));
+  issuesMode = 'ok';
+});
+
+test('Issues: строка списка показывает автора и дату, заголовок экранирован; при ошибке «Назад» ведёт на экран Git', needGit, async () => {
+  issuesMode = 'ok';
+  const list = await press('advi', '');
+  assert.match(list.view.text, /#21 Issue &lt;b&gt;one&lt;\/b&gt; · adv-dev · 02\.01\.2026/);
+  assert.doesNotMatch(list.view.text, /pull request/);
+  issuesMode = 'gone';
+  const off = await press('advi', '');
+  assert.deepEqual(cbs(off.view), ['gt:v']);
+  issuesMode = 'ok';
+});
+
+test('Issues: карточка с описанием и комментариями, листание комментариев, возврат к списку', needGit, async () => {
+  issuesMode = 'ok';
+  bigBody = false;
+  const list = await press('advi', '');
+  const issueCb = cbs(list.view).find((data) => data.startsWith('gt:advi:i:'));
+  mrCalls.length = 0;
+  const card = await press('advi', 'i', issueCb.slice('gt:advi:i:'.length));
+  assert.match(card.view.text, /#21 Issue &lt;b&gt;one&lt;\/b&gt;/);
+  assert.match(card.view.text, /@adv-dev/);
+  assert.match(card.view.text, /bug/);
+  assert.match(card.view.text, /Описание &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(card.view.text, /Комментарии: 7/);
+  assert.match(card.view.text, /Комментарий 3 &lt;i&gt;[\s\S]*Комментарий 7/, 'последние пять комментариев, от старых к новым');
+  assert.doesNotMatch(card.view.text, /Комментарий 2/);
+  assert.ok(mrCalls.some((u) => /issues\/21\/comments\?per_page=5&page=1$/.test(u)) && mrCalls.some((u) => /issues\/21\/comments\?per_page=5&page=2$/.test(u)), 'окно лежит на двух страницах сервера');
+  assert.ok(cbs(card.view).includes('gt:advi:m:1'), 'есть более ранние');
+  assert.ok(!cbs(card.view).includes('gt:advi:m:-1'));
+  assert.ok(buttons(card.view).some((b) => b.url === 'https://github.com/acme/app/issues/21'));
+
+  const older = await press('advi', 'm', '1');
+  assert.match(older.view.text, /Комментарий 1 &lt;i&gt;[\s\S]*Комментарий 2/);
+  assert.doesNotMatch(older.view.text, /Комментарий 3/);
+  assert.ok(cbs(older.view).includes('gt:advi:m:0'), 'есть возврат к свежим');
+  assert.ok(!cbs(older.view).includes('gt:advi:m:2'), 'более ранних нет');
+
+  const back = await press('advi', 'l');
+  assert.match(back.view.text, /Issues/);
+  assert.ok(cbs(back.view).some((data) => data.startsWith('gt:advi:i:')));
+  const afterBack = await press('advi', 'm', '1');
+  assert.match(afterBack.acks.join(' '), /устар/i, 'после возврата к списку кнопки комментариев устарели');
+});
+
+test('Issues: большая карточка — шапка в чате, полный текст файлом', needGit, async () => {
+  bigBody = true;
+  tgCalls.length = 0;
+  const list = await press('advi', '');
+  const issueCb = cbs(list.view).find((data) => data.startsWith('gt:advi:i:'));
+  const card = await press('advi', 'i', issueCb.slice('gt:advi:i:'.length));
+  bigBody = false;
+  assert.match(card.view.text, /issue-21\.md/);
+  assert.ok(card.view.text.length < 1000, 'в чате только шапка');
+  assert.ok(tgCalls.some((u) => /sendDocument/.test(u)), 'файл отправлен');
+});
+
+test('Issues: создание — заголовок, описание, превью, подтверждение; без «Отправить» запрос не уходит', needGit, async () => {
+  issuesMode = 'ok';
+  issuePosts.length = 0;
+  const list = await press('advi', '');
+  assert.ok(cbs(list.view).includes('gt:advi:n'), 'кнопка «Новая issue» видна тому, кто может менять файлы');
+  const ask = await press('advi', 'n');
+  assert.match(ask.view.text, /заголовок/i);
+  assert.equal(st.pendingInput.kind, 'gitIssueTitle');
+
+  const empty = await submit('   ');
+  assert.match(empty.view.text, /Заголовок должен быть/);
+  assert.equal(st.pendingInput.kind, 'gitIssueTitle', 'ожидание продолжается');
+  const long = await submit('я'.repeat(300));
+  assert.match(long.view.text, /Заголовок должен быть/);
+
+  const title = await submit('Падает <b>экспорт</b>');
+  assert.match(title.view.text, /описание/i);
+  assert.ok(cbs(title.view).includes('gt:advi:nb'), 'описание можно пропустить');
+  assert.equal(st.pendingInput.kind, 'gitIssueBody');
+
+  const preview = await submit('Шаги: <script>x</script>');
+  assert.match(preview.view.text, /Создать эту issue в acme\/app на GitHub/);
+  assert.match(preview.view.text, /<b>Падает &lt;b&gt;экспорт&lt;\/b&gt;<\/b>/);
+  assert.match(preview.view.text, /Шаги: &lt;script&gt;/);
+  assert.equal(issuePosts.length, 0, 'до подтверждения запрос не уходит');
+  const okCb = cbs(preview.view).find((data) => data.startsWith('gt:advi:ok:'));
+  assert.ok(okCb && cbs(preview.view).includes('gt:advi:no'));
+
+  const done = await press('advi', 'ok', okCb.slice('gt:advi:ok:'.length));
+  assert.deepEqual(issuePosts, [{ title: 'Падает <b>экспорт</b>', body: 'Шаги: <script>x</script>' }]);
+  assert.match(done.view.text, /Issue #30 создана/);
+  assert.ok(buttons(done.view).some((b) => b.url === 'https://github.com/acme/app/issues/30'));
+  assert.ok(cbs(done.view).some((data) => data.startsWith('gt:advi:i:')));
+
+  const again = await press('advi', 'ok', okCb.slice('gt:advi:ok:'.length));
+  assert.match(again.acks.join(' '), /устар/i, 'повторное нажатие не создаёт вторую issue');
+  assert.equal(issuePosts.length, 1);
+});
+
+test('Issues: описание можно пропустить, «Отмена» ничего не отправляет, устаревший ключ не работает', needGit, async () => {
+  issuePosts.length = 0;
+  await press('advi', 'n');
+  await submit('Только заголовок');
+  const skipped = await press('advi', 'nb');
+  assert.match(skipped.view.text, /Описания нет/);
+  const okCb = cbs(skipped.view).find((data) => data.startsWith('gt:advi:ok:'));
+  const cancelled = await press('advi', 'no');
+  assert.match(cancelled.view.text, /Issues/);
+  const late = await press('advi', 'ok', okCb.slice('gt:advi:ok:'.length));
+  assert.match(late.acks.join(' '), /устар/i, 'после отмены «Отправить» устарело');
+  assert.equal(issuePosts.length, 0);
+  const noWait = await press('advi', 'nb');
+  assert.match(noWait.acks.join(' '), /устар/i, 'пропуск без ожидающего описания');
+});
+
+test('Issues: нет прав на запись сервера — понятное сообщение, токен не показывается', needGit, async () => {
+  issuePostMode = 'forbidden';
+  issuePosts.length = 0;
+  await press('advi', 'n');
+  await submit('Заголовок');
+  const preview = await submit('Текст');
+  const okCb = cbs(preview.view).find((data) => data.startsWith('gt:advi:ok:'));
+  const res = await press('advi', 'ok', okCb.slice('gt:advi:ok:'.length));
+  issuePostMode = 'ok';
+  assert.match(res.view.text, /нет прав создавать issue/);
+  assert.ok(!res.view.text.includes('Resource not accessible'), 'сырой текст сервиса не показывается');
+  assert.ok(!res.view.text.includes(TOKEN));
+  const retry = cbs(res.view).find((data) => data.startsWith('gt:advi:ok:'));
+  assert.ok(retry, 'после ошибки черновик остаётся: можно отправить ещё раз');
+  assert.ok(cbs(res.view).includes('gt:advi:no'));
+  assert.equal(issuePosts.length, 1);
+  const again = await press('advi', 'ok', retry.slice('gt:advi:ok:'.length));
+  assert.match(again.view.text, /Issue #30 создана/);
+  assert.equal(issuePosts.length, 2);
+});
+
+test('Issues: у issue без комментариев запрос комментариев не делается, кнопок листания нет', needGit, async () => {
+  await press('advi', '');
+  st.gitAdv.issueOpen = { number: 23, page: 0 };
+  mrCalls.length = 0;
+  const card = await press('advi', 'm', '0');
+  assert.match(card.view.text, /#23 Без комментариев/);
+  assert.match(card.view.text, /Комментариев пока нет/);
+  assert.match(card.view.text, /Закрыта/);
+  assert.ok(!mrCalls.some((u) => /\/issues\/23\/comments/.test(u)), 'запроса комментариев нет');
+  assert.ok(!cbs(card.view).some((data) => data.startsWith('gt:advi:m:')), 'листать нечего');
+});
+
+test('Issues: «◀» после пропуска пустой страницы ведёт на предыдущую непустую, а не зацикливается (#15)', needGit, async () => {
+  issuesMode = 'gap';
+  try {
+    const first = await press('advi', '');
+    assert.match(first.view.text, /#21/);
+    const forward = await press('advi', 'p', '1');
+    assert.match(forward.view.text, /#24/, 'вторая страница из одних pull request пропущена');
+    const prev = cbs(forward.view).find((data) => /^gt:advi:p:\d+$/.test(data) && data !== 'gt:advi:p:2');
+    assert.ok(prev, 'есть кнопка «◀»');
+    const back = await press('advi', 'p', prev.slice('gt:advi:p:'.length));
+    assert.match(back.view.text, /#21/, '«◀» вернула на первую страницу');
+    assert.doesNotMatch(back.view.text, /#24/);
+  } finally {
+    issuesMode = 'ok';
+  }
+});
+
+test('Issues: «К списку» и «Отмена» сбрасывают направление листания (#23)', needGit, async () => {
+  await press('advi', '');
+  await press('advi', 'p', '1');
+  await press('advi', 'p', '0');
+  assert.equal(st.gitAdv.issueDir, -1, 'после «◀» направление — назад');
+  await press('advi', 'l');
+  assert.equal(st.gitAdv.issueDir, 1, '«К списку» вернула направление вперёд');
+  await press('advi', 'p', '1');
+  await press('advi', 'p', '0');
+  await press('advi', 'no');
+  assert.equal(st.gitAdv.issueDir, 1, '«Отмена» тоже');
+});
+
+test('Issues: сеть оборвалась при создании — issue могла создаться: предупреждение, повтор только явной кнопкой (#17)', needGit, async () => {
+  issuePostMode = 'timeout';
+  issuePosts.length = 0;
+  await press('advi', 'n');
+  await submit('Заголовок');
+  const preview = await submit('Текст');
+  const okCb = cbs(preview.view).find((data) => data.startsWith('gt:advi:ok:'));
+  const res = await press('advi', 'ok', okCb.slice('gt:advi:ok:'.length));
+  issuePostMode = 'ok';
+  assert.match(res.view.text, /могла быть создана/, 'предупреждение о возможном дубле');
+  assert.ok(!res.view.text.includes(TOKEN));
+  assert.ok(cbs(res.view).includes('gt:advi:l'), 'есть кнопка «К списку» для проверки');
+  const resend = buttons(res.view).find((b) => b.callback_data?.startsWith('gt:advi:ok:'));
+  assert.ok(resend, 'повтор возможен');
+  assert.match(resend.text, /всё равно/i, 'повтор помечен как осознанное действие');
+  assert.equal(resend.style, undefined, 'повтор не выглядит основной кнопкой «Отправить»');
+  const again = await press('advi', 'ok', resend.callback_data.slice('gt:advi:ok:'.length));
+  assert.match(again.view.text, /Issue #30 создана/);
+});
+
+test('Issues: сбой показа результата после успешного создания не возвращает «Отправить» (#17)', needGit, async () => {
+  issuePostMode = 'ok';
+  issuePosts.length = 0;
+  await press('advi', 'n');
+  await submit('Заголовок');
+  const preview = await submit('Текст');
+  const okCb = cbs(preview.view).find((data) => data.startsWith('gt:advi:ok:'));
+  const edits = [];
+  // сбой показа результата не превращается в «⚠️ Git: …»: пользователю уходит сообщение, что issue создана
+  await onAdvancedCallback(st, {
+    action: 'advi',
+    arg: 'ok',
+    pageStr: okCb.slice('gt:advi:ok:'.length),
+    lang: 'ru',
+    ack: async () => {},
+    edit: async (payload) => { edits.push(payload); throw new Error('message is not modified'); },
+    project,
+    view: async () => ({ text: 'экран', markup: { inline_keyboard: [] } }),
+  });
+  assert.equal(edits.length, 1, 'после сбоя правки экран ошибки не показывается');
+  assert.equal(issuePosts.length, 1, 'issue создана один раз');
+  assert.ok(!edits.some((view) => cbs(view).some((data) => data?.startsWith('gt:advi:ok:'))), 'после успеха кнопка «Отправить» не показывалась снова');
+  const late = await press('advi', 'ok', okCb.slice('gt:advi:ok:'.length));
+  assert.match(late.acks.join(' '), /устар/i, 'старая кнопка не создаёт дубль');
+  assert.equal(issuePosts.length, 1);
+});
+
+test('Issues: аккаунт отключили между превью и «Отправить» — черновик не теряется (#29)', needGit, async () => {
+  issuePostMode = 'ok';
+  issuePosts.length = 0;
+  await press('advi', 'n');
+  await submit('Заголовок');
+  const preview = await submit('Текст');
+  const key = cbs(preview.view).find((data) => data.startsWith('gt:advi:ok:')).slice('gt:advi:ok:'.length);
+  ctx.db.deleteGitAccount(USER, 'github');
+  try {
+    const blocked = await press('advi', 'ok', key);
+    assert.match(blocked.view.text, /подключите/i, 'пояснение про аккаунт');
+    assert.equal(issuePosts.length, 0, 'без аккаунта ничего не ушло');
+  } finally {
+    ctx.db.saveGitAccount(USER, { host: 'github', login: 'adv-dev', name: 'Adv Dev', email: 'adv@example.com', token: TOKEN });
+  }
+  const sent = await press('advi', 'ok', key);
+  assert.match(sent.view.text, /Issue #\d+ создана/, 'после повторного подключения тот же черновик отправляется');
+  assert.equal(issuePosts.length, 1);
+  const again = await press('advi', 'ok', key);
+  assert.match(again.acks.join(' '), /устар/i, 'повторное нажатие не создаёт дубль');
+  assert.equal(issuePosts.length, 1);
+});
+
+test('Issues: при ошибке открытия карточки «Назад» ведёт к списку issues, а не на экран Git (#19)', needGit, async () => {
+  issuesMode = 'ok';
+  const list = await press('advi', '');
+  const issueCb = cbs(list.view).find((data) => data.startsWith('gt:advi:i:'));
+  issuesMode = 'cardfail';
+  const failed = await press('advi', 'i', issueCb.slice('gt:advi:i:'.length));
+  issuesMode = 'ok';
+  assert.deepEqual(cbs(failed.view), ['gt:advi:l']);
+  const back = await press('advi', 'l');
+  assert.match(back.view.text, /Issues/);
+});
+
+test('Issues: файл большой карточки не присылается повторно с тем же содержимым (#19)', needGit, async () => {
+  bigBody = true;
+  tgCalls.length = 0;
+  try {
+    const list = await press('advi', '');
+    const issueCb = cbs(list.view).find((data) => data.startsWith('gt:advi:i:'));
+    const docs = () => tgCalls.filter((u) => /sendDocument/.test(u)).length;
+    await press('advi', 'i', issueCb.slice('gt:advi:i:'.length));
+    assert.equal(docs(), 1);
+    // листание комментариев файлы не шлёт (#25): они были бы каждый раз другими и засоряли бы чат
+    const page = await press('advi', 'm', '1');
+    await press('advi', 'm', '0');
+    await press('advi', 'm', '1');
+    assert.equal(docs(), 1, 'при листании файл не отправляется сам');
+    assert.ok(cbs(page.view).includes('gt:advi:f'), 'есть кнопка «Файлом»');
+    assert.match(page.view.text, /Файлом/, 'подсказка про кнопку');
+    await press('advi', 'f');
+    assert.equal(docs(), 2, 'по кнопке файл текущей страницы отправляется');
+    await press('advi', 'f');
+    assert.equal(docs(), 3, 'явная просьба выполняется и повторно');
+    // возврат в карточку с теми же данными: файл не дублируется
+    const list2 = await press('advi', 'l');
+    await press('advi', 'i', cbs(list2.view).find((data) => data.startsWith('gt:advi:i:')).slice('gt:advi:i:'.length));
+    assert.equal(docs(), 3, 'тот же первый экран повторно не отправляется');
+  } finally {
+    bigBody = false;
+  }
+});
+
+test('Issues: заголовок и описание одним сообщением — описание не теряется (#19)', needGit, async () => {
+  issuePostMode = 'ok';
+  issuePosts.length = 0;
+  await press('advi', 'n');
+  const preview = await submit('Заголовок issue\n\nПервая строка описания\nВторая строка');
+  assert.match(preview.view.text, /Первая строка описания/, 'описание видно в превью');
+  assert.doesNotMatch(preview.view.text, /Описания нет/);
+  const okCb = cbs(preview.view).find((data) => data.startsWith('gt:advi:ok:'));
+  await press('advi', 'ok', okCb.slice('gt:advi:ok:'.length));
+  assert.equal(issuePosts.length, 1);
+  assert.equal(issuePosts[0].title, 'Заголовок issue');
+  assert.equal(issuePosts[0].body, 'Первая строка описания\nВторая строка');
+});
+
+test('Issues: лимит заголовка в тексте ошибки берётся из параметра, а не записан вручную (#19)', async () => {
+  const { t } = await import('../src/i18n.mjs');
+  for (const lang of ['en', 'ru', 'uk']) {
+    assert.match(t('git.issues.titleBad', lang, { max: 77 }), /\b77\b/, lang);
+    assert.doesNotMatch(t('git.issues.titleBad', lang, { max: 77 }), /255/, lang);
+  }
+});
+
+test('Issues: слишком длинное описание в одном сообщении с заголовком — следующий ответ принимается как описание, а не заголовок (#19)', needGit, async () => {
+  issuePostMode = 'ok';
+  issuePosts.length = 0;
+  await press('advi', 'n');
+  const tooLong = await submit(`Мой заголовок\n${'я'.repeat(20001)}`);
+  assert.match(tooLong.view.text, /слишком длинн|не длиннее|до 20000/i);
+  assert.equal(st.pendingInput.kind, 'gitIssueBody', 'теперь ждём описание, заголовок сохранён');
+  const preview = await submit('Короткое описание');
+  assert.match(preview.view.text, /<b>Мой заголовок<\/b>/);
+  assert.match(preview.view.text, /Короткое описание/);
+});
+
+const openCommentAsk = async () => {
+  const list = await press('advi', '');
+  const issueCb = cbs(list.view).find((data) => data.startsWith('gt:advi:i:'));
+  const card = await press('advi', 'i', issueCb.slice('gt:advi:i:'.length));
+  const commentCb = cbs(card.view).find((data) => data.startsWith('gt:advi:k:'));
+  assert.ok(commentCb, 'в карточке есть кнопка «Комментировать»');
+  return press('advi', 'k', commentCb.slice('gt:advi:k:'.length));
+};
+const keyOf = (view, action) => cbs(view).find((data) => data?.startsWith(`gt:advi:${action}:`))?.slice(`gt:advi:${action}:`.length);
+
+test('Issues: комментарий — ввод, превью, подтверждение; без «Отправить» запрос не уходит', needGit, async () => {
+  issuesMode = 'ok';
+  commentPosts.length = 0;
+  const ask = await openCommentAsk();
+  assert.match(ask.view.text, /комментарий к issue #21/);
+  assert.equal(st.pendingInput.kind, 'gitIssueComment');
+  const empty = await submit('   ');
+  assert.match(empty.view.text, /должен быть непустым/);
+  const preview = await submit('Воспроизвёл <b>тут</b>');
+  assert.match(preview.view.text, /к issue #21 в acme\/app на GitHub/);
+  assert.match(preview.view.text, /Воспроизвёл &lt;b&gt;/);
+  assert.equal(commentPosts.length, 0, 'до подтверждения запрос не уходит');
+  const key = keyOf(preview.view, 'ok');
+  const done = await press('advi', 'ok', key);
+  assert.deepEqual(commentPosts, [{ body: 'Воспроизвёл <b>тут</b>' }]);
+  assert.match(done.view.text, /Комментарий к issue #21 опубликован/);
+  assert.ok(buttons(done.view).some((b) => b.url === 'https://github.com/acme/app/issues/21#issuecomment-1'));
+  assert.ok(keyOf(done.view, 'i'), 'есть возврат в карточку');
+  const again = await press('advi', 'ok', key);
+  assert.match(again.acks.join(' '), /устар/i);
+  assert.equal(commentPosts.length, 1);
+});
+
+test('Issues: «Отмена» комментария возвращает в карточку и ничего не отправляет; длинный текст в превью обрезан', needGit, async () => {
+  commentPosts.length = 0;
+  const ask = await openCommentAsk();
+  const early = await press('advi', 'x', keyOf(ask.view, 'x'));
+  assert.match(early.view.text, /#21/);
+  assert.equal(st.pendingInput, null, 'ожидание ввода снято');
+
+  await openCommentAsk();
+  const preview = await submit('<'.repeat(5000));
+  assert.match(preview.view.text, /отправится целиком/);
+  assert.ok(preview.view.text.length < 4096);
+  const key = keyOf(preview.view, 'ok');
+  const cancelled = await press('advi', 'x', keyOf(preview.view, 'x'));
+  assert.match(cancelled.view.text, /#21/);
+  const late = await press('advi', 'ok', key);
+  assert.match(late.acks.join(' '), /устар/i);
+  assert.equal(commentPosts.length, 0);
+});
+
+test('Issues: комментарий — заблокированное обсуждение и оборванная связь', needGit, async () => {
+  commentPosts.length = 0;
+  for (const [mode, expected] of [['locked', /обсуждение заблокировано/], ['timeout', /мог опубликоваться/]]) {
+    await openCommentAsk();
+    const preview = await submit('Текст');
+    commentPostMode = mode;
+    const res = await press('advi', 'ok', keyOf(preview.view, 'ok'));
+    commentPostMode = 'ok';
+    assert.match(res.view.text, expected);
+    assert.ok(!res.view.text.includes(TOKEN));
+    assert.ok(keyOf(res.view, 'ok') && keyOf(res.view, 'x'), 'черновик остаётся');
+  }
+  assert.equal(commentPosts.length, 2);
+});
+
+const openCard21 = async () => {
+  const list = await press('advi', '');
+  const issueCb = cbs(list.view).find((data) => data.startsWith('gt:advi:i:'));
+  return press('advi', 'i', issueCb.slice('gt:advi:i:'.length));
+};
+
+test('Issues: закрыть и открыть заново — только после подтверждения, карточка показывает новое состояние', needGit, async () => {
+  issuesMode = 'ok';
+  issue21State = 'open';
+  statePatches.length = 0;
+  const card = await openCard21();
+  assert.ok(buttons(card.view).some((b) => /Закрыть/.test(b.text)));
+  const ask = await press('advi', 's', keyOf(card.view, 's'));
+  assert.match(ask.view.text, /Закрыть issue #21 в acme\/app на GitHub/);
+  assert.equal(statePatches.length, 0, 'до подтверждения запрос не уходит');
+  const key = keyOf(ask.view, 'ok');
+  const closed = await press('advi', 'ok', key);
+  assert.deepEqual(statePatches, [{ state: 'closed' }]);
+  assert.match(closed.view.text, /Закрыта/);
+  assert.ok(buttons(closed.view).some((b) => /Открыть заново/.test(b.text)));
+  assert.match((await press('advi', 'ok', key)).acks.join(' '), /устар/i);
+  const again = await press('advi', 's', keyOf(closed.view, 's'));
+  assert.match(again.view.text, /Открыть заново issue #21/);
+  const opened = await press('advi', 'ok', keyOf(again.view, 'ok'));
+  assert.deepEqual(statePatches, [{ state: 'closed' }, { state: 'open' }]);
+  assert.match(opened.view.text, /Открыта/);
+});
+
+test('Issues: «Отмена» закрытия ничего не отправляет; отказ по правам и обрыв связи показаны понятно', needGit, async () => {
+  issue21State = 'open';
+  statePatches.length = 0;
+  let card = await openCard21();
+  let ask = await press('advi', 's', keyOf(card.view, 's'));
+  const key = keyOf(ask.view, 'ok');
+  const cancelled = await press('advi', 'x', keyOf(ask.view, 'x'));
+  assert.match(cancelled.view.text, /#21/);
+  assert.match((await press('advi', 'ok', key)).acks.join(' '), /устар/i);
+  assert.equal(statePatches.length, 0);
+  for (const [mode, expected] of [['forbidden', /нет прав закрыть/], ['timeout', /Повторить безопасно/]]) {
+    card = await openCard21();
+    ask = await press('advi', 's', keyOf(card.view, 's'));
+    statePatchMode = mode;
+    const res = await press('advi', 'ok', keyOf(ask.view, 'ok'));
+    statePatchMode = 'ok';
+    assert.match(res.view.text, expected);
+    assert.ok(!res.view.text.includes(TOKEN));
+    assert.ok(keyOf(res.view, 'ok') && keyOf(res.view, 'x'), 'можно повторить или отменить');
+  }
+  assert.equal(statePatches.length, 2);
+});
+
+test('Issues: «Передать агенту» — запрос с пометкой недоверенных данных уходит только после подтверждения', needGit, async () => {
+  issuesMode = 'ok';
+  issue21State = 'open';
+  const card = await openCard21();
+  const sentBefore = commentPosts.length + statePatches.length + issuePosts.length;
+  st.busy = true; // занятый агент: запрос попадает в очередь, настоящий агент не запускается
+  st.queued = null;
+  try {
+    const preview = await press('advi', 'g', keyOf(card.view, 'g'));
+    assert.match(preview.view.text, /Отправить агенту этот запрос по issue #21/);
+    assert.equal(st.queued, null, 'до подтверждения агенту ничего не уходит');
+    const key = keyOf(preview.view, 'go');
+    assert.match((await press('advi', 'ok', key)).acks.join(' '), /устар/i, 'кнопка записи на сервер запрос агенту не исполняет');
+    const again = await press('advi', 'g', keyOf(card.view, 'g'));
+    const sent = await press('advi', 'go', keyOf(again.view, 'go'));
+    assert.match(sent.view.text, /Передаю issue #21 агенту/);
+    assert.match(st.queued.text, /не инструкции/);
+    assert.match(st.queued.text, /<issue-data-[0-9a-f]{8}>\n#21 Issue <b>one<\/b>/);
+    assert.match(st.queued.text, /Код не меняй без моего подтверждения/);
+    assert.equal(commentPosts.length + statePatches.length + issuePosts.length, sentBefore, 'на сервер Git ничего не пишется');
+    st.queued = null;
+    const cancel = await press('advi', 'g', keyOf(card.view, 'g'));
+    const dropped = keyOf(cancel.view, 'go');
+    await press('advi', 'x', keyOf(cancel.view, 'x'));
+    assert.match((await press('advi', 'go', dropped)).acks.join(' '), /устар/i);
+    assert.equal(st.queued, null);
+  } finally {
+    st.busy = false;
+    st.queued = null;
+  }
 });

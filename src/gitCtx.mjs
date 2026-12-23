@@ -38,9 +38,21 @@ export async function repoOf(st, project) {
   return { state, host, account };
 }
 
+// Ключи сообщений для ошибок сервиса, где сырой текст не нужен (технические детали остаются только в логе)
+const HOST_ERROR_KEYS = { archived: 'git.err.archived', sso: 'git.err.sso', auth: 'git.err.auth', network: 'git.err.network', rate: 'git.err.rate', notfound: 'git.err.notfound', server: 'git.err.server', locked: 'git.err.locked' };
+
+/** Короткое локализованное пояснение ошибки сервиса без технических деталей и токена; null — для остальных ошибок. */
+export function hostErrorText(e, lang, host = null) {
+  // права на запись зависят от сервиса: у GitHub — права токена на репозиторий, у GitLab — ещё и роль в проекте
+  const key = !(e instanceof HostError) ? null : ['nowrite', 'nocomment', 'nostate'].includes(e.code) ? `git.err.${e.code}.${host?.kind === 'gitlab' ? 'gitlab' : 'github'}` : HOST_ERROR_KEYS[e.code];
+  return key ? th(key, lang, { host: host?.label ?? 'Git' }) : null;
+}
+
 export const failText = (e, lang, host = null, root = null) => {
   const mask = (s) => (root ? maskErrorPaths(s, root, lang) : s);
   if (e instanceof GitConfigError) return th('git.unsafeConfig', lang, { keys: e.keys.join(', ') });
+  const known = hostErrorText(e, lang, host);
+  if (known) return known;
   if (e instanceof HostError && e.code === 'forbidden') return th('git.needApi', lang, { host: host?.label ?? 'Git', msg: mask(e.message) });
   const msg = e?.i18n ? errText(e, lang, root) : e instanceof GitError || e instanceof HostError ? e.message : errText(e, lang, root);
   return th('git.opFail', lang, { msg: mask(msg) });

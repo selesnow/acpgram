@@ -71,7 +71,7 @@ const ADVANCED_EXPORTS = [
 
 const ADVANCED_UI_EXPORTS = ['ADV_ACTIONS', 'ADV_INPUTS', 'onAdvancedCallback', 'onAdvancedInput'];
 
-const ADV_ACTIONS = ['adv', 'advm', 'advh', 'advhd', 'advhr', 'advhR', 'advhp', 'advhP', 'advhC', 'advhA', 'advhM', 'advhu', 'advhU', 'advs', 'advb', 'advt', 'advr', 'advx', 'advmr'];
+const ADV_ACTIONS = ['adv', 'advm', 'advh', 'advhd', 'advhr', 'advhR', 'advhp', 'advhP', 'advhC', 'advhA', 'advhM', 'advhu', 'advhU', 'advs', 'advb', 'advt', 'advr', 'advx', 'advmr', 'advi'];
 
 const ADV_INPUTS = [
   'gitBranchNew',
@@ -86,6 +86,9 @@ const ADV_INPUTS = [
   'gitSubmoduleUrl',
   'gitSubmodulePath',
   'gitLfsPattern',
+  'gitIssueTitle',
+  'gitIssueBody',
+  'gitIssueComment',
 ];
 
 after(() => {

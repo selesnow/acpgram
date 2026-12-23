@@ -19,12 +19,13 @@ import { onTagAction } from './tags.mjs';
 import { onRemoteAction } from './remotes.mjs';
 import { onExtrasAction, onExtrasInput } from './extras.mjs';
 import { onMrAction } from './merge-requests.mjs';
+import { onIssuesAction, onIssuesInput } from './issues.mjs';
 
-export const ADV_ACTIONS = ['adv', 'advm', 'advh', 'advhd', 'advhr', 'advhR', 'advhp', 'advhP', 'advhC', 'advhA', 'advhM', 'advhu', 'advhU', 'advs', 'advb', 'advt', 'advr', 'advx', 'advmr'];
+export const ADV_ACTIONS = ['adv', 'advm', 'advh', 'advhd', 'advhr', 'advhR', 'advhp', 'advhP', 'advhC', 'advhA', 'advhM', 'advhu', 'advhU', 'advs', 'advb', 'advt', 'advr', 'advx', 'advmr', 'advi'];
 export const ADV_INPUTS = [
   'gitBranchNew', 'gitBranchRename', 'gitCommitMessage', 'gitStashMessage', 'gitStashBranch',
   'gitTagName', 'gitTagMessage', 'gitRemoteName', 'gitRemoteUrl',
-  'gitSubmoduleUrl', 'gitSubmodulePath', 'gitLfsPattern',
+  'gitSubmoduleUrl', 'gitSubmodulePath', 'gitLfsPattern', 'gitIssueTitle', 'gitIssueBody', 'gitIssueComment',
 ];
 
 // Действия, которые меняют репозиторий: без права управлять файлами проекта их не выполняем.
@@ -65,6 +66,7 @@ export async function onAdvancedCallback(st, h) {
     if (action === 'advr') return onRemoteAction(st, h, ctx);
     if (action === 'advx') return onExtrasAction(st, h, ctx);
     if (action === 'advmr') return onMrAction(st, h, ctx);
+    if (action === 'advi') return onIssuesAction(st, h, ctx); // ошибки и «Назад» обрабатывает сам модуль
     return ack(t('proj.stale', lang));
   } catch (e) {
     log(`git: ${action}:`, e.message, '| пользователь', st.userId);
@@ -178,6 +180,7 @@ export async function onAdvancedInput(st, text, h) {
       await send({ ...v, text: `${th('git.adv.remoteSaved', lang, { name: code(name) })}\n\n${v.text}` });
       return true;
     }
+    if (wait.kind === 'gitIssueTitle' || wait.kind === 'gitIssueBody' || wait.kind === 'gitIssueComment') return await onIssuesInput(st, text, { wait, lang, send, now }, ctx);
     if (await onExtrasInput(st, value, h, ctx, wait)) return true;
     return false;
   } catch (e) {

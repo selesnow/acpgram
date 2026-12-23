@@ -8,8 +8,8 @@ import { fetchRepo, gitAvailable } from './git.mjs';
 import { accountsOf, findHost, hosts as allHosts, refreshAccounts } from './gitAccess.mjs';
 import { onAccountCallback, onTokenInput } from './gitAccountsUi.mjs';
 import { cleanFailedClone, onCloneCallback, onSearchInput } from './gitCloneUi.mjs';
-import { acquireGitLock, failText, gitNetOpts, projectOf, releaseGitLock, repoOf } from './gitCtx.mjs';
-import { showRemote } from './gitHosts.mjs';
+import { acquireGitLock, failText, gitNetOpts, hostErrorText, projectOf, releaseGitLock, repoOf } from './gitCtx.mjs';
+import { HostError, showRemote } from './gitHosts.mjs';
 import { onHostCallback, onHostInput } from './gitHostsUi.mjs';
 import { PUBLISH_ACTIONS, PUBLISH_INPUTS, canPublish, onPublishCallback, onPublishInput } from './gitPublishUi.mjs';
 import { REPO_ACTIONS, onBranchInput, onRepoCallback } from './gitRepoUi.mjs';
@@ -40,6 +40,7 @@ async function gitView(st, lang = langOf(st.userId), { sync = false } = {}) {
   const load = () => (project ? repoOf(st, project).catch((e) => (log('git: состояние:', e.message), null)) : null);
   let repo = await load();
   let syncError = null;
+  let syncKnown = null;
   if (sync && repo?.account && !st.busy && !st.gitBusy) {
     const lock = acquireGitLock(st, project);
     if (lock) {
@@ -49,6 +50,7 @@ async function gitView(st, lang = langOf(st.userId), { sync = false } = {}) {
       } catch (e) {
         log('git: сверка с сервером:', e.message, '| пользователь', st.userId);
         syncError = e.message;
+        syncKnown = e instanceof HostError ? hostErrorText(e, lang, repo.host) : null; // ошибка сервиса — локализованный текст
       } finally {
         releaseGitLock(st, lock);
       }
@@ -57,13 +59,15 @@ async function gitView(st, lang = langOf(st.userId), { sync = false } = {}) {
   if (repo) {
     const s = repo.state;
     lines.push(th('git.repo', lang, { branch: s.branch ?? '—', changed: s.changed, ahead: s.ahead, behind: s.behind, remote: hCode(s.remote ? showRemote(s.remote) : '—') }));
-    if (syncError) lines.push(th('git.syncFail', lang, { msg: syncError }));
+    if (syncError) lines.push(syncKnown ?? th('git.syncFail', lang, { msg: syncError }));
     if (repo.account) {
       if (canManageFiles(st.userId)) {
         rows.push([{ text: t('git.pull', lang), callback_data: 'gt:pull' }, { text: t('git.push', lang), callback_data: 'gt:push' }]);
         rows.push([{ text: t('git.save', lang), callback_data: 'gt:save', style: 'success' }]);
-        if (s.branch) rows.push([{ text: t('git.mrBtn', lang), callback_data: 'gt:mr' }]);
       }
+      // Issues — рядом с запросом на слияние; сам запрос создаёт только тот, кто может менять файлы
+      const issuesBtn = { text: t('git.issues.btn', lang), callback_data: 'gt:advi:' };
+      rows.push(s.branch && canManageFiles(st.userId) ? [{ text: t('git.mrBtn', lang), callback_data: 'gt:mr' }, issuesBtn] : [issuesBtn]);
     } else if (repo.host) lines.push(th('git.needAccount', lang, { host: repo.host.label }));
     else lines.push(th(s.remote ? 'git.foreign' : 'git.noRemote', lang));
     // что изменено и какие есть ветки — можно смотреть без агента и без аккаунта

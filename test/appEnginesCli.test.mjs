@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { setCliLang } from '../src/cli-i18n.mjs';
 import { APP_CONFIG_PATH } from '../src/app/config.mjs';
 import { parseEnginesArgs, runAppEngines } from '../src/appEnginesCli.mjs';
@@ -14,6 +14,15 @@ setCliLang('ru');
 
 const CLI = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 const ENGINE_IDS = ['gemini', 'claude', 'opencode'];
+// GitLab Runner on Windows runs as LocalSystem: os.tmpdir() is inside C:\Windows, which checkTarget rightly
+// rejects as a system folder. Such tests use a temporary folder next to the project instead.
+const fallbackTemp = process.platform === 'win32' && /^[a-z]:[\\/]windows(?:[\\/]|$)/i.test(tmpdir());
+const tempRoot = fallbackTemp ? join(process.cwd(), `.acpgram-test-tmp-${process.pid}`) : tmpdir();
+if (fallbackTemp) mkdirSync(tempRoot, { recursive: true });
+after(() => {
+  if (fallbackTemp) rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+const tempDir = (prefix) => mkdtempSync(join(tempRoot, prefix));
 
 const config = () => ({
   name: 'Demo App',
@@ -30,7 +39,7 @@ const collect = () => {
 };
 
 function makeProject() {
-  const dir = mkdtempSync(join(tmpdir(), 'acpgram-app-engines-cli-'));
+  const dir = tempDir('acpgram-app-engines-cli-');
   mkdirSync(join(dir, '.acpgram'), { recursive: true });
   writeFileSync(join(dir, APP_CONFIG_PATH), `${JSON.stringify(config(), null, 2)}\n`, 'utf8');
   return dir;
@@ -106,8 +115,8 @@ test('runAppEngines: список, добавление, основной и в�
 
 test('runAppEngines: нет проекта, нет app.json, неверные аргументы и справка', async () => {
   const dir = makeProject();
-  const home = mkdtempSync(join(tmpdir(), 'acpgram-app-engines-home-'));
-  const empty = mkdtempSync(join(tmpdir(), 'acpgram-app-engines-empty-'));
+  const home = tempDir('acpgram-app-engines-home-');
+  const empty = tempDir('acpgram-app-engines-empty-');
   try {
     let io = collect();
     let code = await runAppEngines(['list'], { env: {}, homeDir: home, engineIds: ENGINE_IDS, ...io });
