@@ -70,6 +70,7 @@ export default defineEngine({
   },
   // В песочнице HOME сотрудника — data/homes/<id>, и `~/.claude` совпадает с его личным CLAUDE_CONFIG_DIR.
   configDirs: ['.claude'],
+  skillEnvDirs: ['CLAUDE_CONFIG_DIR'],
   // Изолированная среда приложения: каталог настроек Claude — всегда свой, даже при общем входе
   processEnv: (who) => (who?.envHome ? claudeConfigEnv(who) : {}),
   setup: { keys: [{ name: 'ANTHROPIC_API_KEY', hintKey: 'setup.keyClaude' }] },

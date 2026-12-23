@@ -8,7 +8,7 @@ import { prepareAppEnv } from './app/environment.mjs';
 import { commandAllowOf } from './appMask.mjs';
 import { identityEnv } from './app/identity.mjs';
 import { effectiveTz, userEmail } from './profileAccess.mjs';
-import { availableCommandNames, setSyncKill, syncKillEnabled } from './acp.mjs';
+import { availableCommandList, availableCommandNames, setSyncKill, syncKillEnabled } from './acp.mjs';
 import { proxySession, revokeProxyToken } from './apiKeyProxy.mjs';
 import { grokError, t } from './i18n.mjs';
 import { bumpAuthEpoch, canUseEngine, defaultEngineOf, ensureEngineChecked, modelAllowed, parseJson } from './access.mjs';
@@ -16,6 +16,7 @@ import { authWho, appEnvHomeOf, needLoginKey, personalNeedsLogin } from './engin
 import { actualModelFromUpdate, DEFAULT_ENGINE, ENGINES, createAgent, engineCommand, engineMode, getEngine, isAvailable, isEngineChecked, modeAllowed, resolveEngine } from './engines.mjs';
 import { CASE_INSENSITIVE_FS, HOME, ROOT, USER_WORKSPACES, insideRoot, isPersonalRoot, isWithin, myRootLabel, prefOfUser, pushRecent, rootModeOf, rootRel, samePath, showPath, userRoot } from './projects.mjs';
 import { SANDBOX, agentSandbox } from './sandbox.mjs';
+import { saveSkillList } from './skills/store.mjs';
 import { GIT_AGENT_AUTH, agentGitEnv, refreshAccounts } from './gitAccess.mjs';
 import { replyKeyboardKey, replyKeyboardOffKey } from './uiReply.mjs';
 
@@ -35,7 +36,7 @@ export const AGENT_FIELDS = Object.freeze([
   'args', 'env', 'who', 'reverseRequests', 'onPermission', 'onQuestion', 'onPlan', 'onElicitation', 'onUpdate', 'onExit',
   'nextId', 'pending', 'sessionId', 'proc', 'closed',
   'caps', 'authMethods', '#finished', 'mode', 'lastUpdateAt', 'engine',
-  'startedAt', 'ready', 'commands', 'lastCostTotal', 'lastModel',
+  'startedAt', 'ready', 'commands', 'commandList', 'lastCostTotal', 'lastModel',
   'applied', 'costBaseUnknown', 'dbSessionId', 'sessionRules', 'costSoFar',
   'resumeFailed', 'promptCount', 'noShell', 'keyAuth', 'personalAuth',
 ]);
@@ -670,7 +671,7 @@ async function startAgent(st, options = /** @type {{resume?: string}} */ ({})) {
     log('⚠️ токен прокси ключей API не выдан — агент не запущен | пользователь', st.userId, '| причина', e.message);
     throw new ProjectError(t('state.proxyFail', langOf(st.userId), { engine: engine.label }), { cause: e });
   }
-  /** @type {Agent & {startedAt?: number, ready?: boolean, applied?: unknown, costBaseUnknown?: boolean, dbSessionId?: number|null, resumeFailed?: boolean, commands?: Set<string>|null, lastCostTotal?: number, lastModel?: string|null, who?: {admin?: boolean, level?: string, userId?: number}, init: (mode: string, opts?: {resume?: string, timeoutMs?: number}) => Promise<void>}} */
+  /** @type {Agent & {startedAt?: number, ready?: boolean, applied?: unknown, costBaseUnknown?: boolean, dbSessionId?: number|null, resumeFailed?: boolean, commands?: Set<string>|null, commandList?: {name: string, description: string}[], lastCostTotal?: number, lastModel?: string|null, who?: {admin?: boolean, level?: string, userId?: number}, init: (mode: string, opts?: {resume?: string, timeoutMs?: number}) => Promise<void>}} */
   let a;
   let token = null;
   try {
@@ -685,8 +686,13 @@ async function startAgent(st, options = /** @type {{resume?: string}} */ ({})) {
     onUpdate: (u) => {
       // собственные команды агента («/compact» у Claude Code) — приходят и во время запуска; по ним бот отличает
       // команду агента от опечатки в команде бота
-      const commands = availableCommandNames(u);
-      if (commands) a.commands = commands;
+      // список с описаниями — для /skills
+      const list = availableCommandList(u);
+      if (list) {
+        a.commandList = list;
+        a.commands = availableCommandNames(u);
+        saveSkillList(db, st.userId, engine.id, st.project, list);
+      }
       // пока агент запускается, он может «проигрывать» историю возобновлённой сессии — в текущий ответ она не идёт
       if (!a.ready) return;
       // Агент сменил режим сам (например, выход из плана у Claude Code). Основная защита — фильтр вариантов в askPermission;

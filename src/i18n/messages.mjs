@@ -25,6 +25,7 @@ import { messages_profile } from './messages/profile.mjs';
 import { messages_feedback } from './messages/feedback.mjs';
 import { messages_support } from './messages/support.mjs';
 import { messages_hygiene } from './messages/hygiene.mjs';
+import { messages_skills } from './messages/skills.mjs';
 
 const parts = [
   messages_common,
@@ -52,6 +53,7 @@ const parts = [
   messages_feedback,
   messages_support,
   messages_hygiene,
+  messages_skills,
 ];
 
 /** @type {I18nMessages} */

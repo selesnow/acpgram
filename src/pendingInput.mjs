@@ -35,6 +35,8 @@ export const PENDING_INPUTS = Object.freeze({
   templateText: { ttl: WAIT_MS, secret: false },
   templateRename: { ttl: WAIT_MS, secret: false },
   templateRun: { ttl: WAIT_MS, secret: false },
+  skillTask: { ttl: WAIT_MS, secret: false },
+  skillSearch: { ttl: WAIT_MS, secret: false },
   profileEmail: { ttl: WAIT_MS, secret: false },
   profileTz: { ttl: WAIT_MS, secret: false },
   feedbackComment: { ttl: WAIT_MS, secret: false },

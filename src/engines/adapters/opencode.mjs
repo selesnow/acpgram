@@ -21,6 +21,8 @@ export default defineEngine({
   defaultOrder: 0,
   update: 'npm i -g opencode-ai@latest',
   configDirs: ['.opencode'],
+  // навыки вне <configDirs>/skills — путь от домашней папки
+  skillDirs: ['.config/opencode/skills'],
   configFiles: ['opencode.json'],
   catalogEnvSig: (env) => `opencode-auth:${opencodeAuthSig(env)}:${opencodeLoginSig()}`,
   // OpenCode знает десятки провайдеров (models.dev): ключ любого — переменная *_API_KEY; облака — AWS, Azure, Vertex.

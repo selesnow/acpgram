@@ -170,7 +170,7 @@ function validatePersonal(id, value) {
 function validateLists(id, spec) {
   // sandboxHomeEnv — переменные-каталоги движка, которые проходят в песочницу, только если указывают внутрь домашней
   // папки сотрудника в песочнице (личный каталог входа); каталог администратора туда не попадает
-  for (const field of ['configDirs', 'configFiles', 'sandboxEnv', 'sandboxHomeEnv', 'hiddenEnv', 'agentCommands']) {
+  for (const field of ['configDirs', 'configFiles', 'sandboxEnv', 'sandboxHomeEnv', 'hiddenEnv', 'agentCommands', 'skillDirs', 'skillEnvDirs']) {
     if (spec[field] !== undefined) stringArray(id, field, spec[field]);
   }
   if (spec.hiddenEnv !== undefined) {

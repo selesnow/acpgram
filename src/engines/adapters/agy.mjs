@@ -33,6 +33,7 @@ export default defineEngine({
   versionArgs: ['--version'],
   install: 'Antigravity CLI 1.5+ (с подкомандой acp); войдите один раз (agy acp --login) или задайте ключ Gemini API (GEMINI_API_KEY и "modelProvider": "gemini" в settings.json)',
   installKey: 'install.agy',
+  skillDirs: ['.gemini/antigravity-cli/skills', '.gemini/antigravity/skills'],
   defaultOrder: 4,
   proxyProvider: () => 'google',
   authEnv: ['GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION', 'GOOGLE_APPLICATION_CREDENTIALS'],

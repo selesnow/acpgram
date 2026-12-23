@@ -189,7 +189,7 @@ test('импорт botRouting.mjs: без опроса, .env, process.exit и с
 });
 
 test('COMMANDS и BOT_COMMANDS: порядок, флаги, псевдонимы', () => {
-  assert.deepEqual(COMMANDS.map((c) => c.name), ['active', 'users', 'groups', 'invite', 'usage', 'settings', 'login', 'project', 'files', 'git', 'engine', 'model', 'new', 'sessions', 'stop', 'close', 'topics', 'schedule', 'profile', 'templates', 'support', 'language', 'keyboard', 'help', 'start']);
+  assert.deepEqual(COMMANDS.map((c) => c.name), ['active', 'users', 'groups', 'invite', 'usage', 'settings', 'login', 'project', 'files', 'git', 'engine', 'model', 'skills', 'new', 'sessions', 'stop', 'close', 'topics', 'schedule', 'profile', 'templates', 'support', 'language', 'keyboard', 'help', 'start']);
   assert.deepEqual(COMMANDS.filter((c) => c.admin).map((c) => c.name), ['active', 'users', 'groups', 'invite', 'usage', 'settings']);
   assert.deepEqual(COMMANDS.find((c) => c.name === 'close').aliases, ['exit']);
   assert.deepEqual(COMMANDS.find((c) => c.name === 'language').aliases, ['lang']);
@@ -1053,4 +1053,22 @@ test('переезд группы в супергруппу: служебное 
   await routing.handleUpdate({ message: { from: from(USER), chat: { id: USER, type: 'private' }, migrate_to_chat_id: -1, text: 'x', message_id: 3 }, update_id: 3 });
   assert.equal(seen.length, 2, 'в личном чате такого сообщения не бывает и оно не считается переездом');
   assert.ok(Array.isArray(calls));
+});
+
+test('/skills: аргумент передаётся поиску; задача после «Дать задачу» уходит агенту с навыком', async () => {
+  let pending = '/deploy на прод';
+  const seen = [];
+  const { deps, calls } = depsFor({
+    handleSkills: (_st, arg) => seen.push(arg),
+    takeSkillTask: () => {
+      const task = pending;
+      pending = null;
+      return task;
+    },
+  });
+  const routing = createBotRouting(deps);
+  await routing.handleUpdate(message(USER, '/skills git'));
+  assert.deepEqual(seen, ['git']);
+  await routing.handleUpdate(message(USER, 'на прод'));
+  assert.equal(first(calls, 'runTurn')[2], '/deploy на прод');
 });

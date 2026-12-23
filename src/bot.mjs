@@ -28,6 +28,7 @@ import { onFeedbackCallback, onFeedbackInput, verifyFeedbackTargets } from './fe
 import { handleProfile, onProfileCallback, onProfileInput } from './profileUi.mjs';
 import { onQuickPromptCallback, onQuickPromptInput } from './quickPromptsUi.mjs';
 import { handleTemplates, onTemplateCallback, onTemplateInput } from './templatesUi.mjs';
+import { handleSkills, onSkillSearchInput, onSkillsCallback, takeSkillTask } from './skillsWire.mjs';
 import { sendTopicQuickPrompts } from './quickPromptsView.mjs';
 import { handleSchedule, onScheduleCallback, scheduleDevOpen, scheduleEditText, setPinner, setScheduler } from './scheduleUi.mjs';
 import { createScheduler } from './scheduler.mjs';
@@ -233,6 +234,10 @@ configureBotRouting({
   onTemplateInput,
   onTemplateCallback,
   handleTemplates,
+  handleSkills,
+  onSkillsCallback,
+  onSkillSearchInput,
+  takeSkillTask,
   onFeedbackCallback,
   onFeedbackInput,
   handleSupport,

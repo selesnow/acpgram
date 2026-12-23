@@ -70,3 +70,7 @@ test('appCommandAllowed: белый список, project / files / git / адм
   assert.equal(appCommandAllowed('schedule', noCaps), false);
   assert.ok(APP_BASE_COMMANDS.includes('sessions') && APP_BASE_COMMANDS.includes('topics'));
 });
+
+test('appCommandAllowed: /skills доступна пользователю приложения', () => {
+  assert.equal(appCommandAllowed('skills', noCaps), true);
+});

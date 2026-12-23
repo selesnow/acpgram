@@ -59,6 +59,7 @@ Check it yourself after installing: `npm audit signatures` verifies the registry
 - **Personal workspaces** — with `USER_WORKSPACES=1` each teammate gets their own folder inside the projects root and chooses projects only there; a new project is created with the "➕ New project" button.
 - **Application mode** (`APP_PROJECT`) — the bot as a wrapper around a ready-made coding-agent project for teammates who do not develop: the "App user" level, a reduced command set, a pinned project, project protection by a git guard, identity variables for skills (see "Application mode"). Without `APP_PROJECT` nothing changes.
 - **Sessions** — `/sessions` resumes a previous conversation (in the engine it was created in), even after a restart; if the old history cannot be loaded, the bot starts a new session, reports it, and reapplies the chosen model, reasoning level, and access mode. `/new` starts fresh; `/close` unloads the agent process.
+- **Skills** — `/skills` lists the skills (`SKILL.md`) of the current engine and project, so you do not have to remember their names. The agent reports what it has, and the bot keeps only the entries it finds a `SKILL.md` for (project, home folder, plugins); built-in skills and the agent's own commands are not shown. Pinned, recent and project skills come first, then a collapsible list of all; there is search (`/skills git`). A skill card has the full description and "✏️ Give a task" (your next message or captioned file goes with this skill), "▶️ Run", "📋 Copy" and "⭐ Pin". If the agent has not run yet, `/skills` starts it without a model request. If the engine sends no list, the bot says so.
 - **Team access** — invite links and access requests; per-user access levels, engines and model restrictions; `/active` shows who is working and lets the admin end any session.
 - **Audit log** — SQLite database with sessions, requests, tool calls, permissions, answers, token usage and cost.
 
@@ -228,6 +229,7 @@ acpgram instances                                   # all instances, their data 
 | `/project [name or path]` | everyone | choose the working folder |
 | `/engine [gemini, claude, agy, codex, opencode, qwen, grok, copilot]` | everyone | choose the engine |
 | `/model [name]` | everyone | choose the model and reasoning level; with a name — search for a model (`/model sonnet`) |
+| `/skills [query]` | everyone | skills of the current engine and project: list, search, run |
 | `/new` | everyone | new session |
 | `/files` | everyone | project files: list, create, upload and delete — bypassing the agent |
 | `/git` | everyone | Git: GitHub / GitLab accounts, clone, pull and push |
@@ -490,7 +492,7 @@ Application engines can be managed without editing JSON by hand: in `/settings` 
 
 **What an app user sees**
 
-- Commands: always `/start`, `/help`, `/new`, `/stop`, `/close`, `/sessions`, `/topics`, `/profile`, `/support`, `/language`, `/keyboard`. Topics and `/sessions` work as usual, so users can return to earlier dialogs.
+- Commands: always `/start`, `/help`, `/new`, `/stop`, `/close`, `/sessions`, `/skills` (application skills only), `/topics`, `/profile`, `/support`, `/language`, `/keyboard`. Topics and `/sessions` work as usual, so users can return to earlier dialogs.
 - `/engine` and `/model` — only if the application offers a choice (several engines or models); `/login` — only if some engine uses personal sign-in; `/schedule` — only if subscriptions are enabled in `app.json` (`schedule.enabled`).
 - `/project`, `/files`, `/git` and administrator commands are closed. Closed commands are hidden from the Telegram menu (each user has their own), from the `/start` buttons, and old buttons or typed commands answer "command unavailable".
 - The project is pinned to the application. Server paths are never shown: the application name is shown instead.

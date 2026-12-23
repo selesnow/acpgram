@@ -155,6 +155,7 @@ export const COMMANDS = [
   { name: 'git', menu: true, button: true, run: (d, st) => d.handleGit(st) },
   { name: 'engine', menu: true, button: true, run: (d, st, arg) => d.handleEngine(st, arg) },
   { name: 'model', menu: true, button: true, run: (d, st, arg) => d.handleModel(st, arg) },
+  { name: 'skills', menu: true, button: true, run: (d, st, arg) => d.handleSkills(st, arg) },
   { name: 'new', menu: true, button: true, run: newCommand },
   { name: 'sessions', menu: true, button: true, run: (d, st) => d.handleSessions(st) },
   { name: 'stop', menu: true, button: true, run: stopCommand },
@@ -204,6 +205,7 @@ async function handleTextWith(d, st, text, { quote = null, messageId = null } = 
   if (await d.onSettingsInput(st, text)) return;
   if (d.onQuickPromptInput && (await d.onQuickPromptInput(st, text))) return;
   if (d.onTemplateInput && (await d.onTemplateInput(st, text))) return;
+  if (d.onSkillSearchInput && (await d.onSkillSearchInput(st, text))) return;
   if (d.onProfileInput && (await d.onProfileInput(st, text, { messageId }))) return;
   if (d.onFeedbackInput && (await d.onFeedbackInput(st, text))) return;
   if (d.onSupportInput && (await d.onSupportInput(st, text))) return;
@@ -217,6 +219,9 @@ async function handleTextWith(d, st, text, { quote = null, messageId = null } = 
     if (messageId) d.tg('deleteMessage', { chat_id: st.chatId, message_id: messageId }).catch(() => {});
     return d.say(st.to, d.t('secret.detected', lang));
   }
+  // после «✏️ Дать задачу» сообщение уходит агенту с навыком
+  const skillTask = d.takeSkillTask?.(st, text);
+  if (skillTask) return sendToAgent(d, st, skillTask, { quote });
   const agentCommands = d.engineOf(st).agentCommands ?? [];
   if (name && !agentCommands.includes(name) && !st.agent?.commands?.has(name)) {
     const guess = d.nearCommand(name, COMMANDS.filter((c) => (!c.admin || d.isAdmin(st.userId)) && allowedCmd(d, st.userId, c.name)).map((c) => c.name));
@@ -250,7 +255,7 @@ const menuForWith = (d, lang, admin) =>
   COMMANDS.filter((c) => (typeof c.menu === 'function' ? c.menu(d, admin) : c.menu) && (admin || !c.admin)).map((c) => ({ command: c.name, description: d.t(`menu.${c.name}`, lang) }));
 
 /** Префикс колбэка → команда, которой он принадлежит: по нему закрываются старые кнопки закрытых команд. */
-const GATED_PREFIXES = { nav: 'project', fl: 'files', gt: 'git', eng: 'engine', mdl: 'model', lg: 'login', sch: 'schedule', tm: 'templates', tp: 'templates' };
+const GATED_PREFIXES = { nav: 'project', fl: 'files', gt: 'git', eng: 'engine', mdl: 'model', lg: 'login', sch: 'schedule', tm: 'templates', tp: 'templates', sk: 'skills' };
 
 /** Меню команд пользователя приложения: только разрешённые ему команды. */
 const menuForUser = (d, lang, allow) =>
@@ -471,7 +476,7 @@ export const createBotRouting = (d) => {
         return d.say(st.to, d.t('busy.running', lang), { reply_markup: stopMarkup(d, lang) });
       }
       const caption = msgs.map((m) => m.caption?.trim()).find(Boolean) ?? '';
-      return await d.runTurn(st, caption, { files });
+      return await d.runTurn(st, d.takeSkillTask?.(st, caption) ?? caption, { files });
     } finally {
       st.receiving = false;
     }
@@ -539,6 +544,7 @@ export const createBotRouting = (d) => {
     if (data.startsWith('sch:')) return d.onScheduleCallback(st, cb);
     if (data.startsWith('qp:')) return d.onQuickPromptCallback(st, cb);
     if (data.startsWith('tm:') || data.startsWith('tp:')) return d.onTemplateCallback(st, cb);
+    if (data.startsWith('sk:')) return d.onSkillsCallback(st, cb);
     if (data.startsWith('pf:')) return d.onProfileCallback(st, cb);
     if (data.startsWith('fb:')) return d.onFeedbackCallback(st, cb);
     if (data.startsWith('sp:')) return d.onSupportCallback(st, cb);

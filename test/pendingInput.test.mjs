@@ -50,11 +50,11 @@ const EXPECTED_KINDS = [
   'templateLabel',
   'templateText',
   'templateRename',
-  'templateRun',
+  'templateRun', 'skillTask', 'skillSearch',
 ];
 
-test('pendingInput: в таблице ровно 34 вида ожидания', () => {
-  assert.equal(PENDING_INPUT_KINDS.length, 34);
+test('pendingInput: в таблице ровно 36 видов ожидания', () => {
+  assert.equal(PENDING_INPUT_KINDS.length, 36);
   assert.deepEqual([...PENDING_INPUT_KINDS].sort(), [...EXPECTED_KINDS].sort());
   for (const kind of PENDING_INPUT_KINDS) assert.equal(isPendingKind(kind), true, kind);
   assert.equal(isPendingKind('unknown'), false);

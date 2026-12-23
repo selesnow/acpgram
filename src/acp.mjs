@@ -13,10 +13,17 @@ const reverseFallback = () => ({ outcome: 'cancelled' });
 
 export const isAlreadyAuthenticatedError = (error) => ALREADY_AUTHENTICATED.test(String(error?.message ?? error ?? ''));
 export const isAuthRequiredError = (error) => AUTH_REQUIRED.test(String(error?.message ?? error ?? ''));
-export const availableCommandNames = (payload) => {
+/** Команды и навыки, объявленные агентом: имя без «/» и описание; null — сообщение не о командах. */
+export const availableCommandList = (payload) => {
   const list = payload?.availableCommands ?? payload?.params?.availableCommands;
   if (!Array.isArray(list)) return null;
-  return new Set(list.map((c) => String(typeof c === 'string' ? c : c?.name ?? '').replace(/^\/+/, '').toLowerCase()).filter(Boolean));
+  return list
+    .map((c) => ({ name: String(typeof c === 'string' ? c : c?.name ?? '').replace(/^\/+/, ''), description: String(c?.description ?? '') }))
+    .filter((c) => c.name);
+};
+export const availableCommandNames = (payload) => {
+  const list = availableCommandList(payload);
+  return list && new Set(list.map((c) => c.name.toLowerCase()));
 };
 
 /** Запуск команды с учётом ОС. На Windows .cmd запускается только через оболочку. */
@@ -210,6 +217,7 @@ export class AcpAgent {
     this.nextId = 1;
     this.pending = new Map();
     this.sessionId = null;
+    this.commandList = null;
     this.proc = null;
     this.closed = false;
     this.resumeFailed = false;
@@ -364,8 +372,11 @@ export class AcpAgent {
       opened = { loaded: false, res: await this.request('session/new', this.#sessionParams(mode)) };
     }
     const { loaded, res } = opened;
-    const commands = availableCommandNames(res);
-    if (commands) this.commands = commands;
+    const list = availableCommandList(res);
+    if (list) {
+      this.commandList = list;
+      this.commands = availableCommandNames(res);
+    }
     this.resumeFailed = Boolean(resume && !loaded);
     this.sessionId = loaded && resume ? resume : res.sessionId;
     if (loaded) await this.#settle();

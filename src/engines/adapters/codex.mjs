@@ -46,6 +46,7 @@ export default defineEngine({
     wipe: (who) => removeHomeDir(who, '.codex'),
   },
   configDirs: ['.codex'],
+  skillEnvDirs: ['CODEX_HOME'],
   sandboxHomeEnv: ['CODEX_HOME'],
   // Изолированная среда приложения: CODEX_HOME всегда свой, даже при общем входе
   processEnv: (who) => (who?.envHome ? codexHomeEnv(who) : {}),
