@@ -80,7 +80,6 @@ delete process.env.USER_WORKSPACES;
 delete process.env.AGENT_SANDBOX;
 
 const calls = [];
-const realFetch = globalThis.fetch;
 let messageId = 100;
 globalThis.fetch = async (url, init) => {
   const method = String(url).split('/').pop().split('?')[0];
@@ -107,7 +106,6 @@ cfg.initApp(appDir, { engineIds: ['claude'] });
 
 after(() => {
   cfg.initApp('', { engineIds: [] });
-  globalThis.fetch = realFetch;
   db.close();
   rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
@@ -413,7 +411,8 @@ test('шаблон-скрипт: «Сохранить скриптом» соз�
   assert.deepEqual(card.reply_markup.inline_keyboard.flat().map((b) => b.callback_data).filter((d) => /tm:(us|ts):/.test(d)), [`tm:us:${tpl.id}`, `tm:ts:${tpl.id}`]);
   from = calls.length;
   await ui.onTemplateCallback(st, cb(APP2, `tm:ts:${tpl.id}`));
-  await waitFor(() => /итог 97102/.test(sent(from).join('\n')));
+  // файл результата уходит после текста: без ожидания отправка продолжалась бы уже после теста
+  await waitFor(() => /итог 97102/.test(sent(from).join('\n')) && calls.slice(from).some((c) => c.method === 'sendDocument'));
   assert.match(sent(from).join('\n'), /итог 97102/, 'проверка скрипта выполняет только скрипт');
   assert.equal(seen.length, turnsBefore);
 
@@ -427,7 +426,7 @@ test('шаблон-скрипт: «Сохранить скриптом» соз�
 
   // удаление шаблона удаляет и скрипт
   await ui.onTemplateCallback(st, cb(APP2, `tm:ps:${tpl.id}`));
-  await waitFor(() => Boolean(db.getScript('template', tpl.id)));
+  await waitFor(() => Boolean(db.getScript('template', tpl.id)) && !st.busy); // служебный ход закончен целиком
   const again = db.getScript('template', tpl.id);
   assert.ok(again);
   await ui.onTemplateCallback(st, cb(APP2, `tm:y:${tpl.id}`));
