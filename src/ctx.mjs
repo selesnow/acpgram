@@ -14,6 +14,7 @@ import { appEnabled } from './app/config.mjs';
 
 export { DATA_DIR };
 import { dest, tg } from './telegram.mjs';
+import { isAppRecord, APP_USER_LEVEL } from './app/access.mjs';
 
 /** Главный администратор: ID задан в .env, отозвать доступ у него из бота нельзя. */
 export const ADMIN_ID = Number(process.env.ALLOWED_USER_ID);
@@ -26,9 +27,9 @@ export const IDLE_MS = IDLE_MINUTES * 60_000;
 /** Уровни доступа сотрудников по порядку. Названия и описания — в i18n.mjs. Режим сессии для уровня у каждого движка свой (engines.mjs). */
 export const LEVEL_KEYS = ['read', 'normal', 'full'];
 /** Уровень «Пользователь приложения»: существует, только пока задан APP_PROJECT (режим приложения). */
-export const APP_LEVEL = 'app';
+export const APP_LEVEL = APP_USER_LEVEL;
 /** Пользователь приложения (уровень «app»). Администратор — никогда. */
-export const isAppUser = (/** @type {number} */ userId) => userId !== ADMIN_ID && db.getUser(userId)?.level === APP_LEVEL;
+export const isAppUser = (/** @type {number} */ userId) => userId !== ADMIN_ID && isAppRecord(db.getUser(userId));
 /** Уровни, которые администратор может выдать сейчас: с режимом приложения к ним добавляется «app». */
 export const levelKeys = () => (appEnabled() ? [...LEVEL_KEYS, APP_LEVEL] : LEVEL_KEYS);
 /** Известный уровень (в том числе «app» у пользователя, чьё приложение отключено: карточка показывает его). */

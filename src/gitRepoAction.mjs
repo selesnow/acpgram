@@ -1,7 +1,7 @@
 import { log, say } from './ctx.mjs';
-import { canManageFiles } from './filesUi.mjs';
+import { canModifyProject } from './abilities.mjs';
 import { commitAll, pullRepo, pushRepo, pushTarget, repoState, unpushedSecrets } from './git.mjs';
-import { GIT_BUSY, failText, gitNetOpts, gitOpts, projectOf, repoOf, withGitLock } from './gitCtx.mjs';
+import { GIT_BUSY, failText, gitNetOpts, gitOpts, projectOf, repoOf, withGitLock, isGitBusy } from './gitCtx.mjs';
 import { t } from './i18n.mjs';
 import { clearPendingInput, setPendingInput } from './pendingInput.mjs';
 import { errorRootOf } from './state.mjs';
@@ -80,8 +80,8 @@ async function repoAction(st, action, lang, edit, { message = null, view } = {})
 
 export async function onRepoActionCallback(st, h) {
   const { action, lang, ack, edit, view } = h;
-  if (!canManageFiles(st.userId)) return ack(t('files.noRights', lang));
-  if (st.gitBusy) return ack(t('git.busy', lang));
+  if (!canModifyProject(st.userId)) return ack(t('files.noRights', lang));
+  if (isGitBusy(st)) return ack(t('git.busy', lang));
   if (st.busy) return ack(t('git.agentBusy', lang));
   await ack();
   if (action === 'save') {
@@ -99,7 +99,7 @@ export async function onRepoActionCallback(st, h) {
 export async function onMessageInput(st, text, h) {
   const { lang, send, view } = h;
   const message = [...text.trim().split(/\r?\n/)[0]].slice(0, 200).join('') || t('git.autoMessage', lang, { date: fmtDate(new Date().toISOString(), lang) });
-  if (st.gitBusy || st.busy) return (await say(st.to, t(st.busy ? 'git.agentBusy' : 'git.busy', lang)), true);
+  if (isGitBusy(st) || st.busy) return (await say(st.to, t(st.busy ? 'git.agentBusy' : 'git.busy', lang)), true);
   const progress = await tg('sendMessage', { ...dest(st.to), text: th('git.saving', lang), ...HTML }).catch(() => null);
   const edit = progress
     ? cbCtx(st, { message: { chat: { id: st.chatId }, message_id: progress.message_id } }, {

@@ -32,6 +32,7 @@ const { t } = await import('../src/i18n.mjs');
 const { errorRootOf } = await import('../src/state.mjs');
 const { hCode, th } = await import('../src/ui.mjs');
 const { cancelRow } = await import('../src/uiActions.mjs');
+const { reposSlot } = await import('../src/gitCloneUi.mjs');
 
 G.setGitAvailable(true);
 const originalFetch = globalThis.fetch;
@@ -88,7 +89,7 @@ test('gt:c: один аккаунт открывает список, неско�
     await UI.onCloneCallback(bob, { action: 'cl', lang: 'ru', ack: single.ack, edit: single.edit });
     assert.equal(single.acks.length, 1);
     assert.ok(single.edits[0].markup.inline_keyboard.flat().some((b) => b.text.includes('acme/alpha')));
-    assert.equal(bob.gitRepos.host, 'github');
+    assert.equal(reposSlot.get(bob).host, 'github');
 
     ctx.db.saveGitAccount(ADMIN, { host: 'gitlab', login: 'ann', name: 'Ann', email: 'ann@example.com', token: 'glpat-test' });
     const multi = collector();
@@ -110,15 +111,15 @@ test('gt:r: поиск сохраняется при перелистывани�
   const account = ctx.db.getGitAccount(ADMIN, 'github');
   try {
     const st = makeState();
-    st.gitRepos = { host: 'github', page: 0, search: 'keep' };
+    reposSlot.set(st, { host: 'github', page: 0, search: 'keep' });
     const h = collector();
     await UI.onCloneCallback(st, { action: 'r', pageStr: '2', lang: 'ru', host, account, ack: h.ack, edit: h.edit });
-    assert.deepEqual(st.gitRepos, { host: 'github', page: 2, search: 'keep' });
+    assert.deepEqual(reposSlot.get(st), { host: 'github', page: 2, search: 'keep' });
     assert.ok(urls[0].includes('page=1'));
     assert.ok(h.edits[0].text.includes('«keep»'));
-    st.gitRepos = { host: 'gitlab', page: 0, search: 'old' };
+    reposSlot.set(st, { host: 'gitlab', page: 0, search: 'old' });
     await UI.onCloneCallback(st, { action: 'r', pageStr: '0', lang: 'ru', host, account, ack: h.ack, edit: h.edit });
-    assert.equal(st.gitRepos.search, '');
+    assert.equal(reposSlot.get(st).search, '');
   } finally {
     globalThis.fetch = fetch;
   }
@@ -150,7 +151,7 @@ test('onSearchInput: поиск обрезает пробелы и показы�
     const sent = [];
     const ok = await UI.onSearchInput(st, '  alpha  ', { wait: { host: 'github' }, lang: 'ru', send: async (msg) => (sent.push(msg), msg) });
     assert.equal(ok, true);
-    assert.equal(st.gitRepos.search, 'alpha');
+    assert.equal(reposSlot.get(st).search, 'alpha');
     assert.ok(sent[0].text.includes('«alpha»'));
     assert.ok(sent[0].markup.inline_keyboard.flat().some((b) => b.text.includes('acme/alpha')));
   } finally {

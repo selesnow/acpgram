@@ -18,6 +18,8 @@ delete process.env.APP_PROJECT;
 delete process.env.PROJECTS_ROOT;
 delete process.env.USER_WORKSPACES;
 delete process.env.AGENT_SANDBOX;
+// настоящий Gemini CLI тесту не нужен: запуск агента не должен уходить в установленную программу
+process.env.GEMINI_COMMAND = join(home, 'missing-gemini');
 
 const sent = [];
 const realFetch = globalThis.fetch;

@@ -9,11 +9,13 @@ import { listRepos, repoFolder } from './gitHosts.mjs';
 import { t } from './i18n.mjs';
 import { setPendingInput } from './pendingInput.mjs';
 import { folderName, insideRoot, isPersonalRoot, navStart } from './projects.mjs';
-import { canCreateProject, selectProject } from './projectsUi.mjs';
+import { selectProject } from './projectsUi.mjs';
 import { errorRootOf, rootOf, userPath } from './state.mjs';
 import { hCode, th } from './ui.mjs';
 import { pageRow } from './pagination.mjs';
 import { btnText, cancelRow } from './uiActions.mjs';
+import { canCreateProject } from './abilities.mjs';
+import { dialogSlot } from './dialogData.mjs';
 
 /** Куда клонировать: личное пространство сотрудника, иначе — папка рядом с текущим проектом (или корень). */
 function cloneBase(st) {
@@ -22,10 +24,12 @@ function cloneBase(st) {
   return insideRoot(navStart(st.project, root), root) ?? (root ? insideRoot(root, root) : null);
 }
 
+export const reposSlot = dialogSlot(); // открытый список репозиториев
+
 /** Список репозиториев сервиса кнопками (страница, поиск). Выбор — gt:k:<ключ кнопки> (gitKeys). */
 async function reposView(st, host, account, { page = 0, search = '' } = {}, lang) {
   const { items, more } = await listRepos(host, account.token, { page, search });
-  st.gitRepos = { host: host.id, page, search }; // для перелистывания с тем же поиском
+  reposSlot.set(st, { host: host.id, page, search }); // для перелистывания с тем же поиском
   const base = cloneBase(st);
   const rows = items.map((r) => [{ text: btnText(`${r.private ? '🔒' : '📂'} ${r.name}`), callback_data: `gt:k:${remember(st, { host: host.id, repo: r })}` }]);
   const nav = pageRow(page, more ? page + 2 : page + 1, (p) => `gt:r:${host.id}:${p}`, { center: false, prev: page > 0, next: more });
@@ -92,7 +96,8 @@ export async function onCloneCallback(st, h) {
   }
   if (action === 'r' && account) {
     await ack();
-    const search = st.gitRepos?.host === host.id ? st.gitRepos.search : '';
+    const shown = reposSlot.get(st);
+    const search = shown?.host === host.id ? shown.search : '';
     return edit(await reposView(st, host, account, { page: Number(pageStr) || 0, search }, lang));
   }
   if (action === 's' && account) {

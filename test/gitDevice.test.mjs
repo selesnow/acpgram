@@ -22,7 +22,7 @@ const sent = [];
 const calls = []; // запросы к сервисам: [адрес, тело, заголовок авторизации]
 // ответы на опросы по очереди (последний повторяется); gitlabGrant — что GitLab выдаёт при подтверждении и обновлении
 const service = { polls: [], gitlabGrant: { access_token: 'glo_first', refresh_token: 'glr_first', expires_in: 7200 } };
-const realFetch = globalThis.fetch;
+// fetch не возвращается: фоновый хвост входа по коду дописывает сообщения и после тестов, а процесс у файла свой
 const json = (data, status = 200) => ({ ok: status < 400, status, json: async () => data, headers: { get: () => null } });
 globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
@@ -73,7 +73,6 @@ const ann = S.getState(ANN, ANN);
 const [github, gitlab] = H.gitHosts({});
 
 after(() => {
-  globalThis.fetch = realFetch;
   ctx.db.close();
   try {
     rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

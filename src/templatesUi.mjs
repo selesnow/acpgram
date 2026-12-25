@@ -3,11 +3,12 @@
 // tm:no — отмена; tm:l — список; tm:v / tm:rn / tm:d / tm:y / tm:sh:<шаблон> — карточка, переименование, удаление, «сделать общим»;
 // tp:<шаблон> — запуск (по id, а не по номеру: список меняется).
 // Текст шаблона — исходный запрос пользователя после маскирования секретов. Шаблон — промпт: идёт через агента, как частые запросы.
+import { canManageTemplates } from './abilities.mjs';
 import { appConfig } from './app/config.mjs';
 import { fillPrompt, promptFields } from './app/quickPrompts.mjs';
 import { MAX_SHARED, cleanLabel, labelFromText, templateVisibleTo, validateTemplateText } from './app/templates.mjs';
 import { audit } from './appAudit.mjs';
-import { ADMIN_ID, db, langOf, log, say } from './ctx.mjs';
+import { db, langOf, log, say } from './ctx.mjs';
 import { t } from './i18n.mjs';
 import { clearPendingInput, isPendingExpired, pendingKindMatches, setPendingInput } from './pendingInput.mjs';
 import { dispatchPrompt } from './quickPromptsUi.mjs';
@@ -24,7 +25,6 @@ const RUNTIME_LABEL = { node: 'Node.js', rscript: 'R', python: 'Python' };
 /** Шаблоны, для которых сейчас пишется скрипт: второе нажатие не запускает второй служебный ход. */
 const pinning = new Set();
 
-const isManager = (/** @type {number} */ userId) => userId === ADMIN_ID;
 const maxPerUser = () => appConfig()?.templates?.maxPerUser ?? 10;
 
 /** Текст запроса пользователя после маскирования секретов; null — запроса нет или он чужой. */
@@ -57,7 +57,7 @@ export function createFromRequest(/** @type {number} */ userId, /** @type {numbe
 
 /** Копия личного шаблона в общие (только администратор). @returns {{ok: true, id: number, label: string} | {ok: false, error: string, vars?: Record<string, number>}} */
 export function shareTemplate(/** @type {number} */ byUserId, /** @type {number} */ id) {
-  if (!isManager(byUserId)) return { ok: false, error: 'denied' };
+  if (!canManageTemplates(byUserId)) return { ok: false, error: 'denied' };
   const tpl = db.getTemplate(id);
   if (!tpl || tpl.owner_id === null) return { ok: false, error: 'gone' };
   if (db.listSharedTemplates().some((x) => x.text === tpl.text)) return { ok: false, error: 'dup' };
@@ -69,7 +69,7 @@ export function shareTemplate(/** @type {number} */ byUserId, /** @type {number}
 }
 
 /** Можно ли менять шаблон: владелец или администратор (общие — только администратор). */
-const canManage = (/** @type {number} */ userId, /** @type {any} */ tpl) => Boolean(tpl) && (isManager(userId) || (tpl.owner_id !== null && tpl.owner_id === userId && templatesEnabled(userId)));
+const canManage = (/** @type {number} */ userId, /** @type {any} */ tpl) => Boolean(tpl) && (canManageTemplates(userId) || (tpl.owner_id !== null && tpl.owner_id === userId && templatesEnabled(userId)));
 
 const errText = (/** @type {string} */ error, /** @type {string} */ lang, vars = {}) => t(`tpl.err.${error}`, lang, vars);
 /** Понятная причина отказа: свои ключи для limit/empty/…, общие для остального. */
@@ -79,7 +79,7 @@ const reasonText = (/** @type {{error: string, vars?: any}} */ r, /** @type {str
 // ---------- список и карточка ----------
 
 function listView(/** @type {any} */ st, /** @type {string} */ lang) {
-  const admin = isManager(st.userId);
+  const admin = canManageTemplates(st.userId);
   const mine = admin ? db.listAllTemplates() : db.listTemplates(st.userId);
   const shared = admin ? [] : db.listSharedTemplates();
   const head = admin ? t('tpl.list.titleAdmin', lang, { n: mine.length }) : t('tpl.list.title', lang, { n: mine.length });
@@ -96,7 +96,7 @@ function cardView(/** @type {any} */ st, /** @type {any} */ tpl, /** @type {stri
   const script = tpl.owner_id === null ? null : db.getScript('template', tpl.id);
   if (script) rows.push([{ text: t('tpl.btn.unpin', lang), callback_data: `tm:us:${tpl.id}` }, ...(tpl.owner_id === st.userId ? [{ text: t('tpl.btn.testScript', lang), callback_data: `tm:ts:${tpl.id}` }] : [])]);
   else if (tpl.owner_id === st.userId && templateScriptsEnabled(st.userId) && promptFields(tpl.text).length === 0) rows.push([{ text: t('tpl.btn.script', lang), callback_data: `tm:ps:${tpl.id}` }]);
-  if (isManager(st.userId) && tpl.owner_id !== null) rows.push([{ text: t('tpl.btn.share', lang), callback_data: `tm:sh:${tpl.id}` }]);
+  if (canManageTemplates(st.userId) && tpl.owner_id !== null) rows.push([{ text: t('tpl.btn.share', lang), callback_data: `tm:sh:${tpl.id}` }]);
   rows.push([{ text: t('tpl.btn.back', lang), callback_data: 'tm:l' }]);
   const scriptLine = script ? `\n${t('tpl.script.line', lang, { runtime: RUNTIME_LABEL[/** @type {'node'|'rscript'|'python'} */ (script.runtime)] ?? script.runtime, n: script.failures })}` : '';
   return { text: t('tpl.card', lang, { label: tpl.label, owner: `${owner}${scriptLine}`, text: trunc(tpl.text, 900) }), markup: { inline_keyboard: rows } };
@@ -105,7 +105,7 @@ function cardView(/** @type {any} */ st, /** @type {any} */ tpl, /** @type {stri
 /** Команда /templates: свои кнопки (у администратора — все). */
 export async function handleTemplates(/** @type {any} */ st) {
   const lang = langOf(st.userId);
-  if (!isManager(st.userId) && !templatesEnabled(st.userId)) return say(st.to, t('tpl.unavailable', lang));
+  if (!canManageTemplates(st.userId) && !templatesEnabled(st.userId)) return say(st.to, t('tpl.unavailable', lang));
   const v = listView(st, lang);
   return say(st.to, v.text, { reply_markup: v.markup });
 }
@@ -135,7 +135,7 @@ export async function onTemplateCallback(/** @type {any} */ st, /** @type {any} 
     return edit(t('tpl.cancelled', lang), { inline_keyboard: [] });
   }
   if (action === 'l') {
-    if (!isManager(st.userId) && !templatesEnabled(st.userId)) return ack(t('tpl.unavailable', lang));
+    if (!canManageTemplates(st.userId) && !templatesEnabled(st.userId)) return ack(t('tpl.unavailable', lang));
     await ack();
     const v = listView(st, lang);
     return edit(v.text, v.markup);

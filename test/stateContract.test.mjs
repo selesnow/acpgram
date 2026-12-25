@@ -34,16 +34,19 @@ test('STATE_FIELDS: Contains every dialog state field used in the source', () =>
   for (const name of files) {
     if (ignored.has(name)) continue;
     for (const field of names(source(name), /\bst\.([A-Za-z_$][\w$]*)/g)) used.add(field);
-    for (const match of source(name).matchAll(/createKeyRegistry\(\{[^}]*scope:\s*'state'[^}]*field:\s*'([^']+)'/g)) used.add(match[1]);
   }
   assert.deepEqual([...used].filter((field) => !S.STATE_FIELDS.includes(field)), []);
   assert.equal(S.STATE_FIELDS.length, new Set(S.STATE_FIELDS).size);
   assert.ok(Object.isFrozen(S.STATE_FIELDS));
 });
 
-test('STATE_FIELDS: Covers newly created state', () => {
+test('STATE_FIELDS: новое состояние состоит ровно из перечисленных полей', () => {
   const st = S.getState(9901, 9901, null);
-  assert.deepEqual(Object.keys(st).filter((field) => !S.STATE_FIELDS.includes(field)), []);
+  assert.deepEqual(Object.keys(st).sort(), [...S.STATE_FIELDS].sort());
+});
+
+test('STATE_FIELDS: данные git и входа в движок в общем состоянии не хранятся', () => {
+  assert.deepEqual(S.STATE_FIELDS.filter((field) => /^git|login/i.test(field)), []);
 });
 
 test('canApprovePlan: read и неизвестный уровень не одобряют план Grok', () => {

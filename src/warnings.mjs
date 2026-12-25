@@ -2,7 +2,7 @@ import { ENV_PATH } from './app.mjs';
 import { proxyEnabled } from './apiKeyProxy.mjs';
 import { ADMIN_ID, db, langOf, log, say } from './ctx.mjs';
 import { t } from './i18n.mjs';
-import { appProblem, notifyAppProblem } from './app/access.mjs';
+import { appProblem, notifyAppProblem, activeAppUsers } from './app/access.mjs';
 import { appStatus } from './app/config.mjs';
 import { errorLine } from './app/errorText.mjs';
 import { envAclRisk } from './protect.mjs';
@@ -52,7 +52,7 @@ export function maybeNotifySafety({
  * проверку). Приходит один раз на причину; после исправления запоминание сбрасывается.
  */
 export function maybeNotifyApp({ database = db, status = appStatus(), lang = langOf(ADMIN_ID), send = (text) => say(ADMIN_ID, text) } = {}) {
-  const appUsers = database.listUsers().filter((u) => u.status === 'active' && u.level === 'app').length;
+  const appUsers = activeAppUsers(database.listUsers()).length;
   const errors = status.errors.map((e) => errorLine(e, t, lang));
   const sent = notifyAppProblem({ problem: appProblem({ ...status, errors, appUsers }), db: database, send, t, lang });
   if (sent) log('предупреждение администратору: доступ пользователей приложения закрыт');

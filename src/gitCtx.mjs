@@ -59,6 +59,9 @@ export const failText = (e, lang, host = null, root = null) => {
 };
 
 const gitLocks = new Map();
+const busyDialogs = new WeakSet();
+/** Идёт ли операция git, начатая из этого диалога. */
+export const isGitBusy = (st) => busyDialogs.has(st);
 const lockKey = (cwd) => {
   const p = resolve(String(cwd ?? ''));
   return process.platform === 'win32' ? p.toLowerCase() : p;
@@ -69,14 +72,14 @@ export function acquireGitLock(st, cwd) {
   if (gitLocks.has(key)) return null;
   const token = Symbol('git');
   gitLocks.set(key, token);
-  st.gitBusy = true;
+  busyDialogs.add(st);
   return { key, token };
 }
 
 export function releaseGitLock(st, lock) {
   if (!lock) return;
   if (gitLocks.get(lock.key) === lock.token) gitLocks.delete(lock.key);
-  st.gitBusy = false;
+  busyDialogs.delete(st);
 }
 
 export const GIT_BUSY = Symbol('git.busy');

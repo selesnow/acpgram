@@ -203,8 +203,8 @@ test('каталог приложения: его подпапки (исходн
 });
 
 test('права в /files и «Новый проект»: хозяин папки — при любом уровне, общая папка — по уровню', async () => {
-  const { canManageFiles } = await import('../src/filesUi.mjs');
-  const { canCreateProject } = await import('../src/projectsUi.mjs');
+  const { canModifyProject } = await import('../src/abilities.mjs');
+  const { canCreateProject } = await import('../src/abilities.mjs');
   const [SOLO, R1, R2] = [3031, 3032, 3033];
   for (const id of [SOLO, R1, R2]) ctx.db.upsertUser({ user_id: id, username: `r${id}`, first_name: `r${id}`, level: 'read', added_by: ADMIN });
   mkdirSync(join(root, 'solo'), { recursive: true });
@@ -212,9 +212,9 @@ test('права в /files и «Новый проект»: хозяин папк
   R.assignRoot(SOLO, 'custom', 'solo');
   R.assignRoot(R1, 'custom', 'pair');
   R.assignRoot(R2, 'custom', 'pair');
-  assert.equal(canManageFiles(SOLO), true, '«Чтение» в своей папке — может');
+  assert.equal(canModifyProject(SOLO), true, '«Чтение» в своей папке — может');
   assert.equal(canCreateProject(SOLO), true);
-  assert.equal(canManageFiles(R1), false, '«Чтение» в общей папке — нет');
+  assert.equal(canModifyProject(R1), false, '«Чтение» в общей папке — нет');
   assert.equal(canCreateProject(R2), false);
 });
 

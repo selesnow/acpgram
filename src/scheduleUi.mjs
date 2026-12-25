@@ -1,6 +1,7 @@
 // Интерфейс подписок: карточка подтверждения, /schedule (список, карточка подписки, пауза, удаление, история),
 // ответ «Изменить» агенту. Создаёт подписку только пользователь кнопкой «Сохранить»: агент лишь предлагает её меткой.
 import { randomBytes } from 'node:crypto';
+import { canManageAllSchedules } from './abilities.mjs';
 import { botInfo, db, langOf, log, say } from './ctx.mjs';
 import { t } from './i18n.mjs';
 import { audit } from './appAudit.mjs';
@@ -9,7 +10,7 @@ import { scheduleAccess, scheduleUsersMode } from './scheduleAccess.mjs';
 import { pinEnabled, unpinSchedule } from './pinnedWire.mjs';
 import { describeCron, formatLocal, minInterval, nextRun, parseCron } from './schedule/cron.mjs';
 import { clearPendingInput, isPendingExpired, setPendingInput } from './pendingInput.mjs';
-import { engineOf, isAdmin, topicsOn } from './state.mjs';
+import { engineOf, topicsOn } from './state.mjs';
 import { cleanTitle, createTopic, topicLink } from './topics.mjs';
 import { btnText, cbCtx } from './uiActions.mjs';
 import { trunc } from './uiShared.mjs';
@@ -132,7 +133,7 @@ const statusIcon = (s) => (s.status === 'active' ? '▶️' : '⏸');
 
 /** Список подписок: свои (или все — у администратора) либо одного пользователя (userId). */
 function listView(st, lang, { userId = null } = {}) {
-  const admin = isAdmin(st.userId);
+  const admin = canManageAllSchedules(st.userId);
   const rows = userId != null ? db.listSchedules(userId) : admin ? db.allSchedules() : db.listSchedules(st.userId);
   const shown = rows.slice(0, PAGE);
   const lines = shown.map((s) => {
@@ -151,7 +152,7 @@ function listView(st, lang, { userId = null } = {}) {
 export async function handleSchedule(st) {
   const lang = langOf(st.userId);
   const acc = scheduleAccess(st.userId);
-  const admin = isAdmin(st.userId);
+  const admin = canManageAllSchedules(st.userId);
   const rows = admin ? db.allSchedules() : db.listSchedules(st.userId);
   if (!acc.ok && !rows.length) return say(st.to, t(`sch.err.${acc.reason}`, lang));
   const v = listView(st, lang);
@@ -172,7 +173,7 @@ const runLine = (r, tz, lang) => {
 };
 
 function cardView(st, s, lang) {
-  const admin = isAdmin(st.userId);
+  const admin = canManageAllSchedules(st.userId);
   const own = s.user_id === st.userId;
   const lines = [
     `⏰ ${s.title}`,
@@ -207,7 +208,7 @@ export async function onScheduleCallback(st, cb) {
   const lang = langOf(st.userId);
   const { ack, edit } = cbCtx(st, cb, { alert: true, notModified: true });
   const [, action, arg] = String(cb.data ?? '').split(':');
-  const admin = isAdmin(st.userId);
+  const admin = canManageAllSchedules(st.userId);
 
   if (action === 'ok') return saveDraft(st, cb, arg);
   if (action === 'no' || action === 'ed') {

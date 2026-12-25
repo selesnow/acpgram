@@ -10,6 +10,7 @@ const ctx = await import('../src/ctx.mjs');
 const gitUi = await import('../src/gitUi.mjs');
 
 const EXPECTED = [
+  'GIT_INPUT_HANDLERS',
   'GIT_WAIT_MS',
   'cleanFailedClone',
   'handleGit',

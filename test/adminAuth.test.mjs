@@ -305,7 +305,7 @@ state.saveProject(lowState, shared);
 
 test('общий корень, уровень Чтение: в /files нет кнопок создания, загрузки и удаления', async () => {
   assert.equal(state.rootOf(low), root, 'сотрудник видит общий корень');
-  assert.equal(filesUi.canManageFiles(low), false);
+  assert.equal((await import('../src/abilities.mjs')).canModifyProject(low), false);
   await filesUi.handleFiles(lowState);
   const calls = take();
   const data = buttons(calls).map((b) => b.callback_data ?? '');
@@ -352,7 +352,7 @@ test('общий корень, уровень Чтение: ожидание в�
 });
 
 test('общий корень, уровень Чтение: /project не предлагает создать папку и не создаёт её', async () => {
-  assert.equal(projectsUi.canCreateProject(low), false);
+  assert.equal((await import('../src/abilities.mjs')).canCreateProject(low), false);
   await projectsUi.handleProject(lowState);
   const calls = take();
   const data = buttons(calls).map((b) => b.callback_data ?? '');

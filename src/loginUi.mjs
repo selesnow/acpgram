@@ -3,15 +3,17 @@
 // в режиме команды CLI завершается сам, а бот видит успех по коду возврата 0.
 import { canUseEngine, dropPersonalCatalog, probeCatalog } from './access.mjs';
 import { langOf, log, say } from './ctx.mjs';
-import { appEnvHomeOf, authMode, authWho, clearPersonalKeys, isPersonal, loginSpecFor, modeSetByKey, personalStatus, savePersonalKey, setUserAuthMode, supportsPersonal, userAuthOverride } from './engineAuth.mjs';
+import { appEnvHomeOf, authMode, authWho, clearPersonalKeys, isPersonal, keyOnly, loginSpecFor, modeSetByKey, personalStatus, savePersonalKey, setUserAuthMode, userAuthOverride } from './engineAuth.mjs';
 import { loginCode, loginEngineList, runCommandLogin, runEngineLogin } from './engineLogin.mjs';
 import { ENGINES, isAvailable } from './engines.mjs';
 import { errText, t } from './i18n.mjs';
 import { applySetting } from './settingsStore.mjs';
 import { clearPendingInput } from './pendingInput.mjs';
-import { applyAuthChange, isAdmin, statesOf } from './state.mjs';
+import { applyAuthChange, statesOf } from './state.mjs';
 import { tg } from './telegram.mjs';
 import { hCode, th } from './ui.mjs';
+import { loginSlot } from './loginState.mjs';
+import { canEnterKey, canLoginToEngine, usesPersonalSignIn, canManageSharedSignIn } from './abilities.mjs';
 
 const HTML = { parse_mode: 'HTML' };
 
@@ -24,11 +26,8 @@ export const LOGIN_TIMEOUT_MS = 10 * 60_000;
  */
 const availableLoginEngines = (userId) =>
   loginEngineList(ENGINES).filter(
-    (engine) => isAvailable(engine.id) && (loginSpecFor(userId, engine) || (!isAdmin(userId) && keyOnly(engine))) && (isAdmin(userId) || !supportsPersonal(engine) || canUseEngine(userId, engine.id)),
+    (engine) => isAvailable(engine.id) && (loginSpecFor(userId, engine) || canEnterKey(userId, engine)) && canLoginToEngine(userId, engine),
   );
-
-/** Движок принимает от сотрудника только личный ключ API (входа в учётную запись из бота у него нет). */
-const keyOnly = (engine) => Boolean(engine?.personal?.keys && !engine.personal.login);
 
 /**
  * Личный вход не будет использован движком: администратор закрепил за сотрудником общий вход, либо движок по умолчанию
@@ -37,7 +36,7 @@ const keyOnly = (engine) => Boolean(engine?.personal?.keys && !engine.personal.l
  * проверяется лишь явная настройка администратора.
  */
 const loginUnused = (userId, engine) => {
-  if (isAdmin(userId) || !supportsPersonal(engine)) return false;
+  if (!usesPersonalSignIn(userId, engine)) return false;
   if (userAuthOverride(userId, engine.id) === 'shared') return true;
   return !keyOnly(engine) && !isPersonal(userId, engine);
 };
@@ -56,19 +55,20 @@ const keyPrefixOk = (key, value) => !key?.prefix || key.prefix.some((prefix) => 
  * Доступность CLI не проверяется: даже если движок пропал с сервера, сотрудник должен суметь стереть свой ключ.
  */
 const logoutEngines = (userId) =>
-  isAdmin(userId) ? [] : loginEngineList(ENGINES).filter((engine) => supportsPersonal(engine) && personalStatus(userId, engine) !== 'unknown');
+  loginEngineList(ENGINES).filter((engine) => usesPersonalSignIn(userId, engine) && personalStatus(userId, engine) !== 'unknown');
 
 let loginSeq = 0;
 /** Короткий id входа: кнопки и обработчики старого входа не трогают следующий. */
 const newLoginId = () => (++loginSeq).toString(36);
 
 /** Вход у сотрудника идёт в любой из его тем: один вход за раз (два CLI писали бы в один личный каталог). */
-const loginBusy = (st) => statesOf(st.userId).some((s) => s.login);
+const loginBusy = (st) => statesOf(st.userId).some((s) => loginSlot.get(s));
 
 /** «Вход уже идёт» — с кнопкой отмены того входа, где бы он ни шёл. */
 function sayBusy(st) {
   const lang = langOf(st.userId);
-  const id = statesOf(st.userId).find((s) => s.login)?.login?.id;
+  const current = statesOf(st.userId).find((s) => loginSlot.get(s));
+  const id = current ? loginSlot.get(current).id : null;
   return say(st.to, t('login.busy', lang), id ? { reply_markup: { inline_keyboard: [[{ text: t('login.cancelBtn', lang), callback_data: `lg:c:${id}` }]] } } : {});
 }
 
@@ -103,7 +103,7 @@ export async function handleLogin(st) {
 export async function startLogout(st, engineId) {
   const lang = langOf(st.userId);
   const engine = ENGINES[engineId];
-  if (!engine?.personal || isAdmin(st.userId)) return say(st.to, t('login.none', lang));
+  if (!usesPersonalSignIn(st.userId, engine)) return say(st.to, t('login.none', lang));
   if (loginBusy(st)) return sayBusy(st);
   // процессы в этом движке закрываем до удаления данных входа: работающий CLI иначе успел бы записать токен обратно
   applyAuthChange(st.userId, engineId, { sync: true });
@@ -131,7 +131,7 @@ export async function startLogout(st, engineId) {
 export async function startKeyEntry(st, engineId, name = null) {
   const lang = langOf(st.userId);
   const engine = ENGINES[engineId];
-  if (!keyOnly(engine) || isAdmin(st.userId) || !isAvailable(engineId) || !canUseEngine(st.userId, engineId)) return say(st.to, t('login.none', lang));
+  if (!isAvailable(engineId) || !canEnterKey(st.userId, engine)) return say(st.to, t('login.none', lang));
   if (loginBusy(st)) return sayBusy(st);
   // администратор закрепил за сотрудником общий вход: свой ключ его не отменяет
   if (loginUnused(st.userId, engine)) return say(st.to, t('login.pinnedShared', lang, { engine: engine.label }));
@@ -146,7 +146,7 @@ export async function startKeyEntry(st, engineId, name = null) {
   login.send = (value) => saveKey(st, login, engine, key, value);
   // ожидание другого ввода (git-токен, имя файла) снимается: иначе ключ ушёл бы в тот обработчик
   clearPendingInput(st);
-  st.login = login;
+  loginSlot.set(st, login);
   log('личный ключ: ожидание', st.userId, engineId, key.name);
   login.timer = setTimeout(() => {
     void finishLogin(st, 'timeout', null, login);
@@ -159,9 +159,9 @@ export async function startKeyEntry(st, engineId, name = null) {
 }
 
 /** Завершает ожидание ключа без сообщения «вход выполнен» (вход отменили: режим или доступ изменились). */
-function cancelKeyEntry(st, login = st.login) {
-  if (!login || st.login !== login) return;
-  st.login = null;
+function cancelKeyEntry(st, login = loginSlot.get(st)) {
+  if (!login || loginSlot.get(st) !== login) return;
+  loginSlot.set(st, null);
   if (login.timer) clearTimeout(login.timer);
 }
 
@@ -170,8 +170,8 @@ function cancelKeyEntry(st, login = st.login) {
  * Вход в учётную запись (процесс CLI) команда не прерывает — его отменяет кнопка.
  */
 export function cancelLoginWait(st) {
-  if (!st.login?.keyEntry) return;
-  log('личный ключ: ожидание снято командой', st.userId, st.login.engineId);
+  if (!loginSlot.get(st)?.keyEntry) return;
+  log('личный ключ: ожидание снято командой', st.userId, loginSlot.get(st).engineId);
   cancelKeyEntry(st);
 }
 
@@ -202,17 +202,17 @@ export async function startLogin(st, engineId, { run = runEngineLogin, runComman
   const engine = ENGINES[engineId];
   // личный вход не будет использоваться движком (администратор закрепил общий режим) — говорим об этом сразу
   if (loginUnused(st.userId, engine)) return say(st.to, t('login.pinnedShared', lang, { engine: engine.label }));
-  if (keyOnly(engine) && !isAdmin(st.userId)) return startKeyEntry(st, engineId);
+  if (keyOnly(engine) && usesPersonalSignIn(st.userId, engine)) return startKeyEntry(st, engineId);
   // администратор входит в общий вход, сотрудник — в личный (в выданном ему движке)
   const spec = loginSpecFor(st.userId, engine);
-  if (!spec) return say(st.to, t(engine?.loginFromBot?.admin && !isAdmin(st.userId) ? 'admin.only' : 'login.none', lang));
-  const personal = !isAdmin(st.userId) && supportsPersonal(engine);
-  if (personal && !canUseEngine(st.userId, engineId)) return say(st.to, t('login.none', lang));
+  if (!spec) return say(st.to, t(engine?.loginFromBot?.admin && !canManageSharedSignIn(st.userId) ? 'admin.only' : 'login.none', lang));
+  if (!canLoginToEngine(st.userId, engine)) return say(st.to, t('login.none', lang));
+  const personal = usesPersonalSignIn(st.userId, engine);
   if (loginBusy(st)) return sayBusy(st);
   const login = { id: newLoginId(), engineId, agent: null, cancel: null, send: null, prompt: false, decide: null, timer: null };
   // ожидание другого ввода снимается: код входа не должен уйти в обработчик git-токена или имени файла
   clearPendingInput(st);
-  st.login = login;
+  loginSlot.set(st, login);
   log('вход из бота:', st.userId, engineId);
   login.timer = setTimeout(() => {
     void finishLogin(st, 'timeout', null, login);
@@ -221,7 +221,8 @@ export async function startLogin(st, engineId, { run = runEngineLogin, runComman
   // личный вход идёт в каталоге сотрудника и без ключей администратора, какой бы режим ему ни задали
   const authPart = personal ? { mode: 'personal' } : authWho(st.userId, engine).auth;
   const envHome = appEnvHomeOf(st.userId);
-  const who = { userId: st.userId, admin: isAdmin(st.userId), ...(envHome ? { envHome } : {}), auth: authPart };
+  // who.admin — роль для адаптера движка; сейчас совпадает с правом на общий вход
+  const who = { userId: st.userId, admin: canManageSharedSignIn(st.userId), ...(envHome ? { envHome } : {}), auth: authPart };
   login.prompt = Boolean(spec.prompt);
   login.personal = personal;
   let handle;
@@ -269,7 +270,7 @@ function showLoginLink(st, p, { confirm, login }) {
 
 /** Ссылка и код от агента в ACP-режиме: показываем и ждём кнопку пользователя. */
 function askElicitation(st, p, login) {
-  if (!login || st.login !== login) return Promise.resolve({ action: 'cancel' });
+  if (!login || loginSlot.get(st) !== login) return Promise.resolve({ action: 'cancel' });
   showLoginLink(st, p, { confirm: true, login }).catch(() => {});
   return new Promise((resolve) => {
     login.decide = resolve;
@@ -278,7 +279,7 @@ function askElicitation(st, p, login) {
 
 /** Ссылка и код из вывода CLI: подтверждать нечего, вход завершится сам. */
 function announceLogin(st, p, login) {
-  if (!login || st.login !== login) return;
+  if (!login || loginSlot.get(st) !== login) return;
   showLoginLink(st, p, { confirm: false, login }).catch(() => {});
   if (login.prompt) {
     const lang = langOf(st.userId);
@@ -304,7 +305,7 @@ function saveToken(st, engine, token) {
  * Возвращает true, если сообщение относилось ко входу.
  */
 export async function onLoginInput(st, text, { messageId } = {}) {
-  const login = st.login;
+  const login = loginSlot.get(st);
   if (!login?.prompt || !login.send) return false;
   const lang = langOf(st.userId);
   const value = String(text ?? '').trim();
@@ -356,9 +357,9 @@ function afterPersonalLogin(userId, engine) {
  * событие: позднее завершение отменённого входа не трогает начатый следом.
  */
 function finishLogin(st, reason, error = null, expected = null) {
-  const login = st.login;
+  const login = loginSlot.get(st);
   if (!login || (expected && login !== expected)) return null;
-  st.login = null;
+  loginSlot.set(st, null);
   if (login.timer) clearTimeout(login.timer);
   // ожидающий ответа агент получает отказ, а не висит до убийства процесса
   const decision = reason === 'ok' ? { action: 'accept' } : { action: 'cancel' };
@@ -394,7 +395,7 @@ export async function onLoginCallback(st, cb) {
   await tg('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
   if (arg === 'y' || arg.startsWith('y:')) {
     const id = arg.slice(2);
-    const login = st.login;
+    const login = loginSlot.get(st);
     const decide = login && (!id || login.id === id) ? login.decide : null;
     if (!decide) return say(st.to, t('login.stale', lang));
     login.decide = null;
@@ -405,9 +406,9 @@ export async function onLoginCallback(st, cb) {
   if (arg.startsWith('c:')) {
     // вход мог идти в другой теме сотрудника (кнопка из «вход уже идёт»)
     const id = arg.slice(2);
-    const owner = statesOf(st.userId).find((s) => s.login?.id === id);
+    const owner = statesOf(st.userId).find((s) => loginSlot.get(s)?.id === id);
     if (!owner) return say(st.to, t('login.stale', lang));
-    return finishLogin(owner, 'cancelled', null, owner.login);
+    return finishLogin(owner, 'cancelled', null, loginSlot.get(owner));
   }
   if (arg.startsWith('o:')) return startLogout(st, arg.slice(2));
   if (arg.startsWith('k:')) {

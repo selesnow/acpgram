@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { DEFAULT_CONTEXT_PCT, DEFAULT_IDLE_HOURS, HINT_EVERY_MS, hintDue, hygieneReason, normalizeHygiene } from '../src/app/hygiene.mjs';
+import { closeTurn, consumeSuppressed, release, takeQueued } from '../src/dialogTurn.mjs';
 
 test('hygiene: умолчания и ошибки конфига', () => {
   const errors = [];
@@ -118,7 +119,11 @@ function installAgent(st, userId, thread, usedPct = null) {
 /** Ход в теме thread: usedPct — заполненность контекста, answer — ответ агента. */
 async function turn(userId, thread, question, answer, { usedPct = null } = {}) {
   const st = getState(userId, userId, thread);
-  Object.assign(st, { busy: false, suppress: false, queued: null, onUpdate: null, requestId: null, stopTimer: null, turnId: null, perms: new Map(), asks: new Map() });
+  release(st);
+  consumeSuppressed(st);
+  takeQueued(st);
+  closeTurn(st);
+  Object.assign(st, { perms: new Map(), asks: new Map() });
   if (!st.agent) installAgent(st, userId, thread);
   st.usedPct = usedPct;
   st.nextAnswer = answer ?? 'Ответ.';

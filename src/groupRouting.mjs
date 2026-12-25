@@ -5,9 +5,9 @@
 // Модуль без прямых зависимостей от Telegram и базы: всё приходит через d (createGroupRouting), поэтому тесты не поднимают бота.
 import { GROUP_COMMANDS, SWEEP_BUDGET, addressing, createMembershipCache, dueMembers, isMemberStatus } from './app/groups.mjs';
 import { hardeningWarnIds } from './hardening.mjs';
+import { GROUP_CALLBACKS } from './features/index.mjs';
+import { isAppRecord } from './app/access.mjs';
 
-/** Префиксы кнопок, которые работают в группе: оценка ответа, [[ask:]], очередь. Остальные там закрыты. */
-export const GROUP_CALLBACKS = Object.freeze(['fb', 'ask', 'q']);
 const STATUS_ICON = { pending: '⏳', active: '✅', disabled: '⛔' };
 const trunc = (/** @type {string} */ s, /** @type {number} */ n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
@@ -86,7 +86,7 @@ export function createGroupRouting(d) {
     if (d.isAdmin(from.id)) return { ok: false, why: 'admin' };
     const user = d.db.getUser(from.id);
     if (user?.status === 'active') {
-      if (user.level !== 'app') return { ok: false, why: 'dev' };
+      if (!isAppRecord(user)) return { ok: false, why: 'dev' };
       if (user.via_group) {
         const still = await isMember(user.via_group, user.user_id);
         if (still === false) {
@@ -195,7 +195,7 @@ export function createGroupRouting(d) {
     const prefix = String(cb.data ?? '').split(':')[0];
     if (!d.groupsEnabled() || group?.status !== 'active' || !GROUP_CALLBACKS.includes(prefix)) return ack(cb);
     const user = d.db.getUser(from.id);
-    if (user?.status !== 'active' || user.level !== 'app') return ack(cb, d.t('grp.notYours', lang));
+    if (user?.status !== 'active' || !isAppRecord(user)) return ack(cb, d.t('grp.notYours', lang));
     const threadId = cb.message.is_topic_message && cb.message.message_thread_id ? cb.message.message_thread_id : null;
     const st = d.findGroupState(chatId, from.id, threadId);
     if (!st) return ack(cb, d.t('grp.notYours', lang));

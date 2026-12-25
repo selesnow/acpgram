@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { LIMIT_KEYS, checkLimits, effectiveLimits, normalizeLimits, presetOverride, waitMinutes } from '../src/app/limits.mjs';
 import { validateAppConfig } from '../src/app/config.mjs';
+import { bindRequest, release } from '../src/dialogTurn.mjs';
 
 const home = mkdtempSync(join(tmpdir(), 'acpgram-limits-'));
 process.env.ACPGRAM_HOME = home;
@@ -163,8 +164,8 @@ test('замок: начатый, но ещё не записанный ход �
   assert.ok(limitDenial(USER).retryAt > Date.now(), 'время освобождения известно и для незаписанного хода');
   a.requestId = 1; // запрос записан — он уже в базе, повторно не считается
   assert.equal(inflightTurns(USER), 0);
-  a.busy = false;
-  a.requestId = null;
+  release(a);
+  bindRequest(a, null);
   assert.equal(b.busy, false);
   assert.equal(usageOf(USER, Date.now(), { inflight: 2 }).hour.requests, 2);
   db.setUserLimits(USER, null);

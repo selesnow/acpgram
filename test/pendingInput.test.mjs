@@ -29,6 +29,12 @@ const EXPECTED_KINDS = [
   'gitIssueTitle',
   'gitIssueBody',
   'gitIssueComment',
+  'gitBranchNew',
+  'gitBranchRename',
+  'gitStashBranch',
+  'gitSubmoduleUrl',
+  'gitSubmodulePath',
+  'gitLfsPattern',
   'gitTagMessage',
   'gitRemoteName',
   'gitRemoteUrl',
@@ -53,8 +59,8 @@ const EXPECTED_KINDS = [
   'templateRun', 'skillTask', 'skillSearch',
 ];
 
-test('pendingInput: в таблице ровно 36 видов ожидания', () => {
-  assert.equal(PENDING_INPUT_KINDS.length, 36);
+test('pendingInput: в таблице ровно 42 вида ожидания', () => {
+  assert.equal(PENDING_INPUT_KINDS.length, 42);
   assert.deepEqual([...PENDING_INPUT_KINDS].sort(), [...EXPECTED_KINDS].sort());
   for (const kind of PENDING_INPUT_KINDS) assert.equal(isPendingKind(kind), true, kind);
   assert.equal(isPendingKind('unknown'), false);
@@ -64,6 +70,13 @@ test('pendingInput: в таблице ровно 36 видов ожидания'
 test('pendingInput: группа publish перечисляет свои виды в порядке обработчика', () => {
   assert.deepEqual(pendingKindsOf('publish'), ['gitNsSearch', 'gitRepoName', 'gitMrTitle']);
   assert.deepEqual(pendingKindsOf('unknown'), []);
+});
+
+test('pendingInput: незарегистрированный вид ввода — ошибка, прежнее ожидание не теряется', () => {
+  const st = {};
+  setPendingInput(st, 'fileName', { dir: 'a' }, 1);
+  assert.throws(() => setPendingInput(st, 'gitTypo'), /gitTypo/);
+  assert.equal(st.pendingInput.kind, 'fileName');
 });
 
 test('pendingInput: secret только у gitToken', () => {
@@ -117,4 +130,9 @@ test('pendingInput: помощники понимают старую форму 
   assert.equal(isPendingExpired(wait, 500 + FILE_WAIT_MS + 1), true);
   renewPendingInput(st, wait, 900);
   assert.deepEqual(st.pendingInput, { kind: 'fileContent', dir: '/p', parts: ['a.env'], replace: false, at: 900 });
+});
+
+test('pendingInput: каждый git-вид входит в группу, по которой его разбирает /git', () => {
+  const git = PENDING_INPUT_KINDS.filter((kind) => kind.startsWith('git'));
+  assert.deepEqual(git.filter((kind) => !['git', 'advanced', 'publish'].includes(PENDING_INPUTS[kind].group)), []);
 });

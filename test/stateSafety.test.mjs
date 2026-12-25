@@ -27,6 +27,7 @@ const { db } = await import('../src/ctx.mjs');
 const { AcpAgent } = await import('../src/acp.mjs');
 const { t } = await import('../src/i18n.mjs');
 const S = await import('../src/state.mjs');
+const { consumeSuppressed, release, takeQueued } = await import('../src/dialogTurn.mjs');
 
 const ADMIN = 1;
 const project = join(home, 'project');
@@ -40,9 +41,9 @@ function freshState(userId, level = 'read') {
   st.engine = 'gemini';
   st.agent = null;
   st.resumeId = null;
-  st.busy = false;
-  st.suppress = false;
-  st.queued = null;
+  release(st);
+  consumeSuppressed(st);
+  takeQueued(st);
   return st;
 }
 

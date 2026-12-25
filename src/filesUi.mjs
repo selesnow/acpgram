@@ -2,14 +2,15 @@
 // сообщения, загрузка файла с устройства, удаление. Содержимое таких файлов не попадает в запрос к модели: так в проект
 // кладут секреты (.env, ключи). Обычная отправка файла боту по-прежнему передаёт его агенту.
 import { basename, dirname, join, relative, sep } from 'node:path';
-import { db, langOf, log, say } from './ctx.mjs';
+import { canEditEngineConfig, canModifyProject } from './abilities.mjs';
+import { langOf, log, say } from './ctx.mjs';
 import { MAX_FILE_BYTES, describeAttachment, safeFileName } from './files.mjs';
 import { errText, t } from './i18n.mjs';
 import { clearPendingInput, isPendingExpired, pendingKindMatches, setPendingInput } from './pendingInput.mjs';
 import { FileError, deleteProjectFile, fmtSize, listProjectDir, projectFileInfo, relPath, resolveTarget, writeProjectFile } from './projectFiles.mjs';
 import { insideRoot, samePath } from './projects.mjs';
 import { folderRows, pathToken, tokenPath } from './projectsUi.mjs';
-import { errorRootOf, isAdmin, ownsRoot, rootOf, userPath } from './state.mjs';
+import { errorRootOf, rootOf, userPath } from './state.mjs';
 import { dest, downloadFile, tg } from './telegram.mjs';
 import { hCode, th } from './ui.mjs';
 import { pageInfo, pageNav } from './pagination.mjs';
@@ -26,19 +27,6 @@ export const INLINE_MAX = 3500;
 const SWALLOW_MS = 5000;
 /** Альбом из нескольких файлов приходит отдельными сообщениями: все они относятся к одной загрузке. */
 const ALBUM_MS = 60_000;
-
-/**
- * Может ли пользователь сам класть и удалять файлы в проекте: администратор — всегда; сотрудник — в личном
- * пространстве, а в общем корне — если его уровень разрешает агенту менять файлы («Обычный», «Полный»).
- */
-export const canManageFiles = (userId) => isAdmin(userId) || ownsRoot(userId) || ['normal', 'full'].includes(db.getUser(userId)?.level);
-
-/**
- * Может ли пользователь класть в проект настройки движков (.claude/, .gemini/, opencode.json…): в них бывают хуки и
- * серверы MCP, которые агент выполнит. Уровню «Чтение» это превратило бы чтение в запуск команд (SEC-08),
- * поэтому — только администратор и уровни, при которых агент и так меняет файлы и запускает команды.
- */
-export const canEditEngineConfig = (userId) => isAdmin(userId) || ['normal', 'full'].includes(db.getUser(userId)?.level);
 
 /** Папка проекта диалога, если она доступна (существует и лежит в корне пользователя), иначе null. */
 const projectOf = (st) => insideRoot(st.project, rootOf(st.userId));
@@ -61,7 +49,7 @@ async function filesView(st, project, dir, page = 0, lang = langOf(st.userId)) {
   ];
   rows.push(...pageNav(current, pages, (p) => `fl:o:${pathToken(dir)}:${p}`));
   if (!samePath(dir, project)) rows.push([{ text: t('proj.up', lang), callback_data: `fl:o:${pathToken(dirname(dir))}:0` }]);
-  if (canManageFiles(st.userId)) {
+  if (canModifyProject(st.userId)) {
     rows.push([
       { text: t('files.create', lang), callback_data: `fl:n:${pathToken(dir)}` },
       { text: t('files.upload', lang), callback_data: `fl:u:${pathToken(dir)}` },
@@ -90,7 +78,7 @@ function fileCard(st, project, path, lang, { confirm = false } = {}) {
   const back = { text: t('files.back', lang), callback_data: `fl:o:${pathToken(dirname(path))}:0` };
   const rows = confirm
     ? [[{ text: t('files.deleteYes', lang), callback_data: `fl:D:${tk}` }, { text: t('btn.cancel', lang), callback_data: `fl:f:${tk}` }]]
-    : [...(canManageFiles(st.userId) ? [[{ text: t('files.delete', lang), callback_data: `fl:d:${tk}` }]] : []), [back]];
+    : [...(canModifyProject(st.userId) ? [[{ text: t('files.delete', lang), callback_data: `fl:d:${tk}` }]] : []), [back]];
   const text = th(confirm ? 'files.deleteAsk' : 'files.card', lang, { path: hCode(relShow(project, path)), size: fmtSize(info.size), when });
   return { text, markup: { inline_keyboard: rows } };
 }
@@ -148,7 +136,7 @@ export async function onFilesCallback(st, cb) {
   }
   const project = projectOf(st);
   if (!project) return ack(t('state.projectGone', lang));
-  const manage = canManageFiles(st.userId);
+  const manage = canModifyProject(st.userId);
 
   if (action === 'r') {
     const job = replaceKeys.get(arg, st);
@@ -194,6 +182,17 @@ export async function onFilesCallback(st, cb) {
 }
 
 /**
+ * Хвост слишком длинного содержимого, разбитого Telegram на несколько сообщений: агенту не передаём. Проверка
+ * синхронная: части приходят одновременно, и любой await до неё пропустил бы вторую часть мимо.
+ */
+export const isFileTail = (st, now = Date.now()) => Boolean(st.swallowUntil) && now < st.swallowUntil;
+
+export async function swallowFileTail(st, messageId) {
+  await dropMessage(st, messageId, 'files: сообщение не удалено:');
+  return true;
+}
+
+/**
  * Текст пользователя, пока бот ждёт имя файла или его содержимое. Возвращает true, если текст обработан здесь:
  * агенту он тогда не передаётся. Содержимое не пишется в журнал и базу, а сообщение с ним удаляется из чата.
  * @param {{messageId?: number, now?: number}} [o]
@@ -201,10 +200,7 @@ export async function onFilesCallback(st, cb) {
 export async function onFileInput(st, text, { messageId, now = Date.now() } = {}) {
   const lang = langOf(st.userId);
   // хвост слишком длинного содержимого, разбитого Telegram на несколько сообщений: агенту не передаём
-  if (st.swallowUntil && now < st.swallowUntil) {
-    await dropMessage(st, messageId, 'files: сообщение не удалено:');
-    return true;
-  }
+  if (isFileTail(st, now)) return swallowFileTail(st, messageId);
   const wait = st.pendingInput;
   if (!pendingKindMatches(wait, ['fileName', 'fileContent'])) return false;
   const expired = isPendingExpired(wait, now);
@@ -217,7 +213,7 @@ export async function onFileInput(st, text, { messageId, now = Date.now() } = {}
     const tooLong = [...text].length > INLINE_MAX;
     if (tooLong) st.swallowUntil = now + SWALLOW_MS;
     await dropMessage(st, messageId, 'files: сообщение не удалено:');
-    if (expired || !project || !canManageFiles(st.userId)) return (await say(st.to, t('files.contentExpired', lang)), true);
+    if (expired || !project || !canModifyProject(st.userId)) return (await say(st.to, t('files.contentExpired', lang)), true);
     if (tooLong) {
       const markup = { inline_keyboard: [[{ text: t('files.upload', lang), callback_data: `fl:u:${pathToken(wait.dir)}` }]] };
       return (await say(st.to, t('files.contentLong', lang, { max: INLINE_MAX }), { reply_markup: markup }), true);
@@ -238,7 +234,7 @@ export async function onFileInput(st, text, { messageId, now = Date.now() } = {}
     clearPendingInput(st);
     return false;
   }
-  if (!project || !canManageFiles(st.userId)) {
+  if (!project || !canModifyProject(st.userId)) {
     clearPendingInput(st);
     return (await say(st.to, t('state.projectGone', lang)), true);
   }
@@ -270,7 +266,7 @@ export async function onFileUpload(st, msg, now = Date.now()) {
   if (msg.media_group_id) st.uploadGroup = { id: msg.media_group_id, dir, until: now + ALBUM_MS };
   const lang = langOf(st.userId);
   const project = projectOf(st);
-  if (!project || !canManageFiles(st.userId)) return (await say(st.to, t('state.projectGone', lang)), true);
+  if (!project || !canModifyProject(st.userId)) return (await say(st.to, t('state.projectGone', lang)), true);
   const meta = describeAttachment(msg);
   if (!meta) return false;
   if (meta.size > MAX_FILE_BYTES) return (await say(st.to, t('file.tooBig', lang)), true);

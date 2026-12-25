@@ -5,7 +5,7 @@ import { appConfig } from './app/config.mjs';
 import { hintDue, hygieneReason } from './app/hygiene.mjs';
 import { db, isAppUser, say } from './ctx.mjs';
 import { t } from './i18n.mjs';
-import { topicsOn } from './state.mjs';
+import { canUseHygiene } from './abilities.mjs';
 
 const hintKey = (userId, topic) => `hy:${userId}:${topic}`;
 const OFFER_PREFIX = 'tpo:';
@@ -29,7 +29,7 @@ export function lastTurnAt(st) {
  */
 export function hygieneDecision({ st, contextPct, prevTurnAt, stopReason, answerText, now = Date.now() }) {
   const hygiene = appConfig()?.hygiene;
-  if (!hygiene || !isAppUser(st.userId) || !st.topic || !topicsOn(st.userId)) return null;
+  if (!hygiene || !st.topic || !canUseHygiene(st.userId)) return null;
   if (!answerText || stopReason === 'cancelled' || stopReason === 'error') return null;
   if (db.scheduleByTopic(st.userId, st.topic)) return null; // тема подписки: пользователь в ней не диалогует
   const reason = hygieneReason({ contextPct, prevTurnAt, now, hygiene });

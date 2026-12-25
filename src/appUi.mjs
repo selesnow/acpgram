@@ -22,9 +22,10 @@ import { applyRootChange } from './state.mjs';
 import { maybeNotifyApp } from './warnings.mjs';
 import { currentHardening } from './hardeningRun.mjs';
 import { checkFeedbackTargets, problemLines, verifyFeedbackTargets } from './feedbackUi.mjs';
+import { activeAppUsers } from './app/access.mjs';
 
 const engineIds = () => Object.keys(ENGINES);
-const appUsers = () => db.listUsers().filter((u) => u.status === 'active' && u.level === 'app');
+const appUsers = () => activeAppUsers(db.listUsers());
 const back = (lang) => [{ text: t('cfg.btn.back', lang), callback_data: 'cfg:h' }];
 const trunc = (s, n) => (String(s).length > n ? `${String(s).slice(0, n - 1)}…` : String(s));
 

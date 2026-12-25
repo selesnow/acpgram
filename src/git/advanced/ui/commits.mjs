@@ -14,7 +14,7 @@ import {
   abortHistory, amendCommit, cherryPickCommit, commitHistory, commitSelection, commitShow, conflictFiles,
   continueHistory, markResolved, revertCommit, undoCommit,
 } from '../domain/index.mjs';
-import { advOf, backRow, code, conflictRow, diffView, HTML, safeAction } from './shared.mjs';
+import { advOf, backRow, code, conflictRow, diffView, HTML, safeAction, advSlot } from './shared.mjs';
 import { commitView, historyItemView } from './views.mjs';
 
 async function doCommit(st, project, opts, paths, message, lang, edit, view, { amend = false, all = false } = {}) {
@@ -98,7 +98,7 @@ async function onHistoryAction(st, h, ctx) {
       });
     });
   }
-  const hash = recall(st, arg)?.hash ?? st.gitAdv?.hash;
+  const hash = recall(st, arg)?.hash ?? advSlot.get(st)?.hash;
   if (!hash) return ack(t('proj.stale', lang));
   if (action === 'advh') {
     await ack();

@@ -10,6 +10,7 @@ import { matchSkills, scanSkills, searchSkills, shortDescription, skillPrompt } 
 import { saveSkillList, skillListKey } from './skills/store.mjs';
 import { escHtml as esc } from './telegram.mjs';
 import { btnText, cbCtx } from './uiActions.mjs';
+import { occupy, release, touch } from './dialogTurn.mjs';
 
 const PAGE = 8;
 const RECENT_MAX = 5;
@@ -59,9 +60,9 @@ export function createSkillsUi(d) {
     const cached = readJson(d.db.getSetting(listKey(st)));
     if (cached?.length) return { commands: cached };
     if (st.busy) return { error: tx(st, 'busy') };
-    st.busy = true;
+    occupy(st);
     // без этого агент давно молчавшего диалога закрылся бы по неактивности сразу после запуска
-    st.lastActive = Date.now();
+    touch(st);
     let notice = null;
     try {
       if (!live) notice = await d.say(st.to, tx(st, 'loading'));
@@ -72,7 +73,7 @@ export function createSkillsUi(d) {
       d.log('навыки: агент не запустился:', e.message, '| пользователь', st.userId);
       return { error: tx(st, 'startFail', { msg: d.errText(e, L(st)) }) };
     } finally {
-      st.busy = false;
+      release(st);
       if (notice?.message_id) await d.tg('deleteMessage', { chat_id: st.chatId, message_id: notice.message_id }).catch(() => {});
     }
   }

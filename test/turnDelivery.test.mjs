@@ -35,6 +35,7 @@ const { ENGINES } = await import('../src/engines.mjs');
 const { t } = await import('../src/i18n.mjs');
 const stateApi = await import('../src/state.mjs');
 const { deliverTurn } = await import('../src/turnDelivery.mjs');
+const { consumeSuppressed, release, takeQueued } = await import('../src/dialogTurn.mjs');
 
 const USER = 1;
 const project = join(home, 'project');
@@ -57,41 +58,30 @@ function state() {
   const st = stateApi.getState(USER, USER, null);
   st.agent = null;
   st.project = project;
-  st.busy = false;
-  st.suppress = false;
-  st.queued = null;
+  release(st);
+  consumeSuppressed(st);
+  takeQueued(st);
   st.perms = new Map();
   st.asks = new Map();
   return st;
 }
 
-function delivery(overrides = {}) {
-  const st = overrides.st ?? state();
+/** Аргументы доставки: ход, разобранный ответ и исход. answer и outcome дополняют значения по умолчанию. */
+function delivery({ st = state(), answer = {}, outcome = {} } = {}) {
   const sessionId = db.startSession('delivery-session', USER, USER, 'default', project, 'claude');
-  return {
+  const turn = {
     st,
     to: st.to,
-    text: 'сделай отчёт',
-    dbText: 'сделай отчёт',
     lang: 'en',
     engine: ENGINES.claude,
-    naming: false,
-    stopReason: 'end_turn',
-    error: null,
-    usage: {},
-    agent: { cwd: project },
     startedAt: Date.now() - 100,
-    steps: [],
-    sent: { text: 'Готово', paths: [] },
-    asked: { asks: [] },
-    gitted: { actions: [] },
-    titled: { title: '' },
-    answerText: 'Готово',
-    limited: false,
-    truncated: false,
     requestId: db.startRequest(sessionId, 'сделай отчёт'),
-    ...overrides,
   };
+  return [
+    turn,
+    { text: 'Готово', answerText: 'Готово', paths: [], asks: [], gitActions: [], title: null, topics: [], schedules: [], ...answer },
+    { stopReason: 'end_turn', usage: {}, agent: { cwd: project }, steps: [], limited: false, truncated: false, ...outcome },
+  ];
 }
 
 after(() => {
@@ -105,12 +95,12 @@ after(() => {
 });
 
 test('deliverTurn: файл уходит внутри rich-сообщения один раз и не дублируется отдельной отправкой', async () => {
-  const params = delivery({ sent: { text: `Отчёт \u00000\u0000 готов`, paths: [report] }, answerText: 'Отчёт готов' });
+  const params = delivery({ answer: { text: `Отчёт \u00000\u0000 готов`, paths: [report], answerText: 'Отчёт готов' } });
   resetCalls();
   failRich = false;
   failDocument = false;
   try {
-    assert.equal(await deliverTurn(params), true);
+    await deliverTurn(...params);
     const richCalls = calls.filter((c) => c.method === 'sendRichMessage');
     assert.equal(richCalls.length, 1);
     const rich = JSON.parse(richCalls[0].body.rich_message);
@@ -125,12 +115,12 @@ test('deliverTurn: файл уходит внутри rich-сообщения о
 });
 
 test('deliverTurn: отказ sendRich не роняет ответ, файлы уходят отдельно и неудавшийся файл сообщает об ошибке', async () => {
-  const params = delivery({ sent: { text: `Отчёт \u00000\u0000 готов`, paths: [report] }, answerText: 'Отчёт готов' });
+  const params = delivery({ answer: { text: `Отчёт \u00000\u0000 готов`, paths: [report], answerText: 'Отчёт готов' } });
   resetCalls();
   failRich = true;
   failDocument = true;
   try {
-    assert.equal(await deliverTurn(params), true);
+    await deliverTurn(...params);
     assert.ok(findCall('sendRichMessage'), 'попытка rich-отправки была');
     const documents = calls.filter((c) => c.method === 'sendDocument');
     assert.equal(documents.length, 1, 'файл отправлен отдельно ровно один раз');
@@ -146,37 +136,13 @@ test('deliverTurn: отказ sendRich не роняет ответ, файлы 
 
 test('deliverTurn: недоступный файл заменяется текстом file.sendFail внутри ответа', async () => {
   const missing = join(project, 'missing.txt');
-  const params = delivery({ sent: { text: `Отчёт \u00000\u0000 готов`, paths: [missing] }, answerText: 'Отчёт готов' });
+  const params = delivery({ answer: { text: `Отчёт \u00000\u0000 готов`, paths: [missing], answerText: 'Отчёт готов' } });
   resetCalls();
   failRich = false;
   failDocument = false;
-  assert.equal(await deliverTurn(params), true);
+  await deliverTurn(...params);
   const markdown = richMarkdown(findCall('sendRichMessage'));
   assert.match(markdown, /Could not send the file «missing.txt»: the file does not exist/);
   assert.equal(findCall('sendDocument'), undefined);
 });
 
-test('deliverTurn: подавленный ход завершает запрос и ничего не отправляет', async () => {
-  const st = state();
-  st.suppress = true;
-  st.queued = null; // очередь на момент остановки очистил stopUser
-  const params = delivery({ st, to: st.to });
-  resetCalls();
-  assert.equal(await deliverTurn(params), false);
-  assert.equal(st.suppress, false);
-  assert.equal(st.queued, null);
-  assert.equal(calls.length, 0);
-  assert.equal(db.unfinishedRequests().some((r) => r.id === params.requestId), false, 'запрос закрыт в базе');
-});
-
-test('deliverTurn: сообщение, поставленное в очередь после остановки, не теряется', async () => {
-  const st = state();
-  st.suppress = true;
-  const queued = { text: 'написал после /close', quote: null, messageId: null };
-  st.queued = queued;
-  const params = delivery({ st, to: st.to });
-  resetCalls();
-  assert.equal(await deliverTurn(params), true, 'очередь будет отправлена');
-  assert.equal(st.queued, queued);
-  assert.equal(calls.length, 0, 'ответ прерванного запроса не показан');
-});

@@ -77,6 +77,8 @@ export const isPendingExpired = (wait, now) => Boolean(wait?.expires && now > wa
 export const endAgent = (st, reason) => push('endAgent', { reason });
 export const errorRootOf = () => '';
 export const isAdmin = () => flag('FAKE_ADMIN');
+export const canSeeFolderOwners = () => flag('FAKE_ADMIN');
+export const canCreateProject = () => flag('FAKE_ADMIN') || flag('FAKE_PERSONAL');
 export const recentProjects = () => json('FAKE_RECENT', []);
 export const rootOf = () => env.FAKE_ROOT || 'C:/root';
 export const saveProject = (st, p) => push('saveProject', { p });

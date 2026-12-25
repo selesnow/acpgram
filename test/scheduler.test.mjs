@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { openDb } from '../src/db.mjs';
 import { BUSY_RETRY_MS, ERROR_RETRY_MS, FAIL_PAUSE, SLOT_RETRY_MS, createScheduler } from '../src/scheduler.mjs';
+import { release } from '../src/dialogTurn.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'acp-scheduler-'));
 let n = 0;
@@ -131,7 +132,7 @@ test('тема занята ходом пользователя: повтор ч
   const row = db.getSchedule(id);
   assert.equal(row.next_run_at, iso(ctl.now + BUSY_RETRY_MS));
   assert.equal(row.attempt, 1);
-  st.busy = false;
+  release(st);
   ctl.now += BUSY_RETRY_MS + 1000;
   await sch.tick();
   assert.equal(log.turns.length, 1);
@@ -380,7 +381,7 @@ test('отсрочки «занято» и «нет места» считают�
     ctl.now += BUSY_RETRY_MS + 1000;
   }
   assert.equal(db.getSchedule(id).attempt, 5);
-  st.busy = false;
+  release(st);
   ctl.slotError = true;
   await sch.tick(); // «нет места» — первая отсрочка этой причины, а не сразу отказ
   assert.equal(db.getSchedule(id).attempt, 1);

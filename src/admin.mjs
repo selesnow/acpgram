@@ -1,8 +1,8 @@
 // Управление доступом: только главный администратор. Приглашения, запросы доступа, /users (уровни, движки, модели), /active.
 // Экраны администратора — на языке администратора; сообщения сотрудникам — на языке каждого сотрудника.
 import { randomBytes } from 'node:crypto';
-import { allowAllModels, allowedCount, allowedModels, catalogOrShared, defaultEngineOf, forgetAllPersonalAuth, grantedEngines, modelRestriction, setEngineGrant, toggleModel } from './access.mjs';
-import { ADMIN_ID, APP_LEVEL, MAX_AGENTS, botInfo, db, isAppUser, isLevel, isOfferedLevel, langOf, levelDescription, levelHint, levelKeys, levelLabel, levelName, log, say, who } from './ctx.mjs';
+import { allowAllModels, allowedCount, allowedModels, catalogOrShared, defaultEngineOf, forgetAllPersonalAuth, grantedEngines, modelRestriction, setEngineGrant, toggleModel, withinAppFrame } from './access.mjs';
+import { ADMIN_ID, APP_LEVEL, MAX_AGENTS, botInfo, db, isLevel, isOfferedLevel, langOf, levelDescription, levelHint, levelKeys, levelLabel, levelName, log, say, who } from './ctx.mjs';
 import { authButtons, authDefaultsButton, authLines, defaultAuthAction, userAuthAction } from './engineAuthUi.mjs';
 import { ENGINES } from './engines.mjs';
 import { appConfig } from './app/config.mjs';
@@ -19,6 +19,7 @@ import { clearAdminInput, rootAskAction, rootButtons, rootLines, rootMenuAction,
 import { activeSessionsView, appUsageBlock, engineGrants, limitsView, modelGrantsOverview, modelGrantsView, replyKeyboard, sessionStatus, usageView } from './ui.mjs';
 import { cbCtx } from './uiActions.mjs';
 import { sendBuffer } from './telegram.mjs';
+import { activeAppUsers, isAppRecord } from './app/access.mjs';
 
 const INVITE_TTL_MS = 24 * 3600_000;
 const BOT_INVITE_TTL_MS = 15 * 60_000; // окно автоподключения после выбора уровня в /invite (t.me/botinvite/<bot>, до 10 контактов)
@@ -216,7 +217,7 @@ const usageScreen = (days, now = Date.now()) => {
   const since = new Date(now - days * 24 * 3600_000).toISOString();
   const view = usageView({ rows: db.usageSummary(new Date(now - days * 24 * 3600_000).toISOString()), days, nameOf: ownerName, lang: adminLang() });
   // пользователи приложения: расход за сутки относительно их лимитов
-  const apps = db.listUsers().filter((u) => u.status === 'active' && u.level === APP_LEVEL);
+  const apps = activeAppUsers(db.listUsers());
   const block = appUsageBlock({ rows: apps.map((u) => ({ name: userName(u), limits: limitsOf(u.user_id), usage: usageOf(u.user_id, now), votes: db.feedbackCounts(u.user_id, since) })), lang: adminLang() });
   return block ? { ...view, text: view.text + block } : view;
 };
@@ -230,9 +231,8 @@ const engineList = (userId) => {
   const granted = grantedEngines(userId);
   const def = defaultEngineOf(userId);
   // пользователю приложения показываются только движки в рамке приложения: расширить её из карточки нельзя
-  const framed = isAppUser(userId) ? Object.keys(appConfig()?.engines.allowed ?? {}) : null;
   return Object.values(ENGINES)
-    .filter((e) => !framed || framed.includes(e.id))
+    .filter((e) => withinAppFrame(userId, e.id))
     .map((e) => ({ id: e.id, label: e.label, granted: granted.includes(e.id), isDefault: e.id === def }));
 };
 
@@ -262,7 +262,7 @@ ${emailCardLine(u.user_id, al)}` + authLines(u, al) + folder,
         ...authButtons(u, al),
         ...emailCardButtons(u.user_id, al),
         ...rootButtons(u, al),
-        ...(u.level === APP_LEVEL ? [[{ text: t('limit.btn', al), callback_data: `adm:lm:${u.user_id}` }, { text: t('audit.btn', al), callback_data: `adm:jl:${u.user_id}:0` }], [{ text: t('sch.btn.userList', al), callback_data: `sch:u:${u.user_id}` }]] : []),
+        ...(isAppRecord(u) ? [[{ text: t('limit.btn', al), callback_data: `adm:lm:${u.user_id}` }, { text: t('audit.btn', al), callback_data: `adm:jl:${u.user_id}:0` }], [{ text: t('sch.btn.userList', al), callback_data: `sch:u:${u.user_id}` }]] : []),
         ...(s ? [[{ text: t('adm.killUserBtn', al), callback_data: `adm:k:${u.user_id}` }]] : []),
         [{ text: t('adm.revokeBtn', al), callback_data: `adm:r:${u.user_id}` }],
         [{ text: t('adm.toList', al), callback_data: 'adm:list' }],
@@ -376,7 +376,7 @@ async function auditAction({ al, action, id, a, b, ack, edit, cb }) {
 }
 
 async function limitsAction({ al, action, id, b, ack, edit, user }) {
-  if (user.level !== APP_LEVEL) return ack();
+  if (!isAppRecord(user)) return ack();
   if (action === 'lp') {
     if (!LIMIT_PRESETS.includes(b)) return ack();
     if (!db.setUserLimits(id, presetOverride(b, appConfig()?.limits ?? {}))) return ack(t('access.saveFail', al));
@@ -399,7 +399,7 @@ async function killAction({ al, id, b, ack, edit, user }) {
 
 async function engineAction({ al, id, b, ack, edit }) {
   if (!Object.hasOwn(ENGINES, b) || b === defaultEngineOf(id)) return ack();
-  if (isAppUser(id) && !appConfig()?.engines.allowed[b]) return ack(); // вне рамки приложения не выдаётся
+  if (!withinAppFrame(id, b)) return ack(); // вне рамки приложения не выдаётся
   const on = !grantedEngines(id).includes(b);
   // забрали движок, в котором сотрудник работает: сначала закрываем его сессии синхронно (иначе работающий агент мог
   // бы записать обновлённый вход обратно после удаления), затем отзыв удаляет личный вход

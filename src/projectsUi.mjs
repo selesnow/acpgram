@@ -5,7 +5,7 @@ import { ROOT, USER_WORKSPACES, canGoUp, createDir, findDirs, folderName, inside
 import { gitAvailable } from './git.mjs';
 import { errText, t } from './i18n.mjs';
 import { clearPendingInput, isPendingExpired, pendingKindMatches, setPendingInput } from './pendingInput.mjs';
-import { endAgent, errorRootOf, isAdmin, ownsRoot, recentProjects, rootOf, saveProject, topicsOn } from './state.mjs';
+import { endAgent, errorRootOf, recentProjects, rootOf, saveProject, topicsOn } from './state.mjs';
 import { topicLink } from './topics.mjs';
 import { newTopic } from './topicsUi.mjs';
 import { dest, tg } from './telegram.mjs';
@@ -13,6 +13,7 @@ import { hCode, hRaw, th } from './ui.mjs';
 import { pageInfo, pageNav, pagesOf } from './pagination.mjs';
 import { btnText, cancelRow, cbCtx, fmtDate } from './uiActions.mjs';
 import { createKeyRegistry } from './keyRegistry.mjs';
+import { canCreateProject, canSeeFolderOwners } from './abilities.mjs';
 
 const PAGE = 20;
 const HTML = { parse_mode: 'HTML' };
@@ -48,18 +49,12 @@ export const tokenPath = (tk) => pathKeys.get(Number(tk));
 const pathFor = (st, p, lang) => showPath(p, lang, rootOf(st.userId));
 
 /**
- * Может ли пользователь создавать папки проектов кнопкой «Новый проект»: администратор — везде, сотрудник — только
- * в личном пространстве (в общем корне папки заводит администратор).
- */
-export const canCreateProject = (userId) => isAdmin(userId) || ownsRoot(userId);
-
-/**
  * Подписи папок в навигации (функция имя → подпись для открытой папки dir). Администратору личные папки сотрудников
  * в корне проектов (имя — Telegram ID, у сотрудника режим «по ID») и папки, назначенные сотрудникам своими,
  * показываются с именем сотрудника: «123456 · @nick», «ice · @ivan». Без корня проектов подписей нет.
  */
 function folderLabeler(st, dir) {
-  if (!isAdmin(st.userId) || !ROOT) return (name) => name;
+  if (!canSeeFolderOwners(st.userId) || !ROOT) return (name) => name;
   // папки, назначенные сотрудникам своими (карточка сотрудника → «Папка проектов»): путь → имена, один раз на экран
   const owners = new Map();
   for (const u of db.listUsers?.() ?? []) {

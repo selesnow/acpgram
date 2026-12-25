@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { defineEngine, envMode } from '../contract.mjs';
 import { anyKey, googleCloud, hasGeminiLogin } from '../helpers/auth.mjs';
 import { ensureHomeDir, ensureUserHome, removeHomeDir, removePersonalDir, personalKeyStatus } from '../helpers/personal.mjs';
+import { hasFullAccess } from '../helpers/access.mjs';
 
 const GOOGLE_KEYS = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'];
 
@@ -33,7 +34,7 @@ const stripGeminiModeUpdate = (s) => s.replace(/^\s*\[MODE_UPDATE\]\s*(?:default
  * поэтому для таких сессий доверяем текущую рабочую папку через штатную переменную Gemini CLI.
  */
 function workspaceTrustEnv(who) {
-  return who && (who.admin || who.level === 'full') ? { GEMINI_CLI_TRUST_WORKSPACE: 'true' } : {};
+  return hasFullAccess(who) ? { GEMINI_CLI_TRUST_WORKSPACE: 'true' } : {};
 }
 
 export default defineEngine({

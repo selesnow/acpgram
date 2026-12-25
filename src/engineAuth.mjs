@@ -33,6 +33,9 @@ function parseMap(text) {
 /** Движок умеет личный вход сотрудника (у адаптера есть personal). */
 export const supportsPersonal = (engine) => Boolean(engine?.personal);
 
+/** Движок принимает от сотрудника только личный ключ API (входа в учётную запись из бота у него нет). */
+export const keyOnly = (engine) => Boolean(engine?.personal?.keys && !engine.personal.login);
+
 /** Настройка движка по умолчанию для сотрудников без своей: сохранённая или личный вход (если поддержан). */
 export function authDefault(engineId) {
   /** @type {any} */

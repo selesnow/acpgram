@@ -4,7 +4,7 @@ import { db, dbg, log } from './ctx.mjs';
 import { t } from './i18n.mjs';
 import { uiOf } from './appMask.mjs';
 import { stripGitMarks } from './gitMarks.mjs';
-import { forceStopAfter } from './forceStop.mjs';
+import { forceStopAfter } from './dialogTurn.mjs';
 import { stripSendMarks } from './files.mjs';
 import { dest, sendRichDraft, sendThinkingDraft, tg } from './telegram.mjs';
 import { stripTitle, stripTopicMarks } from './topics.mjs';

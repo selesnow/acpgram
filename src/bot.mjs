@@ -15,20 +15,20 @@ import { adminCommand, handleBotInvite, handleUnknownUser, onAdminCallback, swee
 import { tc } from './cli-i18n.mjs';
 import { LANGS, LANG_CODES, LANG_PICK, errText, normLang, t } from './i18n.mjs';
 import { HOME, ROOT, USER_WORKSPACES } from './projects.mjs';
-import { handleProject, onNavCallback, onProjectNameInput, onTopicListCallback } from './projectsUi.mjs';
-import { handleFiles, onFileInput, onFileUpload, onFilesCallback } from './filesUi.mjs';
+import { handleProject, onNavCallback, onTopicListCallback } from './projectsUi.mjs';
+import { handleFiles, onFilesCallback } from './filesUi.mjs';
 import { checkGit, gitCommand } from './git.mjs';
 import { GIT_AGENT_AUTH, tokenReminders } from './gitAccess.mjs';
-import { handleGit, onGitCallback, onGitInput } from './gitUi.mjs';
+import { handleGit, onGitCallback } from './gitUi.mjs';
 import { handleSessions, onSessionCallback } from './sessionsUi.mjs';
 import { onHygieneCallback, onTopicOfferCallback } from './hygieneUi.mjs';
 import { cleanupHygiene } from './hygieneView.mjs';
-import { handleSupport, onSupportCallback, onSupportInput } from './supportUi.mjs';
-import { onFeedbackCallback, onFeedbackInput, verifyFeedbackTargets } from './feedbackUi.mjs';
-import { handleProfile, onProfileCallback, onProfileInput } from './profileUi.mjs';
-import { onQuickPromptCallback, onQuickPromptInput } from './quickPromptsUi.mjs';
-import { handleTemplates, onTemplateCallback, onTemplateInput } from './templatesUi.mjs';
-import { handleSkills, onSkillSearchInput, onSkillsCallback, takeSkillTask } from './skillsWire.mjs';
+import { handleSupport, onSupportCallback } from './supportUi.mjs';
+import { onFeedbackCallback, verifyFeedbackTargets } from './feedbackUi.mjs';
+import { handleProfile, onProfileCallback } from './profileUi.mjs';
+import { onQuickPromptCallback } from './quickPromptsUi.mjs';
+import { handleTemplates, onTemplateCallback } from './templatesUi.mjs';
+import { handleSkills, onSkillsCallback } from './skillsWire.mjs';
 import { sendTopicQuickPrompts } from './quickPromptsView.mjs';
 import { handleSchedule, onScheduleCallback, scheduleDevOpen, scheduleEditText, setPinner, setScheduler } from './scheduleUi.mjs';
 import { createScheduler } from './scheduler.mjs';
@@ -44,7 +44,7 @@ import { dest, downloadFile, sendRich, tg } from './telegram.mjs';
 import { IMAGE_BLOCK_MAX, MAX_FILE_BYTES, cleanupFiles, describeAttachment, isImageMime, saveUpload, uploadsDir } from './files.mjs';
 import { archiveKind, extractArchiveAsync } from './archive.mjs';
 import { createAlbumBuffer } from './albums.mjs';
-import { dropQueue, enqueue, onAskCallback, onGrokRequestCallback, onPermissionCallback, onQueueCallback, runTurn } from './turn.mjs';
+import { dropQueue, enqueue, onAskCallback, onGrokRequestCallback, onPermissionCallback, onQueueCallback, runTurn, submitRequest } from './turn.mjs';
 import { nearCommand, quoteOf, unsupportedKind } from './incoming.mjs';
 import { onWidgetQuery } from './widgetsUi.mjs';
 import { DOCS_URL, docsMenuButton, helpMarkup, removeReplyKeyboard, replyCommandOf, replyKeyboard, startView } from './ui.mjs';
@@ -53,8 +53,9 @@ import { HOME_DIR, INSTANCE, positiveEnv } from './app.mjs';
 import { createQueue } from './queue.mjs';
 import { conflictKind, createConflictTracker, isConflict } from './pollConflict.mjs';
 import { directorySize, fitsUpload, freeBytes } from './quota.mjs';
-import { forceStopAfter } from './forceStop.mjs';
+import { forceStopAfter } from './dialogTurn.mjs';
 import { looksLikeSecret } from './pending.mjs';
+import { INPUT_CONSUMERS, onPendingInput } from './inputRouter.mjs';
 import { clearPendingInput } from './pendingInput.mjs';
 import { cleanupLogs, logError } from './log.mjs';
 import { maybeNotifyApp, maybeNotifySafety } from './warnings.mjs';
@@ -207,11 +208,9 @@ configureBotRouting({
   onAdminCallback,
   onAskCallback,
   onEngineCallback,
-  onFileInput,
   onFilesCallback,
-  onFileUpload,
-  onGitCallback,
-  onGitInput,
+  onFileUpload: INPUT_CONSUMERS.fileUpload.file,
+  onGitCallback: (st, cb) => onGitCallback(st, cb, { askAgent: submitRequest }),
   onLoginCallback,
   onLoginInput,
   cancelLoginWait,
@@ -219,7 +218,6 @@ configureBotRouting({
   onNavCallback,
   onGrokRequestCallback,
   onPermissionCallback,
-  onProjectNameInput,
   onQueueCallback,
   onScheduleCallback,
   onQuickPromptCallback,
@@ -230,24 +228,18 @@ configureBotRouting({
   onGroupsCallback: groups.onGroupsCallback,
   handleGroups: groups.handleGroups,
   onSupportReply: supportReply.onSupportReply,
-  onQuickPromptInput,
-  onTemplateInput,
   onTemplateCallback,
   handleTemplates,
   handleSkills,
   onSkillsCallback,
-  onSkillSearchInput,
-  takeSkillTask,
+  takeSkillTask: INPUT_CONSUMERS.skillTask.request,
   onFeedbackCallback,
-  onFeedbackInput,
   handleSupport,
   onHygieneCallback,
   onTopicOfferCallback,
   onSupportCallback,
-  onSupportInput,
   handleProfile,
   onProfileCallback,
-  onProfileInput,
   sendTopicQuickPrompts,
   onSessionCallback,
   scheduleDevOpen,
@@ -255,6 +247,7 @@ configureBotRouting({
   cancelSettingsInput,
   onSettingsCallback,
   onSettingsInput,
+  onPendingInput,
   onTopicListCallback,
   onTopicsCallback,
   onWidgetQuery,

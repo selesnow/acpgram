@@ -1,9 +1,10 @@
 // Команда /topics — переключение режима «диалоги» (каждая тема чата — отдельный диалог с агентом) и /new в этом режиме:
 // новая тема вместо сброса текущего диалога.
+import { canManageBot } from './abilities.mjs';
 import { botInfo, db, isAppUser, langOf, log, say } from './ctx.mjs';
 import { offerTopicButtons } from './hygieneView.mjs';
 import { errText, t } from './i18n.mjs';
-import { engineOf, errorRootOf, isAdmin, markReplyKeyboard, replyKeyboardOff, setTopicsMode, statesOf, stopUser, topicProject, topicsOn, topicsSupport, userPath } from './state.mjs';
+import { engineOf, errorRootOf, markReplyKeyboard, replyKeyboardOff, setTopicsMode, statesOf, stopUser, topicProject, topicsOn, topicsSupport, userPath } from './state.mjs';
 import { tg } from './telegram.mjs';
 import { cbCtx } from './uiActions.mjs';
 import { cleanTitle, createTopic, topicLink, topicName } from './topics.mjs';
@@ -11,7 +12,7 @@ import { replyKeyboard } from './ui.mjs';
 import { sendTopicQuickPrompts } from './quickPromptsView.mjs';
 
 const topicKeyboardExtra = (st, lang) =>
-  replyKeyboardOff(st.userId) ? {} : { reply_markup: replyKeyboard(lang, { admin: isAdmin(st.userId), topics: 'on' }) };
+  replyKeyboardOff(st.userId) ? {} : { reply_markup: replyKeyboard(lang, { admin: canManageBot(st.userId), topics: 'on' }) };
 
 const modeKeyboard = (on, lang) => ({
   inline_keyboard: [
@@ -46,7 +47,7 @@ const botSettingsKeyboard = (lang) =>
       ];
 
 const topicsView = (st, lang) => {
-  const admin = isAdmin(st.userId);
+  const admin = canManageBot(st.userId);
   if (!topicsSupport.enabled) {
     if (!admin) return { text: t('topics.unsupported', lang) };
     return { text: t('topics.unsupportedAdmin', lang), markup: { inline_keyboard: botSettingsKeyboard(lang) } };
@@ -87,7 +88,7 @@ export async function handleTopics(st) {
 
 async function onBotSettingCallback(st, cb, lang) {
   const { ack, edit } = cbCtx(st, cb, { alert: true, notModified: true, fallback: (text, markup) => say(st.to, text, markup ? { reply_markup: markup } : {}) });
-  if (!isAdmin(st.userId)) return ack(t('admin.only', lang));
+  if (!canManageBot(st.userId)) return ack(t('admin.only', lang));
   const setting = cb.data.slice('tpc:bot:'.length);
   const patches = {
     topics: topicsSupport.enabled ? { has_topics_enabled: false } : { has_topics_enabled: true, has_topic_sidebar: true },

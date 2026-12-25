@@ -3,6 +3,7 @@
 // данные доступны этому человеку (права проверяются на стороне источника данных, а не промптом). Задаёт только бот:
 // агент и пользователь значения подменить не могут (extraEnv применяется последним), а унаследованные из окружения
 // бота одноимённые переменные перекрываются.
+import { isAppRecord } from './access.mjs';
 
 /** Имена переменных личности (в песочницу проходят только они). */
 export const IDENTITY_ENV_KEYS = Object.freeze(['ACPGRAM_USER_ID', 'ACPGRAM_USERNAME', 'ACPGRAM_FIRST_NAME', 'ACPGRAM_LEVEL', 'ACPGRAM_ROLE', 'ACPGRAM_LANG', 'ACPGRAM_WORKDIR', 'ACPGRAM_EMAIL', 'ACPGRAM_TZ']);
@@ -19,7 +20,7 @@ const clean = (/** @type {unknown} */ v) =>
  */
 export function identityEnv({ userId, username, firstName, level, admin = false, lang, workdir = null, email = null, tz = null }) {
   // роль: admin — главный администратор, app — пользователь приложения, иначе разработчик
-  const role = admin ? 'admin' : level === 'app' ? 'app' : 'developer';
+  const role = admin ? 'admin' : isAppRecord({ level }) ? 'app' : 'developer';
   return {
     ACPGRAM_USER_ID: String(userId),
     ACPGRAM_USERNAME: clean(username),

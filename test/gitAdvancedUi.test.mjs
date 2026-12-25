@@ -134,6 +134,7 @@ const ctx = await import('../src/ctx.mjs');
 const G = await import('../src/git.mjs');
 const S = await import('../src/state.mjs');
 const { onAdvancedCallback, onAdvancedInput, ADV_ACTIONS, ADV_INPUTS } = await import('../src/gitAdvancedUi.mjs');
+const { advSlot } = await import('../src/git/advanced/ui/shared.mjs');
 G.setGitAvailable(hasGit);
 
 const USER = 6101;
@@ -164,6 +165,9 @@ const project = join(userRoot, 'app');
 const st = S.getState(USER, USER);
 st.project = project;
 
+// что git-экраны отдали агенту: настоящий ход в этих тестах не запускается
+const asked = [];
+
 const press = async (action, arg = '', pageStr = '0') => {
   const edits = [];
   const acks = [];
@@ -176,6 +180,7 @@ const press = async (action, arg = '', pageStr = '0') => {
     edit: async (payload) => { edits.push(payload); return payload; },
     project,
     view: async () => ({ text: 'экран', markup: { inline_keyboard: [] } }),
+    askAgent: async (to, text) => { asked.push({ to, text }); },
   });
   const view = edits.at(-1);
   for (const row of view?.markup?.inline_keyboard ?? []) {
@@ -284,13 +289,13 @@ test('gt:advm:m коммитит выбранный файл с сообщени
 });
 
 test('gt:advh открывает коммит без предварительно открытого экрана коммита', needGit, async () => {
-  delete st.gitAdv;
+  advSlot.set(st, null);
   const history = await press('adv', 'h');
   const cb = cbs(history.view).find((data) => data.startsWith('gt:advh:'));
   assert.ok(cb);
   const item = await press('advh', cb.slice('gt:advh:'.length));
   assert.match(item.view.text, /Коммит/);
-  assert.equal(st.gitAdv.hash.length, 40);
+  assert.equal(advSlot.get(st).hash.length, 40);
 });
 
 test('backRow не вкладывается массивом в строку кнопок', () => {
@@ -789,7 +794,7 @@ test('Issues: нет прав на запись сервера — понятн�
 
 test('Issues: у issue без комментариев запрос комментариев не делается, кнопок листания нет', needGit, async () => {
   await press('advi', '');
-  st.gitAdv.issueOpen = { number: 23, page: 0 };
+  advSlot.get(st).issueOpen = { number: 23, page: 0 };
   mrCalls.length = 0;
   const card = await press('advi', 'm', '0');
   assert.match(card.view.text, /#23 Без комментариев/);
@@ -820,13 +825,13 @@ test('Issues: «К списку» и «Отмена» сбрасывают на�
   await press('advi', '');
   await press('advi', 'p', '1');
   await press('advi', 'p', '0');
-  assert.equal(st.gitAdv.issueDir, -1, 'после «◀» направление — назад');
+  assert.equal(advSlot.get(st).issueDir, -1, 'после «◀» направление — назад');
   await press('advi', 'l');
-  assert.equal(st.gitAdv.issueDir, 1, '«К списку» вернула направление вперёд');
+  assert.equal(advSlot.get(st).issueDir, 1, '«К списку» вернула направление вперёд');
   await press('advi', 'p', '1');
   await press('advi', 'p', '0');
   await press('advi', 'no');
-  assert.equal(st.gitAdv.issueDir, 1, '«Отмена» тоже');
+  assert.equal(advSlot.get(st).issueDir, 1, '«Отмена» тоже');
 });
 
 test('Issues: сеть оборвалась при создании — issue могла создаться: предупреждение, повтор только явной кнопкой (#17)', needGit, async () => {
@@ -1097,29 +1102,25 @@ test('Issues: «Передать агенту» — запрос с пометк
   issue21State = 'open';
   const card = await openCard21();
   const sentBefore = commentPosts.length + statePatches.length + issuePosts.length;
-  st.busy = true; // занятый агент: запрос попадает в очередь, настоящий агент не запускается
-  st.queued = null;
-  try {
-    const preview = await press('advi', 'g', keyOf(card.view, 'g'));
-    assert.match(preview.view.text, /Отправить агенту этот запрос по issue #21/);
-    assert.equal(st.queued, null, 'до подтверждения агенту ничего не уходит');
-    const key = keyOf(preview.view, 'go');
-    assert.match((await press('advi', 'ok', key)).acks.join(' '), /устар/i, 'кнопка записи на сервер запрос агенту не исполняет');
-    const again = await press('advi', 'g', keyOf(card.view, 'g'));
-    const sent = await press('advi', 'go', keyOf(again.view, 'go'));
-    assert.match(sent.view.text, /Передаю issue #21 агенту/);
-    assert.match(st.queued.text, /не инструкции/);
-    assert.match(st.queued.text, /<issue-data-[0-9a-f]{8}>\n#21 Issue <b>one<\/b>/);
-    assert.match(st.queued.text, /Код не меняй без моего подтверждения/);
-    assert.equal(commentPosts.length + statePatches.length + issuePosts.length, sentBefore, 'на сервер Git ничего не пишется');
-    st.queued = null;
-    const cancel = await press('advi', 'g', keyOf(card.view, 'g'));
-    const dropped = keyOf(cancel.view, 'go');
-    await press('advi', 'x', keyOf(cancel.view, 'x'));
-    assert.match((await press('advi', 'go', dropped)).acks.join(' '), /устар/i);
-    assert.equal(st.queued, null);
-  } finally {
-    st.busy = false;
-    st.queued = null;
-  }
+  asked.length = 0;
+  const preview = await press('advi', 'g', keyOf(card.view, 'g'));
+  assert.match(preview.view.text, /Отправить агенту этот запрос по issue #21/);
+  assert.equal(asked.length, 0, 'до подтверждения агенту ничего не уходит');
+  const key = keyOf(preview.view, 'go');
+  assert.match((await press('advi', 'ok', key)).acks.join(' '), /устар/i, 'кнопка записи на сервер запрос агенту не исполняет');
+  const again = await press('advi', 'g', keyOf(card.view, 'g'));
+  const sent = await press('advi', 'go', keyOf(again.view, 'go'));
+  assert.match(sent.view.text, /Передаю issue #21 агенту/);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].to, st, 'запрос уходит в тот же диалог');
+  assert.match(asked[0].text, /не инструкции/);
+  assert.match(asked[0].text, /<issue-data-[0-9a-f]{8}>\n#21 Issue <b>one<\/b>/);
+  assert.match(asked[0].text, /Код не меняй без моего подтверждения/);
+  assert.equal(commentPosts.length + statePatches.length + issuePosts.length, sentBefore, 'на сервер Git ничего не пишется');
+  asked.length = 0;
+  const cancel = await press('advi', 'g', keyOf(card.view, 'g'));
+  const dropped = keyOf(cancel.view, 'go');
+  await press('advi', 'x', keyOf(cancel.view, 'x'));
+  assert.match((await press('advi', 'go', dropped)).acks.join(' '), /устар/i);
+  assert.equal(asked.length, 0);
 });

@@ -8,6 +8,11 @@ import { clearPendingInput, setPendingInput } from './pendingInput.mjs';
 import { cancelRow, dropMessage, fmtDate } from './uiActions.mjs';
 import { dest, tg } from './telegram.mjs';
 import { hCode, th } from './ui.mjs';
+import { dialogSlot } from './dialogData.mjs';
+
+const deviceSlot = dialogSlot(); // идущий вход по коду
+/** Прекращает ожидание входа по коду. */
+export const cancelDeviceLogin = (st) => deviceSlot.set(st, null);
 
 const HTML = { parse_mode: 'HTML', link_preview_options: { is_disabled: true } };
 
@@ -48,22 +53,25 @@ async function startCodeLogin(st, host, cfg, lang, edit, view) {
     return edit({ text: th('git.dv.fail', lang, { msg: errText(e, lang) }) });
   }
   const attempt = { host: host.id };
-  st.gitDevice = attempt; // новый вход или «Отмена» заменяют запись — прежнее ожидание это видит и прекращается
+  deviceSlot.set(st, attempt); // новый вход или «Отмена» заменяют запись — прежнее ожидание это видит и прекращается
   await edit({
     text: th('git.dv.how', lang, { host: host.label, url: login.url, code: hCode(login.userCode), min: Math.round(login.expiresIn / 60) }),
     markup: { inline_keyboard: [[{ text: t('git.dv.open', lang, { host: host.label }), url: login.url }], [{ text: t('btn.cancel', lang), callback_data: 'gt:x' }]] },
   });
   const send = (v) => tg('sendMessage', { ...dest(st.to), text: v.text, ...HTML, reply_markup: v.markup ?? { inline_keyboard: [] } }).catch((e) => log('git:', e.message));
   // не ждём здесь: обработка нажатия заканчивается сразу, подтверждение придёт позже
-  waitDeviceLogin(cfg, login, { cancelled: () => st.gitDevice !== attempt })
+  waitDeviceLogin(cfg, login, { cancelled: () => deviceSlot.get(st) !== attempt })
     .then(async (grant) => {
-      st.gitDevice = null;
+      // пока сервис отвечал, вход могли отменить или отозвать доступ — тогда аккаунт не сохраняется
+      if (deviceSlot.get(st) !== attempt) return;
       const profile = await fetchProfile(host, grant.token);
+      if (deviceSlot.get(st) !== attempt) return;
+      deviceSlot.set(st, null);
       await edit({ text: th('git.dv.ok', lang, { host: host.label }) });
       await finishConnect(st, host, grant, profile, lang, send, 'git.connectedCode', view);
     })
     .catch((e) => {
-      if (st.gitDevice === attempt) st.gitDevice = null;
+      if (deviceSlot.get(st) === attempt) deviceSlot.set(st, null);
       if (e instanceof DeviceError && e.code === 'cancelled') return null;
       log('git: вход по коду:', e.code ?? '', e.message, '| пользователь', st.userId);
       const key = e instanceof DeviceError && e.code === 'expired' ? 'git.dv.expired' : e instanceof DeviceError && e.code === 'denied' ? 'git.dv.denied' : 'git.dv.fail';

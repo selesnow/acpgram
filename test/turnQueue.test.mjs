@@ -54,6 +54,7 @@ const { t } = await import('../src/i18n.mjs');
 const { placeAsks } = await import('../src/asks.mjs');
 const { getState, topicsSupport } = await import('../src/state.mjs');
 const { drainQueue, dropQueue, enqueue, onAskCallback, onQueueCallback } = await import('../src/turn.mjs');
+const { consumeSuppressed, release, takeQueued } = await import('../src/dialogTurn.mjs');
 
 const USER = 1;
 const project = join(home, 'project');
@@ -70,9 +71,9 @@ function freshState() {
   st.agent = null;
   st.engine = 'claude';
   st.project = project;
-  st.busy = false;
-  st.suppress = false;
-  st.queued = null;
+  release(st);
+  consumeSuppressed(st);
+  takeQueued(st);
   st.perms = new Map();
   st.asks = new Map();
   return st;
@@ -198,7 +199,7 @@ test('очередь: уведомление, отправленное уже п
   await held.started;
   const notice = calls.find((c) => isQueueNotice(c.method, c.body));
   assert.ok(notice, 'уведомление очереди отправляется');
-  st.busy = false; // ход закончился, пока уведомление ещё в пути
+  release(st); // ход закончился, пока уведомление ещё в пути
   const turn = drainQueue(st);
   held.release();
   await pending;
@@ -263,7 +264,7 @@ test('onAskCallback: callback без темы находит кнопку дру
     target.engine = 'claude';
     target.project = project;
     target.busy = true;
-    target.queued = null;
+    takeQueued(target);
     const wrong = freshState();
     const text = placeAsks(target, '\u00010\u0001', [['Да', 'Нет']]);
     const data = /ask:[\w-]+:0/.exec(text)?.[0];

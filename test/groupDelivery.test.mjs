@@ -1,5 +1,6 @@
 // Рабочие группы (этап 5D), доставка и состояние: ключи диалогов не пересекаются с личными, адрес ответа с реплаем,
 // в группе нет черновика (sendMessageDraft), а есть редактируемый статус, который удаляется; файлы по groups.filesInPrivate.
+import { release } from '../src/dialogTurn.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -60,7 +61,7 @@ after(() => {
 });
 
 const stub = (st, reply) => {
-  st.busy = false;
+  release(st);
   st.agent = {
     engine: getEngine('claude'), cwd: cfg.appRoot(), sessionId: `s${Math.random()}`, mode: 'default', caps: {}, applied: {}, promptCount: 0, closed: false,
     request: () => Promise.resolve({}), cancel() {}, close() {}, onPermission: () => ({ outcome: 'cancelled' }),

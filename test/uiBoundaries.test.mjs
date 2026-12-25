@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { release, takeQueued } from '../src/dialogTurn.mjs';
 
 const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'acpgram-ui-boundaries-')));
 process.env.ACPGRAM_HOME = home;
@@ -63,8 +64,8 @@ function freshState(userId = USER) {
   st.agent = null;
   st.engine = 'gemini';
   st.project = project;
-  st.busy = false;
-  st.queued = null;
+  release(st);
+  takeQueued(st);
   st.perms = new Map();
   st.asks = new Map();
   return st;
@@ -254,7 +255,7 @@ test('виджет сессий: занятый диалог, отсутству
   st.busy = true;
   await onWidgetQuery(widgetQuery('s:acp-1'));
   assert.match(JSON.parse(findCall('answerWidgetQuery').body.data).t, /Stop the current request/);
-  st.busy = false;
+  release(st);
 
   calls.length = 0;
   await onWidgetQuery(widgetQuery('s:нет'));

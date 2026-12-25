@@ -32,6 +32,7 @@ const { ENGINES } = await import('../src/engines.mjs');
 const { t } = await import('../src/i18n.mjs');
 const stateApi = await import('../src/state.mjs');
 const sessionsUi = await import('../src/sessionsUi.mjs');
+const { consumeSuppressed, release, takeQueued } = await import('../src/dialogTurn.mjs');
 
 const USER = 1;
 const project = join(home, 'project');
@@ -49,9 +50,9 @@ function state() {
   st.agent = null;
   st.engine = 'gemini';
   st.project = project;
-  st.busy = false;
-  st.suppress = false;
-  st.queued = null;
+  release(st);
+  consumeSuppressed(st);
+  takeQueued(st);
   st.resumeId = null;
   st.perms = new Map();
   st.asks = new Map();
@@ -179,7 +180,7 @@ test('onSessionCallback: занятый диалог не возобновляе
   assert.equal(findCall('answerCallbackQuery').body.text, t('busy.stop', 'en'));
   assert.equal(findCall('editMessageText'), undefined);
   assert.equal(st.agent.sessionId, 'active');
-  st.busy = false;
+  release(st);
 });
 
 test('resumeSession: успех переключает движок и отправляет в возобновлённую сессию сообщение из очереди', async () => {

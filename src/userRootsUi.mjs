@@ -1,6 +1,7 @@
 // Экран администратора «Папка проектов» в карточке сотрудника: весь корень, личная папка по ID, своя папка (навигатор,
 // создание папки, ввод пути) или общая настройка. Назначение и проверки — userRoots.mjs.
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { canManageUsers } from './abilities.mjs';
 import { DATA_DIR, ENV_PATH } from './app.mjs';
 import { ADMIN_ID, db, langOf, say, who } from './ctx.mjs';
 import { t } from './i18n.mjs';
@@ -190,7 +191,7 @@ export function clearAdminInput(cb) {
 export async function onUserRootInput(st, text, now = Date.now()) {
   const wait = st.pendingInput;
   if (!pendingKindMatches(wait, ['userRootNew', 'userRootPath'])) return false;
-  if (st.userId !== ADMIN_ID || isPendingExpired(wait, now)) {
+  if (!canManageUsers(st.userId) || isPendingExpired(wait, now)) {
     clearPendingInput(st);
     return false;
   }

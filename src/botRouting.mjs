@@ -1,7 +1,10 @@
 import { rmSync } from 'node:fs';
 import { replyKeyboardKey, replyKeyboardOffKey } from './uiReply.mjs';
 import { neutralizeTgTags } from './uiShared.mjs';
-import { levelUsable } from './app/access.mjs';
+import { levelUsable, activeAppUsers } from './app/access.mjs';
+import { allFeatures } from './features/index.mjs';
+import { buildRoutes } from './features/table.mjs';
+import { setReceiving } from './dialogTurn.mjs';
 
 /** Есть ли у пользователя доступ: администратор или активный сотрудник. */
 /**
@@ -32,6 +35,12 @@ const sendLangPicker = (d, chatId) =>
  * разработчику и администратору разрешено всё, как раньше. Без d.commandAllowed (тесты, старые вызовы) — всё разрешено.
  */
 const allowedCmd = (d, userId, name) => d.commandAllowed?.(userId, name) ?? true;
+
+/** Почему пользователю нельзя выполнить команду: ключ текста отказа или null. */
+const commandRefusal = (d, userId, command) => {
+  if (command.admin && !d.isAdmin(userId)) return 'admin.only';
+  return allowedCmd(d, userId, command.name) ? null : 'cmd.unavailable';
+};
 /** Пользователь приложения: поток /files, /git, /project для него закрыт, ввод в этих потоках не перехватывается. */
 const isApp = (d, userId) => Boolean(d.isAppUser?.(userId));
 
@@ -136,45 +145,34 @@ function newCommand(d, st) {
 }
 
 /**
- * Команды бота — единственный список: по нему работают разбор текста (handleText), меню Telegram (menuFor), кнопки
- * экрана /start (onUiCallback) и перенос команды из темы, созданной Telegram, в General (BOT_COMMANDS).
+ * Команды самого диалога. Остальные объявляют фичи (features/); порядок всех — COMMAND_ORDER. По таблице работают разбор
+ * текста, меню Telegram (menuFor), кнопки экрана /start и перенос команды из темы, созданной Telegram, в General.
  *   aliases — другие имена команды; admin — только главному администратору; menu — показывать в меню команд
- *   (функция — по условию); button — есть кнопка ui:<имя> на экране /start; run(d, st, arg) — выполнение.
- * Порядок — порядок в меню: сначала команды администратора.
+ *   (значение или функция (admin, app)); button — есть кнопка ui:<имя> на экране /start.
  */
-export const COMMANDS = [
-  { name: 'active', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/active') },
-  { name: 'users', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/users') },
-  { name: 'groups', admin: true, menu: (_d, admin) => admin, run: (d, st) => d.handleGroups(st) },
-  { name: 'invite', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/invite') },
-  { name: 'usage', admin: true, menu: true, button: true, run: (d, st) => d.adminCommand(st.to, '/usage') },
-  { name: 'settings', admin: true, menu: (_d, admin) => admin, button: true, run: (d, st) => d.handleSettings(st) },
-  { name: 'login', menu: true, button: true, run: (d, st) => d.handleLogin(st) },
-  { name: 'project', menu: true, button: true, run: (d, st, arg) => d.handleProject(st, arg) },
-  { name: 'files', menu: true, button: true, run: (d, st) => d.handleFiles(st) },
-  { name: 'git', menu: true, button: true, run: (d, st) => d.handleGit(st) },
-  { name: 'engine', menu: true, button: true, run: (d, st, arg) => d.handleEngine(st, arg) },
-  { name: 'model', menu: true, button: true, run: (d, st, arg) => d.handleModel(st, arg) },
-  { name: 'skills', menu: true, button: true, run: (d, st, arg) => d.handleSkills(st, arg) },
-  { name: 'new', menu: true, button: true, run: newCommand },
-  { name: 'sessions', menu: true, button: true, run: (d, st) => d.handleSessions(st) },
-  { name: 'stop', menu: true, button: true, run: stopCommand },
-  { name: 'close', aliases: ['exit'], menu: true, button: true, run: closeCommand },
-  { name: 'topics', menu: (d, admin) => admin || d.topicsSupport.enabled, button: true, run: (d, st) => d.handleTopics(st) },
-  { name: 'schedule', menu: (d, admin, app) => admin || Boolean(app) || Boolean(d.scheduleDevOpen?.()), run: (d, st) => d.handleSchedule(st) },
-  { name: 'profile', menu: true, button: true, run: (d, st) => d.handleProfile(st) },
-  { name: 'templates', menu: (_d, _admin, app) => Boolean(app), button: true, run: (d, st) => d.handleTemplates(st) },
-  { name: 'support', menu: (_d, _admin, app) => Boolean(app), button: true, run: (d, st) => d.handleSupport(st) },
-  { name: 'language', aliases: ['lang'], menu: true, button: true, run: languageCommand },
-  { name: 'keyboard', menu: true, run: (d, st, arg) => sendReplyKeyboard(d, st, arg) },
-  { name: 'help', menu: true, run: helpCommand },
-  { name: 'start', menu: true, run: sendStart },
-];
+const dialogFeature = (d) => ({
+  name: 'dialog',
+  commands: [
+    { name: 'new', menu: true, button: true, run: (st) => newCommand(d, st) },
+    { name: 'stop', menu: true, button: true, run: (st) => stopCommand(d, st) },
+    { name: 'close', aliases: ['exit'], menu: true, button: true, run: (st) => closeCommand(d, st) },
+    { name: 'language', aliases: ['lang'], menu: true, button: true, run: (st, arg) => languageCommand(d, st, arg) },
+    { name: 'keyboard', menu: true, run: (st, arg) => sendReplyKeyboard(d, st, arg) },
+    { name: 'help', menu: true, run: (st) => helpCommand(d, st) },
+    { name: 'start', menu: true, run: (st) => sendStart(d, st) },
+  ],
+});
+
+/** Порядок команд — порядок в меню: сначала команды администратора. */
+const COMMAND_ORDER = ['active', 'users', 'groups', 'invite', 'usage', 'settings', 'login', 'project', 'files', 'git', 'engine', 'model', 'skills', 'new', 'sessions', 'stop', 'close', 'topics', 'schedule', 'profile', 'templates', 'support', 'language', 'keyboard', 'help', 'start'];
+
+const routesFor = (d, dialog = dialogFeature(d)) => buildRoutes([...allFeatures(d), dialog], COMMAND_ORDER);
+
+/** Все команды бота: имена, флаги и порядок (обработчики здесь не подключены). */
+export const COMMANDS = routesFor({}).commands;
 
 /** Имена всех команд бота с псевдонимами: только они переносятся из темы, созданной Telegram, в General. */
 export const BOT_COMMANDS = new Set(COMMANDS.flatMap((c) => [c.name, ...(c.aliases ?? [])]));
-
-export const commandsFor = (d) => COMMANDS.map((c) => ({ ...c, run: (st, arg) => c.run(d, st, arg) }));
 
 /** Запрос агенту: если диалог занят — в очередь (уйдёт следующим), иначе сразу. */
 const sendToAgent = (d, st, text, opts = {}) => (st.busy ? d.enqueue(st, text, opts) : d.runTurn(st, text, opts));
@@ -185,35 +183,26 @@ const sendToAgent = (d, st, text, opts = {}) => (st.busy ? d.enqueue(st, text, o
  * команды не объявил, это, скорее всего, опечатка: спрашиваем, а не тратим запрос.
  * @param {{quote?: string|null}} [opts] quote — фрагмент прошлого сообщения, на которое отвечает пользователь
  */
-async function handleTextWith(d, st, text, { quote = null, messageId = null } = {}) {
+async function handleTextWith(d, commands, st, text, { quote = null, messageId = null } = {}) {
   const lang = d.langOf(st.userId);
   const m = /^\/(\w+)(?:@\w+)?(?:\s+([\s\S]*))?$/.exec(text);
   const label = text.trim();
   const reply = label ? d.replyCommandOf(label) : null;
   const name = m?.[1]?.toLowerCase() || reply?.name;
-  const command = name ? commandsFor(d).find((c) => c.name === name || c.aliases?.includes(name)) : null;
+  const command = name ? commands.find((c) => c.name === name || c.aliases?.includes(name)) : null;
   if (command) {
     d.clearPendingInput(st);
     d.cancelSettingsInput(st.userId);
     d.cancelLoginWait?.(st); // команда снимает ожидание личного ключа: следующие сообщения — обычные
-    if (command.admin && !d.isAdmin(st.userId)) return d.say(st.to, d.t('admin.only', lang));
-    if (!allowedCmd(d, st.userId, command.name)) return d.say(st.to, d.t('cmd.unavailable', lang));
+    const refusal = commandRefusal(d, st.userId, command);
+    if (refusal) return d.say(st.to, d.t(refusal, lang));
     const arg = m?.[2];
     return arg === undefined ? command.run(st) : command.run(st, arg);
   }
 
   if (await d.onSettingsInput(st, text)) return;
-  if (d.onQuickPromptInput && (await d.onQuickPromptInput(st, text))) return;
-  if (d.onTemplateInput && (await d.onTemplateInput(st, text))) return;
-  if (d.onSkillSearchInput && (await d.onSkillSearchInput(st, text))) return;
-  if (d.onProfileInput && (await d.onProfileInput(st, text, { messageId }))) return;
-  if (d.onFeedbackInput && (await d.onFeedbackInput(st, text))) return;
-  if (d.onSupportInput && (await d.onSupportInput(st, text))) return;
-  if (!isApp(d, st.userId)) {
-    if (await d.onProjectNameInput(st, text)) return;
-    if (await d.onFileInput(st, text, { messageId })) return;
-    if (await d.onGitInput(st, text, { messageId })) return;
-  }
+  // всё, чего ждут экраны бота: получатель объявлен по виду ожидания в фиче (features/)
+  if (await d.onPendingInput(st, text, { messageId, appUser: isApp(d, st.userId) })) return;
   if (d.onLoginInput && (await d.onLoginInput(st, text, { messageId }))) return;
   if (d.looksLikeSecret(text)) {
     if (messageId) d.tg('deleteMessage', { chat_id: st.chatId, message_id: messageId }).catch(() => {});
@@ -224,7 +213,7 @@ async function handleTextWith(d, st, text, { quote = null, messageId = null } = 
   if (skillTask) return sendToAgent(d, st, skillTask, { quote });
   const agentCommands = d.engineOf(st).agentCommands ?? [];
   if (name && !agentCommands.includes(name) && !st.agent?.commands?.has(name)) {
-    const guess = d.nearCommand(name, COMMANDS.filter((c) => (!c.admin || d.isAdmin(st.userId)) && allowedCmd(d, st.userId, c.name)).map((c) => c.name));
+    const guess = d.nearCommand(name, commands.filter((c) => !commandRefusal(d, st.userId, c)).map((c) => c.name));
     if (guess) {
       st.rawCommand = text;
       return d.say(st.to, d.t('cmd.typo', lang, { cmd: name, guess }), {
@@ -252,14 +241,11 @@ async function onRawCommandCallback(d, st, cb) {
  * (язык меню задаёт приложение Telegram, а не /language). У администратора — дополнительно /users, /active, /invite.
  */
 const menuForWith = (d, lang, admin) =>
-  COMMANDS.filter((c) => (typeof c.menu === 'function' ? c.menu(d, admin) : c.menu) && (admin || !c.admin)).map((c) => ({ command: c.name, description: d.t(`menu.${c.name}`, lang) }));
-
-/** Префикс колбэка → команда, которой он принадлежит: по нему закрываются старые кнопки закрытых команд. */
-const GATED_PREFIXES = { nav: 'project', fl: 'files', gt: 'git', eng: 'engine', mdl: 'model', lg: 'login', sch: 'schedule', tm: 'templates', tp: 'templates', sk: 'skills' };
+  routesFor(d).commands.filter((c) => (typeof c.menu === 'function' ? c.menu(admin) : c.menu) && (admin || !c.admin)).map((c) => ({ command: c.name, description: d.t(`menu.${c.name}`, lang) }));
 
 /** Меню команд пользователя приложения: только разрешённые ему команды. */
 const menuForUser = (d, lang, allow) =>
-  COMMANDS.filter((c) => !c.admin && (typeof c.menu === 'function' ? c.menu(d, false, true) : c.menu) && allow(c.name)).map((c) => ({ command: c.name, description: d.t(`menu.${c.name}`, lang) }));
+  routesFor(d).commands.filter((c) => !c.admin && (typeof c.menu === 'function' ? c.menu(false, true) : c.menu) && allow(c.name)).map((c) => ({ command: c.name, description: d.t(`menu.${c.name}`, lang) }));
 
 const menuKey = (userId) => `menu:${userId}`;
 
@@ -294,7 +280,7 @@ async function setupCommandsWith(d) {
   }
   await d.tg('setChatMenuButton', { menu_button: d.docsMenuButton() });
   // свои меню пользователей приложения (после перезапуска, смены конфига или прав)
-  for (const u of d.db.listUsers?.() ?? []) if (u.status === 'active' && u.level === 'app') await refreshUserMenuWith(d, u.user_id);
+  for (const u of activeAppUsers(d.db.listUsers?.() ?? [])) await refreshUserMenuWith(d, u.user_id);
 }
 
 /**
@@ -357,7 +343,17 @@ export const createBotRouting = (d) => {
   const updateHits = new Map();
   const receiveQueue = d.createQueue(1);
   const reservedUploads = new Map();
-  const commands = commandsFor(d);
+  // кнопки самого диалога: им нужны таблица команд и разбор текста этого экземпляра
+  const dialog = dialogFeature(d);
+  const routes = routesFor(d, {
+    ...dialog,
+    callbacks: {
+      'cmd:raw': { command: null, run: (st, cb) => onRawCommandCallback(d, st, cb) },
+      ui: { command: null, run: (st, cb) => onUiCallback(st, cb) },
+      lang: { command: null, run: (st, cb) => onLangCallback(d, st, cb) },
+    },
+  });
+  const commands = routes.commands;
   const UPDATE_LIMIT = d.UPDATE_LIMIT ?? 20;
   const UPDATE_WINDOW_MS = d.UPDATE_WINDOW_MS ?? 10_000;
 
@@ -387,7 +383,7 @@ export const createBotRouting = (d) => {
   }
 
   function handleText(st, text, opts) {
-    return handleTextWith(d, st, text, opts);
+    return handleTextWith(d, commands, st, text, opts);
   }
 
   async function onUiCallback(st, cb) {
@@ -458,7 +454,7 @@ export const createBotRouting = (d) => {
     const lang = d.langOf(st.userId);
     if (st.receiving) return d.say(st.to, d.t('file.receiving', lang));
     if (st.busy) return d.say(st.to, d.t('busy.running', lang), { reply_markup: stopMarkup(d, lang) });
-    st.receiving = true;
+    setReceiving(st, true);
     try {
       const files = await receiveQueue.add(async () => {
         const out = [];
@@ -478,7 +474,7 @@ export const createBotRouting = (d) => {
       const caption = msgs.map((m) => m.caption?.trim()).find(Boolean) ?? '';
       return await d.runTurn(st, d.takeSkillTask?.(st, caption) ?? caption, { files });
     } finally {
-      st.receiving = false;
+      setReceiving(st, false);
     }
   }
 
@@ -526,42 +522,15 @@ export const createBotRouting = (d) => {
 
   async function callbackUpdate(from, cb, chatId, threadId, groupState = null) {
     const data = cb.data || '';
-    if (data.startsWith('adm:')) return d.isAdmin(from.id) ? d.onAdminCallback(cb) : d.tg('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
-    if (data.startsWith('grp:')) return d.isAdmin(from.id) ? d.onGroupsCallback(cb) : d.tg('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
+    const { route, gate } = routes.find(data);
+    const silently = () => d.tg('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
+    const forbidden = () => route.admin && !d.isAdmin(from.id);
+    if (route?.stateless) return forbidden() ? silently() : route.run(null, cb);
     const st = groupState ?? d.getState(from.id, chatId, threadId);
-    // старые кнопки закрытых команд (пользователь приложения, права изменились): проверка по префиксу колбэка
-    const gated = GATED_PREFIXES[data.split(':')[0]] ?? (data === 'wid:model' ? 'model' : null);
-    if (gated && !allowedCmd(d, from.id, gated)) return d.tg('answerCallbackQuery', { callback_query_id: cb.id, text: d.t('cmd.unavailable', d.langOf(from.id)) }).catch(() => {});
-    if (data.startsWith('cfg:')) return d.isAdmin(from.id) ? d.onSettingsCallback(st, cb) : d.tg('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
-    if (data.startsWith('tpc:')) return d.onTopicsCallback(st, cb);
-    if (data.startsWith('tpl:')) return d.onTopicListCallback(st, cb);
-    if (data.startsWith('nav:')) return d.onNavCallback(st, cb);
-    if (data.startsWith('fl:')) return d.onFilesCallback(st, cb);
-    if (data.startsWith('gt:')) return d.onGitCallback(st, cb);
-    if (data.startsWith('perm:')) return d.onPermissionCallback(st, cb);
-    if (data.startsWith('xq:') || data.startsWith('xp:')) return d.onGrokRequestCallback(st, cb);
-    if (data.startsWith('ask:')) return d.onAskCallback(st, cb);
-    if (data.startsWith('sch:')) return d.onScheduleCallback(st, cb);
-    if (data.startsWith('qp:')) return d.onQuickPromptCallback(st, cb);
-    if (data.startsWith('tm:') || data.startsWith('tp:')) return d.onTemplateCallback(st, cb);
-    if (data.startsWith('sk:')) return d.onSkillsCallback(st, cb);
-    if (data.startsWith('pf:')) return d.onProfileCallback(st, cb);
-    if (data.startsWith('fb:')) return d.onFeedbackCallback(st, cb);
-    if (data.startsWith('sp:')) return d.onSupportCallback(st, cb);
-    if (data.startsWith('hy:')) return d.onHygieneCallback(st, cb);
-    if (data.startsWith('tpo:')) return d.onTopicOfferCallback(st, cb);
-    if (data.startsWith('q:')) return d.onQueueCallback(st, cb);
-    if (data === 'cmd:raw') return onRawCommandCallback(d, st, cb);
-    if (data === 'wid:model' || data === 'wid:sessions') {
-      await d.tg('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
-      return data === 'wid:model' ? d.handleModel(st, '', { classic: true }) : d.handleSessions(st, { classic: true });
-    }
-    if (data.startsWith('ses:')) return d.onSessionCallback(st, cb);
-    if (data.startsWith('eng:')) return d.onEngineCallback(st, cb);
-    if (data.startsWith('lg:')) return d.onLoginCallback(st, cb);
-    if (data.startsWith('mdl:')) return d.onModelCallback(st, cb);
-    if (data.startsWith('ui:')) return onUiCallback(st, cb);
-    if (data.startsWith('lang:')) return onLangCallback(d, st, cb);
+    // старые кнопки закрытых команд (пользователь приложения, права изменились): право берётся из объявления кнопки
+    if (gate?.command && !allowedCmd(d, from.id, gate.command)) return d.tg('answerCallbackQuery', { callback_query_id: cb.id, text: d.t('cmd.unavailable', d.langOf(from.id)) }).catch(() => {});
+    if (!route) return;
+    return forbidden() ? silently() : route.run(st, cb);
   }
 
   async function messageUpdate(from, msg, chatId, threadId) {
@@ -654,4 +623,4 @@ export const setupCommands = () => current().setupCommands();
 /** Обновляет меню команд пользователя (пользователь приложения — своё меню, остальные — общее). Без настроенного бота — ничего. */
 export const refreshUserMenu = (userId) => (active ? active.refreshUserMenu(userId) : Promise.resolve());
 
-export { dropAutoTopic, handleTextWith, hasAccessWith, menuForWith, noteTopic, refreshUserMenuWith, sendToAgent, setupCommandsWith };
+export { dropAutoTopic, hasAccessWith, menuForWith, noteTopic, refreshUserMenuWith, sendToAgent, setupCommandsWith };

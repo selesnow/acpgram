@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
+import { release, takeQueued } from '../src/dialogTurn.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const target = (name) => pathToFileURL(join(root, 'src', name)).href;
@@ -75,8 +76,8 @@ function freshState(userId = USER, engine = 'gemini') {
   st.agent = null;
   st.engine = engine;
   st.project = project;
-  st.busy = false;
-  st.queued = null;
+  release(st);
+  takeQueued(st);
   st.perms = new Map();
   st.asks = new Map();
   return st;
@@ -219,7 +220,7 @@ test('tpc:off: лишние нажатия, занятый диалог, зак�
   st.busy = true;
   await onTopicsCallback(st, cb(USER, 'tpc:off'));
   assert.equal(findCall('answerCallbackQuery').body.text, t('topics.busy', 'en'));
-  st.busy = false;
+  release(st);
 
   calls.length = 0;
   const agent = fakeAgent(st);

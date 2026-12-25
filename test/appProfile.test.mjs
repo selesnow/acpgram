@@ -1,5 +1,6 @@
 // Профиль (этап 4.2): проверка email и пояса, /profile, ввод email с удалением сообщения, домены, пояс и перевод подписок,
 // ACPGRAM_EMAIL / ACPGRAM_TZ в окружении агента, emailRequired (запрос ждёт email), карточка /users, обратная совместимость.
+import { release } from '../src/dialogTurn.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -100,7 +101,7 @@ const cb = (userId, data) => ({ id: 'cb1', data, from: { id: userId }, message: 
 const edits = (from) => calls.slice(from).filter((c) => c.method === 'editMessageText');
 /** Поддельный агент. restart — после закрытия (смена профиля перезапускает агента) на его место встаёт такой же. */
 const stub = (st, seen, restart = false) => {
-  st.busy = false;
+  release(st);
   st.agent = {
     engine: getEngine('claude'), cwd: cfg.appRoot(), sessionId: 's', mode: 'default', caps: {}, applied: {}, promptCount: 0, closed: false,
     request: () => Promise.resolve({}), cancel() {}, close() { if (restart) queueMicrotask(() => stub(st, seen, true)); }, onPermission: () => ({ outcome: 'cancelled' }),
@@ -230,7 +231,7 @@ test('изменение профиля перезапускает свобод�
   await ui.onProfileInput(st, 'newer@company.com', { messageId: 31 });
   assert.ok(st.agent, 'идущий ход не прерывается');
   assert.equal(st.envStale, true);
-  st.busy = false;
+  release(st);
   const { refreshStaleAgent } = await import('../src/state.mjs');
   refreshStaleAgent(st);
   assert.equal(st.agent, null);

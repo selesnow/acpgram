@@ -1,47 +1,18 @@
+import { allFeatures } from './features/index.mjs';
+import { buildInputs } from './features/table.mjs';
+
 const WAIT_MS = 10 * 60_000;
 
 export const GIT_WAIT_MS = WAIT_MS;
 export const FILE_WAIT_MS = WAIT_MS;
 export const NEW_PROJECT_WAIT_MS = WAIT_MS;
 
-export const PENDING_INPUTS = Object.freeze({
-  gitToken: { ttl: GIT_WAIT_MS, secret: true },
-  gitSearch: { ttl: GIT_WAIT_MS, secret: false },
-  gitMessage: { ttl: GIT_WAIT_MS, secret: false },
-  gitHostUrl: { ttl: GIT_WAIT_MS, secret: false },
-  gitHostName: { ttl: GIT_WAIT_MS, secret: false },
-  gitBranch: { ttl: GIT_WAIT_MS, secret: false },
-  gitCommitMessage: { ttl: GIT_WAIT_MS, secret: false },
-  gitStashMessage: { ttl: GIT_WAIT_MS, secret: false },
-  gitTagName: { ttl: GIT_WAIT_MS, secret: false },
-  gitTagMessage: { ttl: GIT_WAIT_MS, secret: false },
-  gitRemoteName: { ttl: GIT_WAIT_MS, secret: false },
-  gitRemoteUrl: { ttl: GIT_WAIT_MS, secret: false },
-  gitIssueTitle: { ttl: GIT_WAIT_MS, secret: false },
-  gitIssueBody: { ttl: GIT_WAIT_MS, secret: false },
-  gitIssueComment: { ttl: GIT_WAIT_MS, secret: false },
-  gitNsSearch: { ttl: GIT_WAIT_MS, secret: false, group: 'publish' },
-  gitRepoName: { ttl: GIT_WAIT_MS, secret: false, group: 'publish' },
-  gitMrTitle: { ttl: GIT_WAIT_MS, secret: false, group: 'publish' },
-  newProject: { ttl: NEW_PROJECT_WAIT_MS, secret: false },
-  userRootNew: { ttl: NEW_PROJECT_WAIT_MS, secret: false },
-  userRootPath: { ttl: NEW_PROJECT_WAIT_MS, secret: false },
-  fileName: { ttl: FILE_WAIT_MS, secret: false },
-  fileContent: { ttl: FILE_WAIT_MS, secret: false },
-  fileUpload: { ttl: FILE_WAIT_MS, secret: false },
-  scheduleEdit: { ttl: WAIT_MS, secret: false },
-  quickPrompt: { ttl: WAIT_MS, secret: false },
-  templateLabel: { ttl: WAIT_MS, secret: false },
-  templateText: { ttl: WAIT_MS, secret: false },
-  templateRename: { ttl: WAIT_MS, secret: false },
-  templateRun: { ttl: WAIT_MS, secret: false },
-  skillTask: { ttl: WAIT_MS, secret: false },
-  skillSearch: { ttl: WAIT_MS, secret: false },
-  profileEmail: { ttl: WAIT_MS, secret: false },
-  profileTz: { ttl: WAIT_MS, secret: false },
-  feedbackComment: { ttl: WAIT_MS, secret: false },
-  escalation: { ttl: WAIT_MS, secret: false },
-});
+// виды, объявленные фичами: срок по умолчанию общий, секретность объявляется явно
+const declared = Object.fromEntries(
+  Object.entries(buildInputs(allFeatures({}))).map(([kind, { ttl = WAIT_MS, secret = false, group }]) => [kind, { ttl, secret, ...(group ? { group } : {}) }]),
+);
+
+export const PENDING_INPUTS = Object.freeze(declared);
 
 export const PENDING_INPUT_KINDS = Object.freeze(Object.keys(PENDING_INPUTS));
 
@@ -51,7 +22,11 @@ export const isPendingKind = (kind) => typeof kind === 'string' && Object.hasOwn
 
 export const isSecretPendingInput = (wait) => isPendingKind(wait?.kind) && PENDING_INPUTS[wait.kind].secret;
 
-export const setPendingInput = (st, kind, fields = {}, now = Date.now()) => (st.pendingInput = { kind, ...fields, at: now });
+export const setPendingInput = (st, kind, fields = {}, now = Date.now()) => {
+  // незарегистрированный вид получил бы срок по умолчанию и не считался бы секретом — это ошибка в коде
+  if (!isPendingKind(kind)) throw new Error(`неизвестный вид ожидаемого ввода: ${kind}`);
+  return (st.pendingInput = { kind, ...fields, at: now });
+};
 
 export const clearPendingInput = (st) => {
   st.pendingInput = null;

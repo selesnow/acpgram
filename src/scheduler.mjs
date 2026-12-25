@@ -2,6 +2,7 @@
 // сообщение, поэтому маскирование секретов, страж, лимиты, бюджет и журнал аудита работают без отдельного кода.
 // Время и все зависимости подменяемы: тесты не ждут настоящих часов и не трогают Telegram.
 import { formatLocal, nextRun } from './schedule/cron.mjs';
+import { occupy, release } from './dialogTurn.mjs';
 
 const MIN = 60_000;
 export const TICK_MS = 30_000;
@@ -204,13 +205,13 @@ export function createScheduler(d) {
 
     // пока отправляется заголовок, тема считается занятой: сообщение пользователя в эти мгновения встанет в очередь
     // и уйдёт после запуска, а не начнёт второй ход в том же диалоге (runTurn сам выставляет busy синхронно)
-    st.busy = true;
+    occupy(st);
     /** @type {any} */
     let header = null;
     try {
       header = await d.sendHeader(st, d.t('sch.runHeader', l, { title: s.title, at: formatLocal(Date.parse(due), s.tz) }));
     } catch (e) {
-      st.busy = false;
+      release(st);
       if (shared) st.resumeId = keepSession;
       if (d.isThreadGone(e)) {
         // пользователь удалил тему подписки: подписка удаляется вместе с ней
@@ -228,7 +229,7 @@ export function createScheduler(d) {
     /** @type {any} */
     let result = null;
     // между снятием busy и runTurn нет await: runTurn выставляет busy синхронно, до первого ожидания
-    st.busy = false;
+    release(st);
     try {
       await d.runTurn(st, prompt, { scheduled: { onDone: (/** @type {any} */ r) => (result = r) } });
     } catch (e) {

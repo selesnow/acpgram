@@ -38,6 +38,7 @@ const ctx = await import('../src/ctx.mjs');
 const F = await import('../src/projectFiles.mjs');
 const S = await import('../src/state.mjs');
 const U = await import('../src/filesUi.mjs');
+const A = await import('../src/abilities.mjs');
 const { SECRETS_NOTE } = await import('../src/files.mjs');
 
 const ADMIN = ctx.ADMIN_ID;
@@ -142,8 +143,8 @@ test('listProjectDir, projectFileInfo, deleteProjectFile, fmtSize', async () => 
 });
 
 test('/files: создание файла — имя, затем содержимое; агенту оно не уходит, сообщение удаляется из чата', async () => {
-  assert.equal(U.canManageFiles(ANN), true, 'в личном пространстве — при любом уровне');
-  assert.equal(U.canManageFiles(ADMIN), true);
+  assert.equal(A.canModifyProject(ANN), true, 'в личном пространстве — при любом уровне');
+  assert.equal(A.canModifyProject(ADMIN), true);
   await U.handleFiles(ann);
   const screen = take();
   assert.match(texts(screen), /Файлы проекта: <code>Моё пространство<\/code>/);
@@ -342,9 +343,9 @@ test('resolveTarget: короткое имя Windows (8.3) не обходит �
 });
 
 test('/files (SEC-08): «Чтение» в личном пространстве не кладёт настройки движков, обычные файлы — может', async () => {
-  assert.equal(U.canManageFiles(ANN), true);
-  assert.equal(U.canEditEngineConfig(ANN), false, 'уровень «Чтение»');
-  assert.equal(U.canEditEngineConfig(ADMIN), true);
+  assert.equal(A.canModifyProject(ANN), true);
+  assert.equal(A.canEditEngineConfig(ANN), false, 'уровень «Чтение»');
+  assert.equal(A.canEditEngineConfig(ADMIN), true);
   const doc = (id, name) => ({ message_id: id, document: { file_id: `F${id}`, file_unique_id: `U${id}`, file_name: name, file_size: 11 } });
   const openUpload = async () => {
     await U.handleFiles(ann);

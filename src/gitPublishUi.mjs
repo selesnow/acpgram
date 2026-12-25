@@ -5,10 +5,10 @@
 // Общие помощники (проект, репозиторий, запуск git) живут в gitCtx.mjs.
 import { basename } from 'node:path';
 import { db, log, say } from './ctx.mjs';
-import { canManageFiles } from './filesUi.mjs';
+import { canModifyProject } from './abilities.mjs';
 import { commitAll, pushRepo, repoState } from './git.mjs';
 import { accountsOf, findHost, hostFor } from './gitAccess.mjs';
-import { GIT_BUSY, failText, gitNetOpts, gitOpts, repoOf, withGitLock } from './gitCtx.mjs';
+import { GIT_BUSY, failText, gitNetOpts, gitOpts, repoOf, withGitLock, isGitBusy } from './gitCtx.mjs';
 import { recall, remember } from './gitKeys.mjs';
 import { createRepo, listNamespaces, openMergeRequest, repoInfo, repoSlug, visibilities } from './gitApi.mjs';
 import { HostError, showRemote } from './gitHosts.mjs';
@@ -18,6 +18,10 @@ import { clearPendingInput, pendingKindsOf, renewPendingInput, setPendingInput }
 import { errorRootOf, userPath } from './state.mjs';
 import { hCode, th } from './ui.mjs';
 import { btnText, cancelRow } from './uiActions.mjs';
+import { dialogSlot } from './dialogData.mjs';
+
+const mrSlot = dialogSlot(); // черновик merge request
+const publishSlot = dialogSlot(); // черновик публикации проекта
 
 /** Действия кнопок этого модуля (gt:<действие>:<аргумент>). */
 export const PUBLISH_ACTIONS = ['pb', 'pbh', 'pbn', 'pbs', 'pbv', 'pbname', 'pbgo', 'mr', 'mrgo'];
@@ -31,7 +35,7 @@ const backRow = (lang) => [{ text: t('btn.back', lang), callback_data: 'gt:v' }]
 
 /** Можно ли публиковать проект: это ещё не репозиторий с адресом сервера (свой репозиторий без origin — тоже можно). */
 export async function canPublish(st, project) {
-  if (!canManageFiles(st.userId) || !accountsOf(st.userId).length) return false;
+  if (!canModifyProject(st.userId) || !accountsOf(st.userId).length) return false;
   const opts = gitOpts(st, project);
   if (!(await isRepoRoot(project, opts))) return true;
   return !(await repoState(project, opts))?.remote;
@@ -45,7 +49,7 @@ const accountOf = (st, pub) => {
 
 /** Шаг «куда»: личное пространство и группы (организации) кнопками, поиск по группам. */
 async function namespacesView(st, lang, search = '') {
-  const { host, account } = accountOf(st, st.gitPublish);
+  const { host, account } = accountOf(st, publishSlot.get(st));
   const list = (await listNamespaces(host, account.token, account.login, { search })).slice(0, NS_MAX);
   const rows = list.map((n) => [{ text: btnText(n.kind === 'user' ? `👤 ${n.path} — ${t('git.pb.personal', lang)}` : `👥 ${n.path}`), callback_data: `gt:pbn:${remember(st, { host: host.id, namespace: n })}` }]);
   rows.push([{ text: t('git.pb.search', lang), callback_data: 'gt:pbs' }, ...backRow(lang)]);
@@ -55,7 +59,7 @@ async function namespacesView(st, lang, search = '') {
 
 /** Итог перед созданием: что и куда публикуется; название можно изменить. */
 function summaryView(st, project, lang) {
-  const pub = st.gitPublish;
+  const pub = publishSlot.get(st);
   const { host } = accountOf(st, pub);
   const address = pub.slug ? `${showRemote(host.web)}/${pub.namespace.path}/${pub.slug}` : '—';
   const text = th('git.pb.summary', lang, { p: hCode(userPath(st.userId, project, lang)), address: hCode(address), vis: `${VIS_MARK[pub.visibility]} ${t(`git.vis.${pub.visibility}`, lang)}` });
@@ -69,7 +73,7 @@ function summaryView(st, project, lang) {
 
 /** Создаёт репозиторий на сервисе, делает первый коммит и отправляет. */
 async function publish(st, project, lang, edit, view) {
-  const pub = st.gitPublish;
+  const pub = publishSlot.get(st);
   const { host, account } = accountOf(st, pub);
   const opts = gitOpts(st, project, account);
   const net = gitNetOpts(st, project, { host, account });
@@ -87,7 +91,7 @@ async function publish(st, project, lang, edit, view) {
       await setRemote(project, created.url, opts);
       await pushRepo(project, net);
       log('git: проект опубликован:', st.userId, project, '→', created.path);
-      st.gitPublish = null;
+      publishSlot.set(st, null);
       const note = [
         ...(first.skipped.length ? [th('git.skipped', lang, { files: first.skipped.join(', ') })] : []),
         ...(first.tracked.length ? [th('git.tracked', lang, { files: first.tracked.join(', ') })] : []),
@@ -106,10 +110,10 @@ async function publish(st, project, lang, edit, view) {
 
 /** Создаёт запрос на слияние текущей ветки в основную (или находит уже открытый) и даёт ссылку. */
 async function mergeRequest(st, project, title, lang, edit) {
-  const mr = st.gitMr;
+  const mr = mrSlot.get(st);
   const repo = await repoOf(st, project);
   if (!mr || !repo?.account) return edit({ text: th('git.diff.gone', lang), markup: { inline_keyboard: [backRow(lang)] } });
-  st.gitMr = null;
+  mrSlot.set(st, null);
   try {
     const r = await openMergeRequest(repo.host, repo.account.token, repo.state.remote, { branch: mr.branch, target: mr.target, title });
     log('git: запрос на слияние:', st.userId, project, mr.branch, '→', mr.target, r.existed ? '(уже был)' : '');
@@ -125,8 +129,8 @@ async function mergeRequest(st, project, title, lang, edit) {
 export async function onPublishCallback(st, h) {
   const { action, arg, lang, ack, edit, project, view } = h;
   if (!project) return ack(t('state.projectGone', lang));
-  if (!canManageFiles(st.userId)) return ack(t('files.noRights', lang));
-  if (st.gitBusy) return ack(t('git.busy', lang));
+  if (!canModifyProject(st.userId)) return ack(t('files.noRights', lang));
+  if (isGitBusy(st)) return ack(t('git.busy', lang));
   if (st.busy) return ack(t('git.agentBusy', lang));
   try {
     // ---- запрос на слияние ----
@@ -139,7 +143,7 @@ export async function onPublishCallback(st, h) {
       if (s.branch === info.defaultBranch) return edit({ text: th('git.mr.onDefault', lang, { branch: hCode(s.branch) }), markup: { inline_keyboard: [[{ text: t('git.branchesBtn', lang), callback_data: 'gt:br:0' }], backRow(lang)] } });
       if (!s.upstream || s.ahead) return edit({ text: th('git.mr.pushFirst', lang, { branch: hCode(s.branch) }), markup: { inline_keyboard: [[{ text: t('git.push', lang), callback_data: 'gt:push' }], backRow(lang)] } });
       const suggested = (await lastSubject(project, gitOpts(st, project, repo.account))) || s.branch;
-      st.gitMr = { branch: s.branch, target: info.defaultBranch, suggested };
+      mrSlot.set(st, { branch: s.branch, target: info.defaultBranch, suggested });
       setPendingInput(st, 'gitMrTitle');
       const markup = { inline_keyboard: [[{ text: btnText(`«${suggested}»`), callback_data: 'gt:mrgo' }], [{ text: t('btn.cancel', lang), callback_data: 'gt:x' }]] };
       return edit({ text: th('git.mr.ask', lang, { branch: hCode(s.branch), target: hCode(info.defaultBranch) }), markup });
@@ -147,18 +151,18 @@ export async function onPublishCallback(st, h) {
     if (action === 'mrgo') {
       clearPendingInput(st);
       await ack();
-      return await mergeRequest(st, project, st.gitMr?.suggested ?? '', lang, edit);
+      return await mergeRequest(st, project, mrSlot.get(st)?.suggested ?? '', lang, edit);
     }
     // ---- публикация ----
     if (!(await canPublish(st, project))) return ack(t('proj.stale', lang));
     const accounts = accountsOf(st.userId);
     if (action === 'pb') {
       await ack();
-      st.gitPublish = { hostId: accounts[0].host.id, visibility: 'private', name: basename(project), slug: repoSlug(basename(project)) };
+      publishSlot.set(st, { hostId: accounts[0].host.id, visibility: 'private', name: basename(project), slug: repoSlug(basename(project)) });
       if (accounts.length === 1) return edit(await namespacesView(st, lang));
       return edit({ text: th('git.pb.pickHost', lang), markup: { inline_keyboard: [...accounts.map((x) => [{ text: x.host.label, callback_data: `gt:pbh:${x.host.id}` }]), backRow(lang)] } });
     }
-    const pub = st.gitPublish;
+    const pub = publishSlot.get(st);
     if (!pub) return ack(t('proj.stale', lang));
     if (action === 'pbh') {
       if (!accounts.some((x) => x.host.id === arg)) return ack(t('proj.stale', lang));
@@ -203,40 +207,54 @@ export async function onPublishCallback(st, h) {
   } catch (e) {
     log(`git: ${action}:`, e.message, '| пользователь', st.userId);
     await ack();
-    return edit({ text: failText(e, lang, accountOf(st, st.gitPublish)?.host, errorRootOf(st.userId)), markup: { inline_keyboard: [backRow(lang)] } });
+    return edit({ text: failText(e, lang, accountOf(st, publishSlot.get(st))?.host, errorRootOf(st.userId)), markup: { inline_keyboard: [backRow(lang)] } });
   }
 }
 
-/**
- * Текст пользователя для публикации и запроса на слияние: строка поиска группы, название репозитория, заголовок запроса.
- * @param {object} h {wait, now, lang, project, send, view}
- * @returns {Promise<boolean>} true — текст обработан здесь
- */
-export async function onPublishInput(st, text, h) {
-  const { wait, lang, project, send } = h;
-  if (!project || !canManageFiles(st.userId)) return false;
-  try {
-    if (wait.kind === 'gitMrTitle') {
-      if (st.gitBusy || st.busy) return (await say(st.to, t(st.busy ? 'git.agentBusy' : 'git.busy', lang)), true);
-      const title = [...text.trim().split(/\r?\n/)[0]].slice(0, 200).join('') || st.gitMr?.suggested || '';
-      await mergeRequest(st, project, title, lang, send);
-      return true;
-    }
-    const pub = st.gitPublish;
-    if (!pub || !accountOf(st, pub)) return false;
-    if (wait.kind === 'gitNsSearch') return (await send(await namespacesView(st, lang, text.trim().slice(0, 60))), true);
-    // название репозитория
+/** Шаг публикации: пока бот ждал ввод, выбранный сервер или аккаунт могли пропасть. */
+const publishDraft = (st) => {
+  const draft = publishSlot.get(st);
+  return draft && accountOf(st, draft) ? draft : null;
+};
+
+/** Текст для публикации и запроса на слияние: вид ожидания → обработчик. */
+export const PUBLISH_INPUT_HANDLERS = {
+  async gitMrTitle(st, text, { lang, project, send }) {
+    if (isGitBusy(st) || st.busy) return (await say(st.to, t(st.busy ? 'git.agentBusy' : 'git.busy', lang)), true);
+    const title = [...text.trim().split(/\r?\n/)[0]].slice(0, 200).join('') || mrSlot.get(st)?.suggested || '';
+    await mergeRequest(st, project, title, lang, send);
+    return true;
+  },
+  async gitNsSearch(st, text, { lang, send }) {
+    if (!publishDraft(st)) return false;
+    return (await send(await namespacesView(st, lang, text.trim().slice(0, 60))), true);
+  },
+  async gitRepoName(st, text, { wait, lang, project, send, now }) {
+    const pub = publishDraft(st);
+    if (!pub) return false;
     const slug = repoSlug(text);
     if (!slug) {
-      renewPendingInput(st, wait, h.now); // название не подошло — ждём другое
+      renewPendingInput(st, wait, now); // название не подошло — ждём другое
       return (await say(st.to, t('git.pb.nameBad', lang), { reply_markup: cancelRow('gt', lang) }), true);
     }
     Object.assign(pub, { name: text.trim().slice(0, 100), slug });
     if (!pub.namespace) return (await send(await namespacesView(st, lang)), true);
     return (await send(summaryView(st, project, lang)), true);
+  },
+};
+
+/**
+ * Текст пользователя, пока бот ждёт ввода для публикации или запроса на слияние.
+ * @returns {Promise<boolean>} true — текст обработан здесь
+ */
+export async function onPublishInput(st, text, h) {
+  const { wait, lang, project } = h;
+  if (!project || !canModifyProject(st.userId)) return false;
+  try {
+    return await PUBLISH_INPUT_HANDLERS[wait.kind](st, text, h);
   } catch (e) {
     log('git: публикация (ввод):', e.message, '| пользователь', st.userId);
-    await say(st.to, failText(e, lang, accountOf(st, st.gitPublish)?.host, errorRootOf(st.userId)), HTML);
+    await say(st.to, failText(e, lang, accountOf(st, publishSlot.get(st))?.host, errorRootOf(st.userId)), HTML);
     return true;
   }
 }

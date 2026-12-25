@@ -120,19 +120,17 @@ const depsFor = (overrides = {}) => {
     onAdminCallback: rec('onAdminCallback'),
     onAskCallback: rec('onAskCallback'),
     onEngineCallback: rec('onEngineCallback'),
-    onFileInput: asyncRec('onFileInput'),
     onFilesCallback: rec('onFilesCallback'),
     onFileUpload: asyncRec('onFileUpload'),
     onGitCallback: rec('onGitCallback'),
-    onGitInput: asyncRec('onGitInput'),
     onModelCallback: rec('onModelCallback'),
     onNavCallback: rec('onNavCallback'),
     onPermissionCallback: rec('onPermissionCallback'),
-    onProjectNameInput: asyncRec('onProjectNameInput'),
     onQueueCallback: rec('onQueueCallback'),
     onSessionCallback: rec('onSessionCallback'),
     onSettingsCallback: rec('onSettingsCallback'),
     onSettingsInput: asyncRec('onSettingsInput'),
+    onPendingInput: asyncRec('onPendingInput'),
     cancelSettingsInput: () => undefined,
     handleSettings: rec('handleSettings'),
     onTopicListCallback: rec('onTopicListCallback'),
@@ -239,7 +237,7 @@ test('обычный пользователь: сперва проверка д�
   const routing = createBotRouting(deps);
   const st = deps.getState(USER, USER, null);
   await routing.handleUpdate(message(USER, 'привет', { quote: { text: 'цитата' } }));
-  assert.deepEqual(names(calls), ['noteTgLang', 'getUser', 'noteTgLang', 'touchUser', 'onSettingsInput', 'onProjectNameInput', 'onFileInput', 'onGitInput', 'runTurn']);
+  assert.deepEqual(names(calls), ['noteTgLang', 'getUser', 'noteTgLang', 'touchUser', 'onSettingsInput', 'onPendingInput', 'runTurn']);
   assert.deepEqual(first(calls, 'touchUser'), ['touchUser', USER, `u${USER}`, `U${USER}`]);
   assert.deepEqual(first(calls, 'runTurn'), ['runTurn', st, 'привет', { quote: 'цитата' }]);
 });
@@ -1071,4 +1069,15 @@ test('/skills: аргумент передаётся поиску; задача 
   assert.deepEqual(seen, ['git']);
   await routing.handleUpdate(message(USER, 'на прод'));
   assert.equal(first(calls, 'runTurn')[2], '/deploy на прод');
+});
+
+test('перехват текста: сначала ожидание /settings, затем ожидаемый ввод, затем вход в движок', async () => {
+  const { deps, calls } = depsFor();
+  const rec = (name) => async () => { calls.push([name]); return false; };
+  deps.onSettingsInput = rec('settings');
+  deps.onPendingInput = rec('pending');
+  deps.onLoginInput = rec('login');
+  const routing = createBotRouting(deps);
+  await routing.handleText(deps.getState(USER, USER, null), 'обычный текст');
+  assert.deepEqual(names(calls).filter((n) => ['settings', 'pending', 'login'].includes(n)), ['settings', 'pending', 'login']);
 });

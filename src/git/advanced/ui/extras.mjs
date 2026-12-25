@@ -32,9 +32,9 @@ export async function onExtrasAction(st, h, ctx) {
   });
 }
 
-export async function onExtrasInput(st, value, h, ctx, wait) {
-  const { lang, send, now, project } = h;
-  if (wait.kind === 'gitSubmoduleUrl') {
+/** Текст для подмодулей и LFS: вид ожидания → обработчик. */
+export const EXTRAS_INPUT_HANDLERS = {
+  async gitSubmoduleUrl(st, value, { wait, lang, send, now }) {
     if (!/^https:\/\//i.test(value) || /\s/.test(value)) {
       renewPendingInput(st, wait, now);
       await send({ text: t('err.gitBadRemoteUrl', lang) });
@@ -43,23 +43,19 @@ export async function onExtrasInput(st, value, h, ctx, wait) {
     setPendingInput(st, 'gitSubmodulePath', { url: value });
     await send({ text: t('git.adv.subPathAsk', lang) });
     return true;
-  }
-  if (wait.kind === 'gitSubmodulePath') {
+  },
+  async gitSubmodulePath(st, value, { wait, lang, send, project }, ctx) {
     await addSubmodule(project, wait.url, value, ctx.opts);
     clearPendingInput(st);
     const v = await extrasView(project, ctx.opts, lang);
     await send({ ...v, text: `${th('git.adv.subAdded', lang, { path: code(value) })}\n\n${v.text}` });
     return true;
-  }
-  if (wait.kind === 'gitLfsPattern') {
+  },
+  async gitLfsPattern(st, value, { lang, send, project }, ctx) {
     await lfsTrack(project, value, ctx.opts);
     clearPendingInput(st);
     const v = await extrasView(project, ctx.opts, lang);
     await send({ ...v, text: `${th('git.adv.lfsTracked', lang, { pattern: code(value) })}\n\n${v.text}` });
     return true;
-  }
-  return false;
-}
-
-
-undefined
+  },
+};

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -77,12 +77,4 @@ test('плейсхолдеры остаются \\u0000N\\u0000 и \\u0001N\\u00
   assert.equal(F.extractSendMarks('[[send:/x]]', { placeholders: true }).text, '\u00000\u0000');
   assert.equal(A.extractAsks('[[ask: Да]]').text, '\u00010\u0001');
   assert.deepEqual(F.extractSendMarks('без меток'), { text: 'без меток', paths: [] });
-});
-
-test('порядок вызовов в turn.mjs не изменён', () => {
-  const src = readFileSync(new URL('../src/turn.mjs', import.meta.url), 'utf8');
-  const calls = ['extractTitle(', 'extractGitMarks(', 'extractAsks(', 'extractSendMarks('];
-  const at = calls.map((name) => src.indexOf(name));
-  assert.ok(at.every((i) => i >= 0));
-  assert.deepEqual(at, [...at].sort((a, b) => a - b));
 });

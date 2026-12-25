@@ -6,12 +6,16 @@ export function createKeyRegistry({
   stable = false,
   full = false,
   keyOf = (n) => String(n),
+  slot = null, // слот dialogData.mjs: хранилище диалога вне его состояния
 } = {}) {
   const globalStore = new Map();
   const reverse = new WeakMap();
   let seq = 0;
 
-  const storeOf = (st) => (scope === 'state' ? (st[field] ??= new Map()) : globalStore);
+  const storeOf = (st) => {
+    if (slot) return slot.ensure(st, () => new Map());
+    return scope === 'state' ? (st[field] ??= new Map()) : globalStore;
+  };
   const indexOf = (store) => {
     let index = reverse.get(store);
     if (!index) reverse.set(store, (index = new Map()));

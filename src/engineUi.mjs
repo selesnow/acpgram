@@ -3,12 +3,13 @@ import { langOf, log, say } from './ctx.mjs';
 import { canUseEngine, ensureEngineChecked, grantedEngines, userEngines } from './access.mjs';
 import { appEnabled } from './app/config.mjs';
 import { proxyEnabled, proxyUnsupportedEngineIds } from './apiKeyProxy.mjs';
-import { authMode, isPersonal, needLoginKey, personalNeedsLogin, personalStatus, supportsPersonal } from './engineAuth.mjs';
+import { authMode, isPersonal, needLoginKey, personalNeedsLogin, personalStatus } from './engineAuth.mjs';
 import { DEFAULT_ENGINE, ENGINES, engineVersionState, isAvailable, isEngineChecked, needsLogin } from './engines.mjs';
 import { t } from './i18n.mjs';
-import { endAgent, engineOf, isAdmin, saveEngine } from './state.mjs';
+import { endAgent, engineOf, saveEngine } from './state.mjs';
 import { tg } from './telegram.mjs';
 import { engineMenu, hBold, hRaw, th } from './ui.mjs';
+import { usesPersonalSignIn, limitedToGrantedEngines } from './abilities.mjs';
 
 const HTML = { parse_mode: 'HTML' };
 
@@ -24,7 +25,7 @@ export function authLine(engine, userId, lang) {
   const status = engine && isPersonal(userId, engine) ? personalStatus(userId, engine) : engine?.authStatus?.({ userId }) ?? null;
   if (!status) return '';
   // у сотрудника на движке с личным входом — ещё и режим (личный или общий)
-  const mode = engine && !isAdmin(userId) && supportsPersonal(engine) ? ` (${t(`auth.mode.${authMode(userId, engine)}`, lang)})` : '';
+  const mode = engine && usesPersonalSignIn(userId, engine) ? ` (${t(`auth.mode.${authMode(userId, engine)}`, lang)})` : '';
   return `\n\n${th('eng.auth', lang, { kind: t(`eng.auth.${status}`, lang) + mode })}`;
 }
 
@@ -122,7 +123,7 @@ export async function handleEngine(st, arg) {
     proxyUnavailable,
     lang,
   });
-  const more = !isAdmin(st.userId) && granted.length < Object.keys(ENGINES).length ? `\n\n${th('engine.more', lang)}` : '';
+  const more = limitedToGrantedEngines(st.userId) && granted.length < Object.keys(ENGINES).length ? `\n\n${th('engine.more', lang)}` : '';
   const current = engineOf(st);
   const note = authLine(current, st.userId, lang) + (current.chatNoteKey ? `\n\n${th(current.chatNoteKey, lang)}` : '');
   return say(st.to, v.text + more + note, { ...HTML, reply_markup: v.markup });

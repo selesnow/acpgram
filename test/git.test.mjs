@@ -1,6 +1,7 @@
 // Git (/git): сервисы и их API, команды git на настоящих локальных репозиториях, окружение и подсказка агенту,
 // сценарии экрана. Сеть не нужна: API сервисов и Telegram подменены, а адрес https://github.com/acme/app.git
 // подставляется на локальный репозиторий настройкой git url.<путь>.insteadOf.
+import { release } from '../src/dialogTurn.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -295,6 +296,37 @@ test('агент: автор коммитов — из аккаунта; вхо�
   ctx.db.deleteGitAccount(BOB, CORP);
 });
 
+test('вход по коду: доступ отозван, пока сервис выдавал токен — аккаунт не сохраняется', { ...needGit, timeout: 10_000 }, async () => {
+  const { deviceTiming } = await import('../src/gitDevice.mjs');
+  const { dropDialogData } = await import('../src/dialogData.mjs');
+  const sleep = deviceTiming.sleep;
+  const previous = globalThis.fetch;
+  const requested = [];
+  deviceTiming.sleep = async () => {};
+  // свои ответы на все запросы: в сеть тест не ходит
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    requested.push(u);
+    if (u.endsWith('/login/device/code')) return json({ device_code: 'D', user_code: 'ABCD-1234', verification_uri: 'https://github.com/login/device' });
+    if (u.endsWith('/login/oauth/access_token')) {
+      dropDialogData(bob); // отзыв доступа приходит между опросом и ответом сервиса
+      return json({ access_token: TOKEN });
+    }
+    if (u.endsWith('/user')) return json({ login: 'bob-dev', name: 'Bob Dev', email: null, id: 7 });
+    return json({ ok: true, result: { message_id: 1 } });
+  };
+  try {
+    ctx.db.deleteGitAccount(BOB, 'github');
+    await U.onGitCallback(bob, press(BOB, 'gt:dv:github'));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.ok(requested.some((u) => u.endsWith('/login/oauth/access_token')), 'сервис выдал токен');
+    assert.equal(ctx.db.getGitAccount(BOB, 'github'), null);
+  } finally {
+    deviceTiming.sleep = sleep;
+    globalThis.fetch = previous;
+  }
+});
+
 test('/git: подключение аккаунта — токен не уходит агенту, не повторяется ботом, сообщение удаляется', needGit, async () => {
   await U.handleGit(ann);
   const screen = take();
@@ -397,7 +429,7 @@ test('/git: клонирование кнопкой, «Сохранить и о�
   ann.busy = true;
   await U.onGitCallback(ann, press(ANN, 'gt:pushf'));
   assert.deepEqual(take().map((c) => c.method), ['answerCallbackQuery']);
-  ann.busy = false;
+  release(ann);
 });
 
 test('/git: gt:rt обновляет токен существующего аккаунта', needGit, async () => {
@@ -662,7 +694,7 @@ test('/git: «Изменения» — список файлов, diff в соо
   ann.busy = true;
   await U.onGitCallback(ann, press(ANN, branchBtn('feature-x').callback_data));
   assert.deepEqual(take().map((c) => c.method), ['answerCallbackQuery']);
-  ann.busy = false;
+  release(ann);
   ann.agent = { sessionId: 'old', closed: false, dbSessionId: null, close() { this.closed = true; } };
   await U.onGitCallback(ann, press(ANN, branchBtn('feature-x').callback_data));
   assert.match(texts(take()), /Вы на ветке <code>feature-x<\/code>\. Следующий запрос агенту начнёт новую сессию/);

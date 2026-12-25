@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { closeTurn, consumeSuppressed, release, takeQueued } from '../src/dialogTurn.mjs';
 
 const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'acpgram-fb-')));
 const appDir = join(home, 'app');
@@ -93,7 +94,11 @@ let seq = 0;
 /** Один ход пользователя с поддельным агентом. Возвращает id запроса и сообщения, отправленные пользователю. */
 async function turn(userId, question, answer, { stop = 'end_turn' } = {}) {
   const st = getState(userId, userId, null);
-  Object.assign(st, { busy: false, suppress: false, queued: null, onUpdate: null, requestId: null, stopTimer: null, turnId: null, perms: new Map(), asks: new Map() });
+  release(st);
+  consumeSuppressed(st);
+  takeQueued(st);
+  closeTurn(st);
+  Object.assign(st, { perms: new Map(), asks: new Map() });
   st.agent = {
     engine: getEngine('claude'), cwd: cfg.appRoot(), sessionId: `s-${userId}`, mode: 'default', caps: {}, applied: {}, promptCount: 0, closed: false,
     request: () => Promise.resolve({}), cancel() {}, close() {}, onPermission: () => ({ outcome: 'cancelled' }),

@@ -7,6 +7,7 @@ import { t } from '../../../i18n.mjs';
 import { errorRootOf } from '../../../state.mjs';
 import { escHtml, RICH_LIMIT, sendBuffer } from '../../../telegram.mjs';
 import { hCode, th } from '../../../ui.mjs';
+import { dialogSlot } from '../../../dialogData.mjs';
 
 const HTML = { parse_mode: 'HTML', link_preview_options: { is_disabled: true } };
 
@@ -16,7 +17,8 @@ const conflictRow = (lang, cont, abort, mark) => [
   { text: t('git.adv.abort', lang), callback_data: abort },
   { text: t('git.adv.markResolved', lang), callback_data: mark },
 ];
-const advOf = (st) => (st.gitAdv ??= { selection: [], compare: [], mrState: 'all', merge: null });
+export const advSlot = dialogSlot(); // выбор и позиции экранов /git
+const advOf = (st) => advSlot.ensure(st, () => ({ selection: [], compare: [], mrState: 'all', merge: null }));
 const esc = (value) => escHtml(String(value ?? ''));
 const code = (value) => hCode(String(value ?? '—'));
 const short = (value, n = 70) => {

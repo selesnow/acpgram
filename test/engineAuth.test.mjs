@@ -1,4 +1,5 @@
 // Режимы входа в движки: личный вход сотрудника и общий вход администратора.
+import { release } from '../src/dialogTurn.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,6 +29,8 @@ Object.assign(process.env, ADMIN_SECRETS);
 // окружение сервера не должно влиять на проверки: прямые переменные Google в обход GEMINI_API_KEY убираем
 delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
 delete process.env.GOOGLE_API_KEY;
+// Gemini «есть на сервере» независимо от машины, а настоящий CLI не запускается: node сразу выходит на чужих аргументах
+process.env.GEMINI_COMMAND = process.execPath;
 
 const realFetch = globalThis.fetch;
 const sent = [];
@@ -46,6 +49,7 @@ const { ENGINES, agentEnv, createAgent, sharedKind } = await import('../src/engi
 const { DASHSCOPE_BASE_URL, OPENROUTER_BASE_URL } = await import('../src/qwen.mjs');
 const { ensurePersonalDir, personalDir } = await import('../src/engines/helpers/personal.mjs');
 const { validateEngine } = await import('../src/engines/contract.mjs');
+const { loginSlot } = await import('../src/loginState.mjs');
 
 const ADMIN = ctx.ADMIN_ID;
 const take = () => sent.splice(0);
@@ -283,7 +287,7 @@ test('отзыв движка и доступа удаляет личный вх
 test('запуск агента: личный режим без входа не запускает движок и не подставляет вход администратора', async () => {
   const { ensureAgent, ProjectError, saveEngine } = await import('../src/state.mjs');
   const st = getState(member, member, null);
-  st.busy = false;
+  release(st);
   st.agent = null;
   saveEngine(st, 'claude');
   assert.equal(auth.authMode(member, ENGINES.claude), 'personal');
@@ -295,8 +299,8 @@ test('запуск агента: личный режим без входа не 
 test('/login сотрудника: личный вход под его учётной записью, токен не перехватывается; выход удаляет вход', async () => {
   const st = getState(member, member, null);
   st.engine = 'gemini';
-  st.busy = false;
-  st.login = null;
+  release(st);
+  loginSlot.set(st, null);
   let opts = null;
   const runCommand = (_engine, o) => {
     opts = o;
@@ -309,14 +313,14 @@ test('/login сотрудника: личный вход под его учёт�
   const before = process.env.CLAUDE_CODE_OAUTH_TOKEN;
   opts.onToken('sk-ant-oat01-EMPLOYEE');
   assert.equal(process.env.CLAUDE_CODE_OAUTH_TOKEN, before, 'токен сотрудника не попадает в .env и окружение бота');
-  st.login.cancel?.();
-  st.login = null;
+  loginSlot.get(st).cancel?.();
+  loginSlot.set(st, null);
 
   // общий вход администратора (Copilot) сотруднику недоступен; личный ключ — только в выданном ему движке
   take();
   await startLogin(st, 'copilot');
   assert.match(take().map((c) => c.body.text ?? '').join('\n'), /No engine can sign in/);
-  assert.equal(st.login, null);
+  assert.equal(loginSlot.get(st), null);
 
   writeFileSync(join(ensurePersonalDir(member, '.claude'), '.credentials.json'), '{"claudeAiOauth":{"accessToken":"x"}}');
   await startLogout(st, 'claude');
@@ -328,12 +332,12 @@ test('общий вход, закреплённый администраторо
   const { handleLogin } = await import('../src/loginUi.mjs');
   const st = getState(member, member, null);
   st.engine = 'gemini';
-  st.busy = false;
-  st.login = null;
+  release(st);
+  loginSlot.set(st, null);
   auth.setUserAuthMode(member, 'claude', 'shared');
   take();
   await startLogin(st, 'claude', { runCommand: () => { throw new Error('вход не должен запускаться'); } });
-  assert.equal(st.login, null, 'личный вход не начат');
+  assert.equal(loginSlot.get(st), null, 'личный вход не начат');
   assert.match(take().map((c) => c.body.text ?? '').join('\n'), /shared sign-in/);
 
   take();
@@ -443,8 +447,8 @@ test('/login: личный ключ приходит сообщением, со�
   ctx.db.setUserEngines(user, ['qwen']);
   const { onLoginInput, onLoginCallback } = await import('../src/loginUi.mjs');
   const st = getState(user, user, null);
-  st.busy = false;
-  st.login = null;
+  release(st);
+  loginSlot.set(st, null);
   const key = 'AIza-personal-secret-KEY-123456';
 
   take();
@@ -452,20 +456,20 @@ test('/login: личный ключ приходит сообщением, со�
   st.pendingInput = { kind: 'gitToken', at: Date.now() };
   await startLogin(st, 'gemini');
   assert.equal(st.pendingInput, null, 'ожидание другого ввода снято');
-  assert.equal(st.login?.keyEntry, true);
+  assert.equal(loginSlot.get(st)?.keyEntry, true);
   assert.match(take().map((c) => c.body.text ?? '').join('\n'), /GEMINI_API_KEY/);
 
   // похоже на ключ, но не того вида: сообщение удаляется, ожидание продолжается, бот подсказывает начало ключа
   assert.equal(await onLoginInput(st, 'sk-not-a-gemini-key-000', { messageId: 70 }), true);
   assert.equal(ctx.db.getEngineKeys(user, 'gemini').GEMINI_API_KEY, undefined, 'не тот ключ — не сохраняется');
-  assert.ok(st.login, 'ожидание продолжается');
+  assert.ok(loginSlot.get(st), 'ожидание продолжается');
   const prefixCalls = take();
   assert.ok(prefixCalls.some((c) => c.method === 'deleteMessage' && c.body.message_id === 70), 'сообщение удалено');
   assert.match(prefixCalls.map((c) => c.body.text ?? '').join('\n'), /AIza/);
 
   // ссылка или обычный текст — не ключ: ожидание снимается, сообщение не удаляется и идёт дальше как обычное
   assert.equal(await onLoginInput(st, 'https://github.com/org/repo', { messageId: 72 }), false);
-  assert.equal(st.login, null, 'ожидание ключа снято');
+  assert.equal(loginSlot.get(st), null, 'ожидание ключа снято');
   assert.equal(ctx.db.getEngineKeys(user, 'gemini').GEMINI_API_KEY, undefined, 'ссылка не сохраняется как ключ');
   assert.ok(!take().some((c) => c.method === 'deleteMessage' && c.body.message_id === 72), 'обычное сообщение не удаляется');
 
@@ -476,7 +480,7 @@ test('/login: личный ключ приходит сообщением, со�
   const calls = take();
   assert.ok(calls.some((c) => c.method === 'deleteMessage' && c.body.message_id === 71), 'сообщение с ключом удалено');
   assert.equal(ctx.db.getEngineKeys(user, 'gemini').GEMINI_API_KEY, key);
-  assert.equal(st.login, null);
+  assert.equal(loginSlot.get(st), null);
   assert.equal(auth.authMode(user, ENGINES.gemini), 'personal', 'свой ключ включает личный режим');
   assert.ok(!JSON.stringify(calls).includes(key), 'ключ в чат не попадает');
 
@@ -485,14 +489,14 @@ test('/login: личный ключ приходит сообщением, со�
   const pick = take().flatMap((c) => c.body.reply_markup?.inline_keyboard ?? []).flat().map((b) => b.callback_data);
   assert.deepEqual(pick, ['lg:k:qwen:OPENROUTER_API_KEY', 'lg:k:qwen:OPENAI_API_KEY', 'lg:k:qwen:DASHSCOPE_API_KEY']);
   await onLoginCallback(st, { id: 'cb', data: 'lg:k:qwen:OPENROUTER_API_KEY', message: { chat: { id: user }, message_id: 3 } });
-  assert.equal(st.login?.keyEntry, true);
-  st.login.cancel();
-  st.login = null;
+  assert.equal(loginSlot.get(st)?.keyEntry, true);
+  loginSlot.get(st).cancel();
+  loginSlot.set(st, null);
   take();
 
   // чужой движок и не выданный движок ключа не принимают
   await startLogin(st, 'copilot');
-  assert.equal(st.login, null, 'Copilot не выдан сотруднику');
+  assert.equal(loginSlot.get(st), null, 'Copilot не выдан сотруднику');
   ctx.db.saveEngineKey(user, 'gemini', 'EVIL_VAR', 'x');
 
   await startLogout(st, 'gemini');
@@ -511,7 +515,7 @@ test('/login: личный ключ приходит сообщением, со�
   auth.setUserAuthMode(user, 'gemini', 'shared');
   take();
   await startLogin(st, 'gemini');
-  assert.equal(st.login, null);
+  assert.equal(loginSlot.get(st), null);
   assert.match(take().map((c) => c.body.text ?? '').join('\n'), /shared sign-in/);
   auth.setUserAuthMode(user, 'gemini', null);
 
@@ -553,12 +557,12 @@ test('отзыв доступа: начатый вход отменяется, �
   // идёт вход в Codex: процесс CLI ждёт подтверждения кода в браузере
   const cancelled = [];
   const st = getState(user, user, null);
-  st.login = { engineId: 'codex', timer: setTimeout(() => {}, 60_000), cancel: () => cancelled.push('codex'), agent: null, decide: null };
+  loginSlot.set(st, { engineId: 'codex', timer: setTimeout(() => {}, 60_000), cancel: () => cancelled.push('codex'), agent: null, decide: null });
 
   stopAllUserSessions(user, 'revoked', { sync: true });
   access.forgetAllPersonalAuth(user);
 
-  assert.equal(st.login, null, 'начатый вход отменён');
+  assert.equal(loginSlot.get(st), null, 'начатый вход отменён');
   assert.deepEqual(cancelled, ['codex'], 'процесс входа завершён: CLI не запишет вход обратно в удалённый каталог');
   assert.equal(auth.userAuthOverride(user, 'claude'), null, 'режимы входа забыты: при повторном приглашении — как новый');
   for (const name of ['.claude', '.codex', '.grok']) assert.equal(existsSync(personalDir(user, name)), false, `${name}: каталог удалён целиком`);

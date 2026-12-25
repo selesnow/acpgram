@@ -380,11 +380,14 @@ export const canUseEngine = (userId, id) => isEngineId(id) && runsFor(userId, id
 /** Движки, которые пользователь может выбрать в /engine. */
 export const userEngines = (userId) => grantedEngines(userId).filter((id) => runsFor(userId, id)).map((id) => ENGINES[id]);
 
+/** Входит ли движок в рамку приложения; не-пользователя приложения она не ограничивает. Без конфигурации — нет. */
+export const withinAppFrame = (userId, engineId) => !isAppUser(userId) || Boolean(appConfig()?.engines.allowed[engineId]);
+
 /** Выдаёт или забирает у сотрудника движок (кроме движка по умолчанию). Возвращает новый список выданных. */
 export function setEngineGrant(userId, engineId, on) {
   const def = defaultEngineOf(userId);
   if (!isEngineId(engineId) || engineId === def) return grantedEngines(userId);
-  if (isAppUser(userId) && !appConfig()?.engines.allowed[engineId]) return grantedEngines(userId); // вне рамки приложения не выдаётся
+  if (!withinAppFrame(userId, engineId)) return grantedEngines(userId); // вне рамки приложения не выдаётся
   const extra = new Set(cardEngines(userId).filter((id) => id !== def));
   if (on) extra.add(engineId);
   else {

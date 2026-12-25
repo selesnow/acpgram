@@ -1,4 +1,5 @@
 // Модули, которые при загрузке открывают базу бота (ctx.mjs, access.mjs): каталог данных — временный.
+import { release } from '../src/dialogTurn.mjs';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -208,7 +209,7 @@ test('лимит агентов: свой самый давний простаи
   b.busy = true;
   c.busy = true;
   assert.throws(() => S.reserveSlot(a), (e) => e instanceof S.LimitError, 'все свои агенты заняты — ждать');
-  b.busy = c.busy = false;
+  release(b); release(c);
   b.agent = c.agent = null;
 });
 
@@ -283,7 +284,7 @@ test('одна сессия — в одном диалоге: при возоб�
   general.busy = true;
   assert.throws(() => S.releaseSessionElsewhere(topicA, 'Y'), (e) => e instanceof S.LimitError, 'занятый запросом диалог не трогаем');
   assert.ok(general.agent);
-  general.busy = false;
+  release(general);
   general.agent = null;
   S.releaseSessionElsewhere(topicA, null); // без сессии — ничего
 });

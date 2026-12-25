@@ -1,5 +1,6 @@
 // Шаблоны из удачных запросов (этап 5C): чистые правила, раздел app.json, создание из 👍, лимиты, маскирование текста,
 // кнопки в /start, запуск с полями, /templates (переименование, удаление, «сделать общим» только администратором).
+import { release } from '../src/dialogTurn.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -115,7 +116,7 @@ const cb = (userId, data, markup) => ({ id: 'cb1', data, from: { id: userId }, m
 const sent = (from) => calls.slice(from).filter((c) => /^(send|editMessageText)/.test(c.method)).map((c) => String(c.body.text ?? ''));
 const acks = (from) => calls.slice(from).filter((c) => c.method === 'answerCallbackQuery').map((c) => String(c.body.text ?? ''));
 const stub = (st, seen) => {
-  st.busy = false;
+  release(st);
   st.agent = {
     engine: getEngine('claude'), cwd: cfg.appRoot(), sessionId: 's', mode: 'default', caps: {}, applied: {}, promptCount: 0, closed: false,
     request: () => Promise.resolve({}), cancel() {}, close() {}, onPermission: () => ({ outcome: 'cancelled' }),

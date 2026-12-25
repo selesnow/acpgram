@@ -5,8 +5,14 @@
 import { createHash } from 'node:crypto';
 import { appReady } from './config.mjs';
 
-/** Уровень пользователя приложения (совпадает с APP_LEVEL в ctx.mjs). */
+/** Уровень пользователя приложения. */
 export const APP_USER_LEVEL = 'app';
+
+/** Пользователь приложения по записи из базы (главного администратора отсеивает isAppUser в ctx.mjs). */
+export const isAppRecord = (/** @type {{level?: string|null}|null|undefined} */ user) => user?.level === APP_USER_LEVEL;
+
+/** Действующие пользователи приложения из списка записей. */
+export const activeAppUsers = (/** @type {{status?: string, level?: string}[]} */ users) => users.filter((u) => u.status === 'active' && isAppRecord(u));
 
 /** Может ли пользователь с этим уровнем работать прямо сейчас. Уровни разработчика приложения не касаются. */
 export const levelUsable = (/** @type {string|undefined|null} */ level, ready = appReady()) => level !== APP_USER_LEVEL || ready;

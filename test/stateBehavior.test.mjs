@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { consumeSuppressed, release } from '../src/dialogTurn.mjs';
 
 const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'acpgram-state-')));
 process.env.ACPGRAM_HOME = home;
@@ -107,7 +108,7 @@ test('stopUser и closeSession: запрос и очередь прерываю�
   const st = S.getState(907, 907, null);
   st.busy = true;
   st.queued = { text: 'next' };
-  st.suppress = false;
+  consumeSuppressed(st);
   st.agent = fakeAgent('s-907');
   let cancelled = 0;
   st.agent.cancel = () => cancelled++;
@@ -122,7 +123,7 @@ test('stopUser и closeSession: запрос и очередь прерываю�
   assert.equal(st.agent, null);
   assert.equal(st.perms.size, 0);
   assert.deepEqual(resolved, outcome);
-  st.busy = false;
+  release(st);
   assert.equal(S.closeSession(st, 'close'), false);
 
 
@@ -147,7 +148,7 @@ test('activeSessions: работающие сессии видны с назва
   assert.equal(byTopic.project, project);
   general.agent = null;
   topic.agent = null;
-  topic.busy = false;
+  release(topic);
 });
 
 test('ensureAgent: недоступный проект не запускает агента', async () => {
@@ -221,8 +222,8 @@ test('reserveSlot: выгружается давний простаивающи�
   assert.throws(() => S.reserveSlot(busyCurrent), (e) => e instanceof S.LimitError);
   busyA.agent = null;
   busyB.agent = null;
-  busyA.busy = false;
-  busyB.busy = false;
+  release(busyA);
+  release(busyB);
 });
 
 test('releaseSessionElsewhere: сессия переносится, занятый диалог блокирует перенос', () => {
@@ -243,14 +244,14 @@ test('releaseSessionElsewhere: сессия переносится, заняты
   other.busy = true;
   assert.throws(() => S.releaseSessionElsewhere(current, 'busy-shared'), (e) => e instanceof S.LimitError);
   other.agent = null;
-  other.busy = false;
+  release(other);
 });
 
 test('startIdleReaper: простаивающая сессия закрывается с кнопкой возврата к сессиям', async () => {
   S.topicsSupport.enabled = false;
   const st = S.getState(910, 910, null);
   st.agent = fakeAgent('idle-session');
-  st.busy = false;
+  release(st);
   st.lastActive = Date.now() - IDLE_MS - 1000;
   const calls = [];
   const originalSetInterval = globalThis.setInterval;

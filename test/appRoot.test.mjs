@@ -1,4 +1,5 @@
 // Пользователь приложения (уровень «app»): корень — проект приложения, проект закреплён, пути сервера не показываются.
+import { bindRequest } from '../src/dialogTurn.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -153,7 +154,7 @@ test('запросы разрешений: пользователь прилож
   cfg.initApp(appDir, { engineIds: ['gemini'] });
   const { askPermission } = await import('../src/permission.mjs');
   const st = state.getState(APP, APP, null);
-  st.requestId = null;
+  bindRequest(st, null);
   const opts = [
     { optionId: 'yes', kind: 'allow_once', name: 'Allow' },
     { optionId: 'no', kind: 'reject_once', name: 'Reject' },

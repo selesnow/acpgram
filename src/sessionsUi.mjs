@@ -11,6 +11,7 @@ import { trunc } from './ui.mjs';
 import { cbCtx, fmtDate } from './uiActions.mjs';
 import { sendWidgetMessage } from './widgetHost.mjs';
 import { sessionsWidget, widgetFits } from './widgets.mjs';
+import { occupy, release, touch } from './dialogTurn.mjs';
 
 const LIST_LIMIT = 10;
 /** В виджете сессии листаются страницами, поэтому их больше, чем кнопок в обычном списке. */
@@ -89,7 +90,7 @@ export async function resumeSession(st, item, engine, report) {
   const label = trunc(oneLine(item.first_text), 80);
   // «занят» — до первого await: сообщение, пришедшее в это время, встаёт в очередь, а не запускает второй запрос,
   // агента которого возобновление тут же закрыло бы
-  st.busy = true;
+  occupy(st);
   const prevEngine = st.engine; // выбор пользователя до возобновления — вернём, если не получится
   let switched = false;
   try {
@@ -99,7 +100,7 @@ export async function resumeSession(st, item, engine, report) {
     switched = engineOf(st).id !== engine.id;
     if (switched) saveEngine(st, engine.id);
     const agent = await ensureAgent(st, { resume: item.acp_id });
-    st.lastActive = Date.now();
+    touch(st);
     await report(agent.resumeFailed
       ? t('ses.historyLost', lang)
       : t('ses.resumed', lang, { label, engine: engine.label, switched: switched ? t('ses.switched', lang, { engine: engine.label }) : '' }));
@@ -112,7 +113,7 @@ export async function resumeSession(st, item, engine, report) {
       : t('ses.failed', lang, { msg: errText(e, lang, errorRootOf(st.userId)) }),
     );
   } finally {
-    st.busy = false;
+    release(st);
   }
   return drainQueue(st); // сообщение, присланное во время загрузки, уходит в возобновлённую сессию
 }
@@ -127,7 +128,7 @@ export async function onSessionCallback(st, cb) {
   const item = db.listSessions(st.userId, st.project, 50).find((s) => s.acp_id === id);
   const check = checkResumable(st, item);
   if (check.error) return ack(check.error);
-  st.busy = true; // синхронно, до ответа Telegram (см. resumeSession)
+  occupy(st); // синхронно, до ответа Telegram (см. resumeSession)
   await ack();
   return resumeSession(st, item, check.engine, edit);
 }

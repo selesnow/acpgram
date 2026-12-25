@@ -1,6 +1,7 @@
 // Git, вторая часть: отмена изменений, публикация проекта, запрос на слияние, метки агента [[git:push]] / [[git:pull]],
 // напоминание об истекающем токене. Сеть не нужна: API GitHub и Telegram подменены, адреса репозиториев на GitHub
 // подставляются на локальные репозитории настройкой git url.<путь>.insteadOf.
+import { release } from '../src/dialogTurn.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -238,7 +239,7 @@ test('/git: отмена изменений — с подтверждением,
   ann.busy = true;
   await U.onGitCallback(ann, press(ANN, `gt:dX:${idx('index.html')}`));
   assert.deepEqual(take().map((c) => c.method), ['answerCallbackQuery'], 'пока агент работает — отказ');
-  ann.busy = false;
+  release(ann);
   await U.onGitCallback(ann, press(ANN, `gt:dX:${idx('index.html')}`));
   assert.match(texts(take()), /Изменения в файле <code>index\.html<\/code> отменены/);
   assert.equal(text(join(proj, 'index.html')), '<h1>сайт</h1>\n');

@@ -134,8 +134,9 @@ test('/project: чужая папка недоступна ни по пути, �
 test('«Новый проект»: бот ждёт название, создаёт папку в личном пространстве и выбирает её проектом', async () => {
   S.topicsSupport.enabled = false;
   const ann = S.getState(ANN, ANN);
-  assert.equal(U.canCreateProject(ANN), true);
-  assert.equal(U.canCreateProject(ADMIN), true);
+  const { canCreateProject } = await import('../src/abilities.mjs');
+  assert.equal(canCreateProject(ANN), true);
+  assert.equal(canCreateProject(ADMIN), true);
   await U.handleProject(ann, '');
   const create = buttons(take()).find((b) => b.callback_data.startsWith('nav:c:'));
   assert.equal(create.text, '➕ Новый проект');

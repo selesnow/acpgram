@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { release } from '../src/dialogTurn.mjs';
 
 const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'acpgram-login-')));
 process.env.ACPGRAM_HOME = home;
@@ -26,6 +27,7 @@ const { ENGINES, setAvailability } = await import('../src/engines.mjs');
 const { loginCode } = await import('../src/engineLogin.mjs');
 const { getState } = await import('../src/state.mjs');
 const { cancelLoginWait, handleLogin, onLoginCallback, onLoginInput, startLogin } = await import('../src/loginUi.mjs');
+const { loginSlot } = await import('../src/loginState.mjs');
 
 const ADMIN = Number(process.env.ALLOWED_USER_ID);
 const STRANGER = 4242;
@@ -64,8 +66,8 @@ function fakeRun() {
 function freshState(userId = ADMIN) {
   const st = getState(userId, userId, null);
   st.engine = 'gemini';
-  st.busy = false;
-  st.login = null;
+  release(st);
+  loginSlot.set(st, null);
   return st;
 }
 
@@ -120,7 +122,7 @@ test('startLogin: ссылка и код, кнопка «я вошёл» зав�
   const ask = sent('sendMessage').at(-1);
   assert.match(ask.body.text, /example\.test\/device/);
   const buttons = ask.body.reply_markup.inline_keyboard.flat();
-  const id = st.login.id;
+  const id = loginSlot.get(st).id;
   assert.ok(buttons.some((b) => b.callback_data === `lg:y:${id}`), 'кнопка привязана к своему входу');
   assert.ok(buttons.some((b) => b.callback_data === `lg:c:${id}`));
   assert.ok(buttons.some((b) => b.url === 'https://example.test/device'));
@@ -134,7 +136,7 @@ test('startLogin: ссылка и код, кнопка «я вошёл» зав�
   state.finish.resolve(true);
   await waitFor(() => sent('sendMessage').some((c) => /Signed in to .*Codex/.test(c.body.text)));
   assert.equal(state.closed, true, 'процесс входа закрыт');
-  assert.equal(st.login, null, 'состояние входа очищено');
+  assert.equal(loginSlot.get(st), null, 'состояние входа очищено');
 });
 
 test('startLogin: вход командой CLI — ссылка и код без «я вошёл», успех по завершению', async () => {
@@ -156,12 +158,12 @@ test('startLogin: вход командой CLI — ссылка и код бе�
   assert.match(ask.body.text, /WXYZ-1234/);
   const targets = ask.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data ?? b.url);
   assert.ok(!targets.some((data) => String(data).startsWith('lg:y')), 'в режиме команды подтверждать нечего');
-  assert.ok(targets.includes(`lg:c:${st.login.id}`));
+  assert.ok(targets.includes(`lg:c:${loginSlot.get(st).id}`));
 
   calls.length = 0;
   finish.resolve(true);
   await waitFor(() => sent('sendMessage').some((c) => /Signed in to .*Grok/.test(c.body.text)));
-  assert.equal(st.login, null);
+  assert.equal(loginSlot.get(st), null);
 });
 
 test('startLogin: отмена закрывает процесс и снимает состояние', async () => {
@@ -169,12 +171,12 @@ test('startLogin: отмена закрывает процесс и снимае
   const { run, state } = fakeRun();
   calls.length = 0;
   await startLogin(st, 'codex', { run });
-  await waitFor(() => st.login?.decide);
+  await waitFor(() => loginSlot.get(st)?.decide);
   await onLoginCallback(st, { id: 'cb', data: 'lg:c' });
   await waitFor(() => state.decision?.action === 'cancel');
   await waitFor(() => sent('sendMessage').some((c) => /cancelled/i.test(c.body.text)));
   assert.equal(state.closed, true);
-  assert.equal(st.login, null);
+  assert.equal(loginSlot.get(st), null);
 });
 
 test('startLogin: завершение отменённого входа и кнопки старого сообщения не трогают следующий вход', async () => {
@@ -182,27 +184,27 @@ test('startLogin: завершение отменённого входа и кн
   const first = fakeRun();
   calls.length = 0;
   await startLogin(st, 'codex', { run: first.run });
-  await waitFor(() => st.login?.decide);
-  const oldId = st.login.id;
+  await waitFor(() => loginSlot.get(st)?.decide);
+  const oldId = loginSlot.get(st).id;
   await onLoginCallback(st, { id: 'cb', data: `lg:c:${oldId}` });
-  assert.equal(st.login, null);
+  assert.equal(loginSlot.get(st), null);
 
   const second = fakeRun();
   await startLogin(st, 'codex', { run: second.run });
-  await waitFor(() => st.login?.decide);
-  const current = st.login;
+  await waitFor(() => loginSlot.get(st)?.decide);
+  const current = loginSlot.get(st);
   assert.notEqual(current.id, oldId);
 
   // процесс первого входа завершился с опозданием: второй вход продолжается
   first.state.finish.reject(Object.assign(new Error('cancelled'), { code: 'cancelled' }));
   await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.equal(st.login, current, 'поздний close старого процесса не отменяет новый вход');
+  assert.equal(loginSlot.get(st), current, 'поздний close старого процесса не отменяет новый вход');
 
   // «Я вошёл» и «Отменить» из старого сообщения относятся к старому входу
   calls.length = 0;
   await onLoginCallback(st, { id: 'cb', data: `lg:y:${oldId}` });
   await onLoginCallback(st, { id: 'cb', data: `lg:c:${oldId}` });
-  assert.equal(st.login, current, 'старые кнопки не подтверждают и не отменяют новый вход');
+  assert.equal(loginSlot.get(st), current, 'старые кнопки не подтверждают и не отменяют новый вход');
   assert.equal(second.state.decision, null);
 
   // «вход уже идёт» — с кнопкой отмены текущего входа
@@ -211,19 +213,19 @@ test('startLogin: завершение отменённого входа и кн
   const busy = sent('sendMessage').at(-1);
   assert.deepEqual(busy.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data), [`lg:c:${current.id}`]);
   await onLoginCallback(st, { id: 'cb', data: `lg:c:${current.id}` });
-  assert.equal(st.login, null);
+  assert.equal(loginSlot.get(st), null);
 });
 
 test('cancelLoginWait: команда снимает только ожидание ключа, а не идущий вход в учётную запись', async () => {
   const st = freshState();
-  st.login = { id: 'k1', engineId: 'gemini', keyEntry: true, timer: null };
+  loginSlot.set(st, { id: 'k1', engineId: 'gemini', keyEntry: true, timer: null });
   cancelLoginWait(st);
-  assert.equal(st.login, null, 'ожидание ключа снято');
+  assert.equal(loginSlot.get(st), null, 'ожидание ключа снято');
   const running = { id: 'p1', engineId: 'codex', timer: null };
-  st.login = running;
+  loginSlot.set(st, running);
   cancelLoginWait(st);
-  assert.equal(st.login, running, 'процесс входа команда не прерывает');
-  st.login = null;
+  assert.equal(loginSlot.get(st), running, 'процесс входа команда не прерывает');
+  loginSlot.set(st, null);
 });
 
 test('startLogin: Antigravity просит код сообщением и передаёт его CLI', async () => {
@@ -246,7 +248,7 @@ test('startLogin: Antigravity просит код сообщением и пер
   calls.length = 0;
   await startLogin(st, 'agy', { runCommand });
   await waitFor(() => sent('sendMessage').some((c) => /final page URL or the code|финальный URL|фінальний URL/i.test(c.body.text)));
-  assert.ok(st.login?.prompt, 'вход ждёт код');
+  assert.ok(loginSlot.get(st)?.prompt, 'вход ждёт код');
 
   calls.length = 0;
   const handled = await onLoginInput(st, '4/0GOOD-CODE-1234', { messageId: 77 });
@@ -257,7 +259,7 @@ test('startLogin: Antigravity просит код сообщением и пер
   calls.length = 0;
   finish.resolve(true);
   await waitFor(() => sent('sendMessage').some((c) => /Signed in to .*Antigravity/.test(c.body.text)));
-  assert.equal(st.login, null);
+  assert.equal(loginSlot.get(st), null);
 });
 
 test('startLogin: токен Claude сохраняется в .env и применяется сразу', async () => {
@@ -284,8 +286,8 @@ test('startLogin: ошибка входа показывается пользо�
   const { run, state } = fakeRun();
   calls.length = 0;
   await startLogin(st, 'codex', { run });
-  await waitFor(() => st.login?.decide);
+  await waitFor(() => loginSlot.get(st)?.decide);
   state.finish.reject(new Error('boom'));
   await waitFor(() => sent('sendMessage').some((c) => /Could not sign in|boom/.test(c.body.text)));
-  assert.equal(st.login, null);
+  assert.equal(loginSlot.get(st), null);
 });

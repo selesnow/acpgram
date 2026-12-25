@@ -1,14 +1,11 @@
-import { askChoice, askRecord, ASK_PLACEHOLDER, extractAsks } from './asks.mjs';
+import { parseAnswer } from './answerParse.mjs';
+import { askChoice, askRecord } from './asks.mjs';
 import { ADMIN_ID, db, isAppUser, langOf, log, say } from './ctx.mjs';
-import { FILE_PLACEHOLDER, extractSendMarks } from './files.mjs';
-import { clearStopTimer } from './forceStop.mjs';
-import { extractGitMarks } from './gitMarks.mjs';
+import { bindRequest, closeTurn, consumeSuppressed, finishTurn, listen, putQueued, startTurn, takeQueued } from './dialogTurn.mjs';
 import { onGrokRequestCallback } from './grokRequests.mjs';
 import { t } from './i18n.mjs';
 import { onPermissionCallback } from './permission.mjs';
 import { dest, tg } from './telegram.mjs';
-import { extractTitle, extractTopicMarks } from './topics.mjs';
-import { extractScheduleMarks } from './schedule/marks.mjs';
 import { scheduleAccess } from './scheduleAccess.mjs';
 import { callAgent } from './turnAgent.mjs';
 import { guardBegin, guardEnd } from './appGuard.mjs';
@@ -19,7 +16,6 @@ import { emailGate } from './profileGate.mjs';
 import { lastTurnAt } from './hygieneView.mjs';
 import { deliverTurn } from './turnDelivery.mjs';
 import { createTurnStream } from './turnStream.mjs';
-import { neutralizeTgTags } from './ui.mjs';
 import { cbCtx } from './uiActions.mjs';
 import { dropPermissions, dropXRequests, engineOf, findState, getState, statesOf } from './state.mjs';
 
@@ -45,17 +41,14 @@ export async function runTurn(st, text, { files = [], quote = null, scheduled = 
   if (topicRow) db.saveTopic(st.userId, st.topic, { hidden: false });
   const masker = secretMasker(st.userId);
   const clean = masker ? (/** @type {string} */ s) => masker.mask(engine.cleanText(s)) : engine.cleanText;
-  st.busy = true;
-  st.suppress = false;
-  st.lastActive = Date.now();
-  st.turnId = Symbol('turn');
+  startTurn(st);
 
   let requestId = null;
   const getRequestId = () => requestId;
-  const beginRequest = (sessionId) => (st.requestId = requestId = db.startRequest(sessionId, dbText));
+  const beginRequest = (sessionId) => bindRequest(st, (requestId = db.startRequest(sessionId, dbText)));
   const startedAt = Date.now();
   const stream = createTurnStream({ st, to, clean: engine.cleanText, engine, lang, startedAt, getRequestId, masker, turnMs: (limitsOf(st.userId).turnMinutes ?? 0) * 60_000, budgetCheck: costWatch(st.userId) });
-  st.onUpdate = stream.onUpdate;
+  listen(st, stream.onUpdate);
 
   let outcome;
   let shouldDrain;
@@ -68,35 +61,40 @@ export async function runTurn(st, text, { files = [], quote = null, scheduled = 
       stream.stopTurnTimer(); // ход агента закончен: ожидание стража в очереди git — не превышение turnMinutes
       await guardEnd(st, guard, { request: dbText }).catch((e) => log('git-страж:', e.message));
       stream.stop();
-      clearStopTimer(st);
-      st.turnId = null;
-      st.onUpdate = null;
       dropPermissions(st);
       dropXRequests(st);
-      st.requestId = null;
+      closeTurn(st);
     }
 
     await stream.waitDraft();
 
-    const titled = extractTitle(neutralizeTgTags(clean(stream.answer)));
-    const topical = extractTopicMarks(titled.text);
-    // метки расписания вырезаются всегда; предложение подписки — только тому, кому расписание разрешено, и не из запуска подписки
-    const scheduleMarks = extractScheduleMarks(topical.text);
-    const schedules = !scheduled && !st.group && scheduleAccess(st.userId).ok ? scheduleMarks.marks : [];
-    const gitMarks = extractGitMarks(scheduleMarks.text);
-    // у пользователя приложения Git закрыт: метки вырезаются из ответа, кнопок отправки и получения нет
-    const gitted = isAppUser(st.userId) ? { ...gitMarks, actions: [] } : gitMarks;
-    const asked = extractAsks(gitted.text);
-    const sent = extractSendMarks(asked.text, { placeholders: true });
-    const answerText = sent.text.replace(FILE_PLACEHOLDER, '').replace(ASK_PLACEHOLDER, '').trim();
-    shouldDrain = await deliverTurn({ st, to, text, dbText, lang, engine, naming, ...outcome, startedAt, steps: stream.steps, sent, asked, gitted, titled, topical, schedules, answerText, truncated: stream.truncated, requestId, masker, timedOut: stream.timedOut, budgetStopped: stream.budgetStopped, prevTurnAt });
+    const answer = parseAnswer(stream.answer, {
+      clean,
+      group: Boolean(st.group),
+      appUser: isAppUser(st.userId),
+      scheduled: Boolean(scheduled),
+      scheduleAllowed: scheduleAccess(st.userId).ok,
+    });
+    const error = masker && outcome.error ? masker.mask(outcome.error) : outcome.error;
+    db.finishRequest(requestId, { stopReason: outcome.stopReason, answer: answer.answerText, error, usage: outcome.usage ?? {} });
+    if (consumeSuppressed(st)) {
+      // ответ прерванного запроса не показываем. Очередь на момент остановки уже очистил stopUser:
+      // всё, что в ней сейчас, пришло после остановки и отправляется как обычно
+      shouldDrain = Boolean(st.queued);
+    } else {
+      await deliverTurn(
+        { st, to, lang, engine, namingFrom: naming ? text || dbText : null, requestId, masker, startedAt, prevTurnAt },
+        answer,
+        { ...outcome, steps: stream.steps, truncated: stream.truncated, timedOut: stream.timedOut, budgetStopped: stream.budgetStopped },
+      );
+      shouldDrain = true;
+    }
     if (masker?.found.size) noteMasked(st, masker.found, requestId);
     if (stream.timedOut) audit(st.userId, 'turn_timeout', { minutes: limitsOf(st.userId).turnMinutes ?? null }, requestId);
     if (stream.budgetStopped) audit(st.userId, 'budget_denied', { key: 'costPerDayUsd', midTurn: true, limit: limitsOf(st.userId).costPerDayUsd ?? null }, requestId);
-    scheduled?.onDone?.({ stopReason: outcome.stopReason, error: masker && outcome.error ? masker.mask(outcome.error) : outcome.error, limited: Boolean(outcome.limited), requestId, timedOut: stream.timedOut, budgetStopped: stream.budgetStopped });
+    scheduled?.onDone?.({ stopReason: outcome.stopReason, error, limited: Boolean(outcome.limited), requestId, timedOut: stream.timedOut, budgetStopped: stream.budgetStopped });
   } finally {
-    st.busy = false;
-    st.lastActive = Date.now();
+    finishTurn(st);
   }
   if (!shouldDrain) return;
   return drainQueue(st);
@@ -148,7 +146,7 @@ export async function enqueue(st, text, { quote = null } = {}) {
   const item = { text, quote, messageId: null, settled: 'queued', notice: null, settling: null };
   // прежнее уведомление (если оно ещё отправляется) сначала получает статус «заменено», потом шлём новое
   const prevSettled = prev ? settleQueueItem(st, prev, 'replaced') : Promise.resolve();
-  st.queued = item;
+  putQueued(st, item);
   item.notice = prevSettled
     .then(() =>
       tg('sendMessage', {
@@ -169,18 +167,19 @@ export async function enqueue(st, text, { quote = null } = {}) {
   if (!st.busy && st.queued === item) return drainQueue(st);
 }
 
+/** Запрос агенту не из сообщения (кнопка экрана): занятому — в очередь, свободному — сразу ход. */
+export const submitRequest = (st, text) => (st.busy ? enqueue(st, text) : runTurn(st, text));
+
 export function dropQueue(st) {
-  const q = st.queued;
+  const q = takeQueued(st);
   if (!q) return false;
-  st.queued = null;
   void settleQueueItem(st, q, 'cancelled');
   return true;
 }
 
 export async function drainQueue(st) {
-  const q = st.queued;
-  if (!q || st.busy) return;
-  st.queued = null;
+  if (!st.queued || st.busy) return;
+  const q = takeQueued(st);
   void settleQueueItem(st, q, 'sending');
   return runTurn(st, q.text, { quote: q.quote });
 }

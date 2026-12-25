@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clearStopTimer, forceStopAfter } from '../src/forceStop.mjs';
+import { clearStopTimer, forceStopAfter } from '../src/dialogTurn.mjs';
 
 test('forceStopAfter: закрывает агента, если ход не завершился за ms', () => {
   const calls = [];

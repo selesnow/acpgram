@@ -1,14 +1,15 @@
 // Нажатия мягкой гигиены контекста: hy:<id запроса> — «🆕 Новая тема с этим вопросом» (тот же вопрос уходит агенту первым
 // сообщением новой темы), tpo:<id> — «Открыть тему «…»» по метке агента [[topic:]]. Старая тема не трогается.
-import { isAppUser, botInfo, db, langOf, log, say } from './ctx.mjs';
+import { botInfo, db, langOf, log, say } from './ctx.mjs';
 import { t } from './i18n.mjs';
 import { dropTopicOffer, topicOffer } from './hygieneView.mjs';
-import { engineOf, getState, topicProject, topicsOn } from './state.mjs';
+import { engineOf, getState, topicProject } from './state.mjs';
 import { tg } from './telegram.mjs';
 import { createTopic, titleFromRequest, topicLink, topicName } from './topics.mjs';
 import { offerAgentTopics } from './topicsUi.mjs';
 import { runTurn } from './turn.mjs';
 import { cbCtx } from './uiActions.mjs';
+import { canUseHygiene } from './abilities.mjs';
 
 /** Вопрос запроса без пометки о вложениях («📎 файл»), которую бот дописывает в базу. */
 const questionOf = (text) => String(text ?? '').replace(/\n📎 [^\n]*$/u, '').trim();
@@ -27,7 +28,7 @@ export async function onHygieneCallback(st, cb) {
   const lang = langOf(st.userId);
   const { ack } = cbCtx(st, cb);
   const req = db.requestRow(Number((cb.data || '').slice('hy:'.length)));
-  if (!isAppUser(st.userId) || !topicsOn(st.userId) || !req || req.user_id !== st.userId) return ack(t('hy.stale', lang));
+  if (!canUseHygiene(st.userId) || !req || req.user_id !== st.userId) return ack(t('hy.stale', lang));
   if (opened.has(req.id)) return ack(t('hy.stale', lang));
   opened.add(req.id); // до первого await: гонка двух нажатий вторую тему не создаст
   if (opened.size > 500) opened.delete(opened.values().next().value);
@@ -58,7 +59,7 @@ export async function onTopicOfferCallback(st, cb) {
   const { ack } = cbCtx(st, cb);
   const data = cb.data || '';
   const id = data.slice('tpo:'.length);
-  const rec = isAppUser(st.userId) && topicsOn(st.userId) ? topicOffer(st.userId, id) : null;
+  const rec = canUseHygiene(st.userId) ? topicOffer(st.userId, id) : null;
   if (!rec) return ack(t('hy.stale', lang));
   await ack();
   dropTopicOffer(id); // до первого await создания: двойное нажатие вторую тему не создаст

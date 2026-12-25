@@ -675,11 +675,17 @@ src/
     core.mjs      core: registry, availability, modes and permissions, model catalog, createAgent, version checks
     index.mjs     static adapter list and ENGINES assembly (no dynamic import)
     adapters/     one file per engine: gemini, claude, agy, codex, qwen, grok, opencode, copilot
-    helpers/      auth.mjs (sign-in method from the environment and files), agy.mjs (per-teammate Antigravity folders), grok.mjs (launch and login), opencode.mjs (permissions, models, keys, login fingerprint), copilot.mjs (home and environment)
+    helpers/      auth.mjs (sign-in method from the environment and files), agy.mjs (per-teammate Antigravity folders), grok.mjs (launch and login), opencode.mjs (permissions, models, keys, login fingerprint), copilot.mjs (home and environment), access.mjs (who gets full access)
   qwen.mjs        Qwen Code: model list, settings.json in QWEN_HOME, API key in the environment
   acp.mjs         Agent Client Protocol client (agent subprocess)
+  abilities.mjs   what a user may do directly: change the project (files and git) and engine settings, sign in to an engine, hygiene hints; managing the bot, templates and other users' subscriptions
+  inputRouter.mjs passes awaited input to its consumer; features (features/) declare kinds, lifetimes and secrecy
+  features/         features declare their commands, buttons, awaited input and the right they need; table.mjs builds the route and input tables
   access.mjs      per-user engines and models, model catalogs, applying the choice
   turn.mjs        one request: streaming draft, work log, permissions, final answer
+  dialogTurn.mjs  dialog turn and queue: busy, stop, suppressed answer — the only place these fields change
+  dialogData.mjs  per-dialog feature data (git, engine sign-in) and its cleanup on stop and access revocation
+  loginState.mjs  sign-in in progress: cancelled on mode change, access revocation and shutdown
   state.mjs       per-user state: agent process, engine, project, limits, idle reaper
   admin.mjs       invites, access requests, /users, /active
   settingsSchema.mjs settings editable from /settings: types, limits, defaults, secrets
@@ -703,6 +709,7 @@ src/
   archive.mjs     safe unpacking of zip, tar, tar.gz without dependencies
   albums.mjs      collects Telegram albums (shared media_group_id) into one request
   asks.mjs        quick-reply buttons from the agent: the [[ask: …]] marker, button markup, the tapped choice
+  answerParse.mjs parsing the agent reply: markers and which of them apply in this dialog
   agentMarks.mjs  shared agent marker parser outside code blocks: send, ask, git, title, topic
   topics.mjs      private-chat topics: creating and renaming, the [[title: …]] and [[topic: …]] markers
   topicsUi.mjs    /topics and /new commands, creating topics at the agent's request

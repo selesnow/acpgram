@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { closeTurn, consumeSuppressed, release, takeQueued } from '../src/dialogTurn.mjs';
 
 const hasGit = spawnSync('git', ['--version']).status === 0;
 const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'acpgram-sch-e2e-')));
@@ -111,7 +112,11 @@ function installAgent(st, answer, seen = []) {
 }
 
 const resetState = (st) => {
-  Object.assign(st, { busy: false, suppress: false, queued: null, onUpdate: null, requestId: null, stopTimer: null, turnId: null, perms: new Map(), asks: new Map() });
+  release(st);
+  consumeSuppressed(st);
+  takeQueued(st);
+  closeTurn(st);
+  Object.assign(st, { perms: new Map(), asks: new Map() });
 };
 const textOf = (b) => String(b.text ?? (b.rich_message ? JSON.stringify(b.rich_message) : ''));
 const textsTo = (pred) => calls.filter((c) => /^send/.test(c.method) && pred(c.body)).map((c) => textOf(c.body));

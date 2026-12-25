@@ -4,6 +4,7 @@ import { i18nError } from '../../i18n.mjs';
 import { defineEngine } from '../contract.mjs';
 import { grokAuthSource, grokHome, grokLaunch, grokProcessEnv } from '../helpers/grok.mjs';
 import { removeHomeDir, removePersonalFiles } from '../helpers/personal.mjs';
+import { hasFullAccess } from '../helpers/access.mjs';
 
 /** Вход Grok через grok.com: у каждого сотрудника свой GROK_HOME, вход пишет в него сам CLI. */
 const grokLogin = {
@@ -96,7 +97,7 @@ export default defineEngine({
     const before = [];
     const after = [];
     // Пробник каталога приходит с level read и получает те же флаги, что и сотрудник на чтение.
-    if (who?.admin || who?.level === 'full') after.push('--always-approve');
+    if (hasFullAccess(who)) after.push('--always-approve');
     else if (who?.level === 'read') before.push('--tools', 'read_file,grep,list_dir', '--permission-mode', 'dontAsk');
     if (!before.length && !after.length) return argv;
     const at = argv.indexOf('agent');
@@ -119,7 +120,7 @@ export default defineEngine({
   // Не слать session/set_mode: у живого агента список режимов пуст, plan не равен «только чтение».
   skipSessionMode: true,
   // always-approve на сессии. Флага процесса недостаточно: load после рестарта leader снова спрашивает.
-  sessionParams: (_mode, who) => (who?.admin || who?.level === 'full' ? { _meta: { yoloMode: true } } : {}),
+  sessionParams: (_mode, who) => (hasFullAccess(who) ? { _meta: { yoloMode: true } } : {}),
   processEnv: (who) => grokProcessEnv(who),
   launch: (command) => grokLaunch(command),
   authStatus: (who) => grokAuthSource(who),

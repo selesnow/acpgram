@@ -1,7 +1,7 @@
 // @ts-check
 // Issues репозитория проекта: список с фильтром и страницами, карточка с комментариями (GitHub и GitLab).
 import { log, say } from '../../../ctx.mjs';
-import { canManageFiles } from '../../../filesUi.mjs';
+import { canModifyProject } from '../../../abilities.mjs';
 import { failText } from '../../../gitCtx.mjs';
 import { createIssue, createIssueComment, getIssue, ISSUE_BODY_MAX, ISSUE_TITLE_MAX, listIssueComments, listIssues, pageDirection, repoPath, setIssueState } from '../../../gitApi.mjs';
 import { HostError } from '../../../gitHosts.mjs';
@@ -11,7 +11,6 @@ import { pageNav } from '../../../pagination.mjs';
 import { clearPendingInput, isPendingExpired, renewPendingInput, setPendingInput } from '../../../pendingInput.mjs';
 import { errorRootOf } from '../../../state.mjs';
 import { sendBuffer } from '../../../telegram.mjs';
-import { enqueue, runTurn } from '../../../turn.mjs';
 import { th } from '../../../ui.mjs';
 import { btnText, cancelRow, fmtDate } from '../../../uiActions.mjs';
 import { armWrite, confirmRows, dropWrite, takeWrite, targetOf } from './confirm.mjs';
@@ -52,7 +51,7 @@ async function issuesView(st, repo, lang) {
   });
   // общее число страниц сервис не сообщает: в кнопках только ◀ и ▶, номер страницы — в заголовке
   rows.push(...pageNav(shown, shown + (hasNext ? 2 : 1), (p) => `gt:advi:p:${p}`, { center: false, prev: hasPrev, next: hasNext }));
-  if (canManageFiles(st.userId)) rows.push([{ text: t('git.issues.newBtn', lang), callback_data: 'gt:advi:n', style: 'success' }]);
+  if (canModifyProject(st.userId)) rows.push([{ text: t('git.issues.newBtn', lang), callback_data: 'gt:advi:n', style: 'success' }]);
   rows.push(['o', 'c', 'a'].map((f) => ({ text: `${FILTERS[f] === state ? '✓ ' : ''}${t(`git.issues.f.${FILTERS[f]}`, lang)}`, callback_data: `gt:advi:${f}` })));
   rows.push(backRow(lang));
   const head = th('git.issues.head', lang, { state: t(`git.issues.f.${state}`, lang), page: shown + 1 });
@@ -99,7 +98,7 @@ async function issueCardView(st, repo, lang, { auto = true } = {}) {
   if (open.page > 0) nav.push({ text: t('git.issues.newer', lang), callback_data: `gt:advi:m:${open.page - 1}` });
   if (nav.length) rows.push(nav);
   // номер и репозиторий едут в кнопке: в чате может остаться карточка другой issue или другого проекта
-  if (canManageFiles(st.userId)) {
+  if (canModifyProject(st.userId)) {
     const ref = { number: issue.number, url: issue.url, target: targetOf(repo) };
     const to = issue.state === 'closed' ? 'open' : 'closed';
     rows.push([
@@ -295,11 +294,10 @@ async function agentPreview(st, repo, lang, edit, { number, url }) {
 }
 
 /** Отдаёт подтверждённый запрос агенту: занятому — в очередь. Ход не ждём, чтобы не держать обработку кнопки. */
-async function sendToAgent(st, lang, edit, { number, text }) {
+async function sendToAgent(st, { lang, edit, askAgent }, { number, text }) {
   await edit({ text: esc(t('git.issues.agentSent', lang, { n: number })), markup: { inline_keyboard: [toCardRow(st, lang, number)] } });
   log('git: issue передана агенту: #', number, '| пользователь', st.userId);
-  const run = st.busy ? enqueue(st, text) : runTurn(st, text);
-  void Promise.resolve(run).catch((e) => log('git: запрос агенту по issue:', e.message, '| пользователь', st.userId));
+  void Promise.resolve(askAgent(st, text)).catch((e) => log('git: запрос агенту по issue:', e.message, '| пользователь', st.userId));
 }
 
 /** Ввод текста комментария, затем превью. Слишком длинный или пустой — ждём ввод заново. */
@@ -366,26 +364,34 @@ async function finishDraft(st, ctx, lang, send, { wait, title, body, now }) {
   return true;
 }
 
-/** Ввод текста при создании issue: заголовок, затем описание, затем превью. */
-async function onIssuesInput(st, text, { wait, lang, send, now }, ctx) {
-  if (wait.kind === 'gitIssueComment') return onCommentInput(st, text, { wait, lang, send, now }, ctx);
-  if (wait.kind === 'gitIssueTitle') {
-    // первая строка — заголовок; если прислали сразу и описание, остальное становится описанием, а не пропадает
-    const [first, ...rest] = text.trim().split(/\r?\n/);
-    const title = first.trim();
-    const inlineBody = rest.join('\n').trim();
-    if (!title || [...title].length > ISSUE_TITLE_MAX) {
-      renewPendingInput(st, wait, now);
-      await send({ text: t('git.issues.titleBad', lang, { max: ISSUE_TITLE_MAX }), markup: cancelRow('gt', lang) });
-      return true;
-    }
-    if (inlineBody) return finishDraft(st, ctx, lang, send, { wait, title, body: inlineBody, now });
-    setPendingInput(st, 'gitIssueBody', { title, target: wait.target }, now);
-    await send({ text: t('git.issues.askBody', lang), markup: { inline_keyboard: [[{ text: t('git.issues.skip', lang), callback_data: 'gt:advi:nb' }], ...cancelRow('gt', lang).inline_keyboard] } });
+/** Заголовок новой issue (можно сразу с описанием — тогда следом превью). */
+async function onTitleInput(st, text, { wait, lang, send, now }, ctx) {
+  // первая строка — заголовок; если прислали сразу и описание, остальное становится описанием, а не пропадает
+  const [first, ...rest] = text.trim().split(/\r?\n/);
+  const title = first.trim();
+  const inlineBody = rest.join('\n').trim();
+  if (!title || [...title].length > ISSUE_TITLE_MAX) {
+    renewPendingInput(st, wait, now);
+    await send({ text: t('git.issues.titleBad', lang, { max: ISSUE_TITLE_MAX }), markup: cancelRow('gt', lang) });
     return true;
   }
+  if (inlineBody) return finishDraft(st, ctx, lang, send, { wait, title, body: inlineBody, now });
+  setPendingInput(st, 'gitIssueBody', { title, target: wait.target }, now);
+  await send({ text: t('git.issues.askBody', lang), markup: { inline_keyboard: [[{ text: t('git.issues.skip', lang), callback_data: 'gt:advi:nb' }], ...cancelRow('gt', lang).inline_keyboard] } });
+  return true;
+}
+
+/** Описание новой issue, затем превью. */
+async function onBodyInput(st, text, { wait, lang, send, now }, ctx) {
   return finishDraft(st, ctx, lang, send, { wait, title: wait.title, body: text.trim(), now });
 }
+
+/** Ввод текста issue: вид ожидания → обработчик. */
+const ISSUE_INPUT_HANDLERS = {
+  gitIssueTitle: onTitleInput,
+  gitIssueBody: onBodyInput,
+  gitIssueComment: onCommentInput,
+};
 
 // Кнопки карточки: комментарий, закрыть или открыть, передать агенту и «Отмена» этих действий
 const CARD_ACTIONS = ['k', 's', 'g', 'x'];
@@ -415,7 +421,7 @@ async function onCardButton(st, h, ctx) {
 async function runIssuesAction(st, h, ctx) {
   const { arg, pageStr, lang, ack, edit } = h;
   const adv = advOf(st);
-  if (['n', 'nb', 'k', 's', 'ok'].includes(arg) && !canManageFiles(st.userId)) return ack(t('files.noRights', lang));
+  if (['n', 'nb', 'k', 's', 'ok'].includes(arg) && !canModifyProject(st.userId)) return ack(t('files.noRights', lang));
   if (arg === 'n') {
     setPendingInput(st, 'gitIssueTitle', { target: targetOf(ctx.repo) });
     await ack();
@@ -433,7 +439,7 @@ async function runIssuesAction(st, h, ctx) {
     const write = takeWrite(st, pageStr ?? '', targetOf(ctx.repo));
     if (write?.type !== 'askAgent') return ack(t('proj.stale', lang));
     await ack();
-    return sendToAgent(st, lang, edit, write);
+    return sendToAgent(st, h, write);
   }
   if (arg === 'ok') {
     // сначала аккаунт: черновик одноразовый, и при отключённом аккаунте его нельзя забирать — после повторного входа
@@ -520,4 +526,4 @@ async function onIssuesAction(st, h, ctx) {
   }
 }
 
-export { issuesView, issueCardView, onIssuesAction, onIssuesInput };
+export { issuesView, issueCardView, onIssuesAction, ISSUE_INPUT_HANDLERS };

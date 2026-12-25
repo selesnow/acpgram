@@ -3,8 +3,9 @@
 // для «Отменить изменения» это значило бы потерю не того файла. Поэтому каждому элементу при показе выдаётся ключ,
 // который больше никогда не повторяется: старая кнопка ведёт либо к тому же элементу, либо никуда («кнопка устарела»).
 import { createKeyRegistry } from './keyRegistry.mjs';
+import { dialogSlot } from './dialogData.mjs';
 
-const keys = createKeyRegistry({ scope: 'state', field: 'gitKeys', limit: 600, eviction: 'clear', full: true, keyOf: (n) => n.toString(36) });
+const keys = createKeyRegistry({ slot: dialogSlot(), limit: 600, eviction: 'clear', full: true, keyOf: (n) => n.toString(36) });
 
 /** Запоминает значение за кнопкой и возвращает её ключ (короткая строка для callback_data). */
 export function remember(st, value) {
@@ -13,3 +14,6 @@ export function remember(st, value) {
 
 /** Значение за кнопкой по её ключу или null, если кнопка устарела. */
 export const recall = (st, key) => keys.get(key, st) ?? null;
+
+/** Сколько кнопок диалога сейчас помнится. */
+export const keyCount = (st) => keys.size(st);

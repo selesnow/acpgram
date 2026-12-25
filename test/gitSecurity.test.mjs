@@ -30,6 +30,7 @@ const G = await import('../src/git.mjs');
 const Ctx = await import('../src/gitCtx.mjs');
 const I = await import('../src/gitInspect.mjs');
 const U = await import('../src/gitUi.mjs');
+const { isGitBusy } = await import('../src/gitCtx.mjs');
 G.setGitAvailable(hasGit);
 
 const env = G.gitEnv({ identity: { name: 'Ann', email: 'a@x.io' } });
@@ -57,7 +58,7 @@ test('окружение git: без запроса пароля, только h
   assert.equal(cfg['safe.bareRepository'], 'explicit');
   assert.equal(cfg['credential.helper'], '');
 
-  const st = { userId: 7101, gitBusy: false };
+  const st = { userId: 7101 };
   const local = Ctx.gitOpts(st, home, account);
   const net = Ctx.gitNetOpts(st, home, { host: { id: 'github', web: 'https://github.com', user: 'x', label: 'GitHub' }, account });
   const basic = Buffer.from(`x:${account.token}`).toString('base64');
@@ -166,24 +167,24 @@ test('сетевые команды и коммит не выполняются 
 });
 
 test('одна блокировка git на репозиторий между разными диалогами', () => {
-  const a = { userId: 7201, gitBusy: false };
-  const b = { userId: 7202, gitBusy: false };
+  const a = { userId: 7201 };
+  const b = { userId: 7202 };
   const lock = Ctx.acquireGitLock(a, join(home, 'work'));
   assert.ok(lock);
-  assert.equal(a.gitBusy, true);
+  assert.equal(isGitBusy(a), true);
   assert.equal(Ctx.acquireGitLock(b, join(home, 'work')), null);
-  assert.equal(b.gitBusy, false);
+  assert.equal(isGitBusy(b), false);
   Ctx.releaseGitLock(a, lock);
-  assert.equal(a.gitBusy, false);
+  assert.equal(isGitBusy(a), false);
   const again = Ctx.acquireGitLock(b, join(home, 'work'));
   assert.ok(again);
   Ctx.releaseGitLock(b, again);
-  assert.equal(b.gitBusy, false);
+  assert.equal(isGitBusy(b), false);
 });
 
 test('withGitLock: сериализует операции и возвращает GIT_BUSY без вызова функции', async () => {
-  const a = { userId: 7401, gitBusy: false };
-  const b = { userId: 7402, gitBusy: false };
+  const a = { userId: 7401 };
+  const b = { userId: 7402 };
   const dir = join(home, 'with-lock');
   let allowFirst;
   const gate = new Promise((resolve) => { allowFirst = resolve; });
@@ -198,24 +199,24 @@ test('withGitLock: сериализует операции и возвращае
   }, dir);
   assert.equal(await second, Ctx.GIT_BUSY);
   assert.equal(secondCalls, 0);
-  assert.equal(b.gitBusy, false);
+  assert.equal(isGitBusy(b), false);
   allowFirst();
   assert.equal(await first, 'first');
-  assert.equal(a.gitBusy, false);
+  assert.equal(isGitBusy(a), false);
   assert.equal(await Ctx.withGitLock(b, async () => 'ok', dir), 'ok');
-  assert.equal(b.gitBusy, false);
+  assert.equal(isGitBusy(b), false);
 });
 
 test('withGitLock: освобождает блокировку при ошибке и сохраняет результат', async () => {
-  const st = { userId: 7403, gitBusy: false };
+  const st = { userId: 7403 };
   const dir = join(home, 'with-lock-error');
   const error = new Error('сбой операции');
   await assert.rejects(Ctx.withGitLock(st, async () => { throw error; }, dir), error);
-  assert.equal(st.gitBusy, false);
+  assert.equal(isGitBusy(st), false);
   assert.equal(await Ctx.withGitLock(st, async () => 42, dir), 42);
-  assert.equal(st.gitBusy, false);
+  assert.equal(isGitBusy(st), false);
   assert.equal(await Ctx.withGitLock(st, async () => undefined, dir), undefined);
-  assert.equal(st.gitBusy, false);
+  assert.equal(isGitBusy(st), false);
 });
 
 test('после неудачного клона удаляется только созданная папка внутри разрешённого корня', () => {

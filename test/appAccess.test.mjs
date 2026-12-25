@@ -44,3 +44,18 @@ test('problemSignature: зависит от вида, числа пользов�
   assert.notEqual(a, problemSignature({ kind: 'disabled', errors: ['x'], users: 1 }));
   assert.equal(a, problemSignature({ kind: 'invalid', errors: ['x'], users: 1 }));
 });
+
+test('уровень пользователя приложения сравнивается только в модуле доступа', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const src = new URL('../src/', import.meta.url);
+  const files = readdirSync(src, { recursive: true }).map(String).filter((f) => f.endsWith('.mjs') && !f.startsWith('i18n') && f.replaceAll('\\', '/') !== 'app/access.mjs');
+  const literal = /level\s*(===|!==)\s*('app'|APP_LEVEL|APP_USER_LEVEL)/;
+  assert.deepEqual(files.filter((f) => literal.test(readFileSync(new URL(f.replaceAll('\\', '/'), src), 'utf8'))), []);
+});
+
+test('пользователь приложения по записи: уровень, а в списке действующих — ещё и статус', async () => {
+  const { activeAppUsers, isAppRecord } = await import('../src/app/access.mjs');
+  assert.deepEqual([{ level: 'app' }, { level: 'full' }, null].map(isAppRecord), [true, false, false]);
+  const users = [{ user_id: 1, status: 'active', level: 'app' }, { user_id: 2, status: 'revoked', level: 'app' }, { user_id: 3, status: 'active', level: 'full' }];
+  assert.deepEqual(activeAppUsers(users).map((u) => u.user_id), [1]);
+});

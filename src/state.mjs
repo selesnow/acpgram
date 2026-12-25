@@ -19,15 +19,17 @@ import { SANDBOX, agentSandbox } from './sandbox.mjs';
 import { saveSkillList } from './skills/store.mjs';
 import { GIT_AGENT_AUTH, agentGitEnv, refreshAccounts } from './gitAccess.mjs';
 import { replyKeyboardKey, replyKeyboardOffKey } from './uiReply.mjs';
+import { abortTurn, turnFields } from './dialogTurn.mjs';
+import { dropDialogData } from './dialogData.mjs';
+import { loginSlot } from './loginState.mjs';
 
 export const STATE_FIELDS = Object.freeze([
   'userId', 'chatId', 'topic', 'threadId', 'to', 'group', 'pendingKey',
   'agent', 'engine', 'project', 'resumeId', 'requestId', 'proxyToken',
   'busy', 'lastActive', 'queued', 'receiving', 'rawCommand',
   'pendingInput', 'stopTimer', 'turnId', 'uploadGroup', 'swallowUntil',
-  'onUpdate', 'perms', 'xreqs', 'suppress', 'gitBusy',
-  'asks', 'replaces', 'gitKeys',
-  'gitDevice', 'gitMr', 'gitPublish', 'gitRepos', 'gitAdv', 'login',
+  'onUpdate', 'perms', 'xreqs', 'suppress',
+  'asks', 'replaces',
   'envStale',
 ]);
 
@@ -261,16 +263,17 @@ export function getState(userId, chatId, threadId = null, { group = false, reply
       threadId: topic || threadId || null,
       agent: null,
       engine: row?.engine ?? db.getSetting(`engine:${userId}`), // выбор пользователя; null — движок по умолчанию (DEFAULT_ENGINE)
-      busy: false,
-      gitBusy: false,
-      requestId: null,
-      onUpdate: null, // обработчик событий текущего запроса
+      ...turnFields(),
+      // заполняются по ходу работы; объявлены здесь, чтобы состав состояния был виден в одном месте
+      proxyToken: undefined,
+      rawCommand: undefined,
+      uploadGroup: undefined,
+      swallowUntil: undefined,
+      asks: undefined,
+      replaces: undefined,
+      envStale: undefined,
       perms: new Map(), // ожидающие запросы разрешений
       xreqs: new Map(),
-      suppress: false, // администратор прервал запрос — итоговый ответ не отправляем
-      queued: null, // сообщение, пришедшее во время запроса: уйдёт агенту следующим (turn.mjs)
-      login: null, // идущий вход из бота (loginUi.mjs): процесс, ожидаемый ответ агента и решение пользователя
-      lastActive: Date.now(),
       /** Диалог в рабочей группе: {chatId, replyTo}; null — личный чат. */
       group: group ? { chatId, replyTo } : null,
       get pendingInput() {
@@ -402,11 +405,7 @@ export function refreshStaleAgent(st) {
 
 /** Прерывает запрос пользователя и закрывает его сессию (отзыв доступа, смена уровня). */
 export function stopUser(st, reason) {
-  if (st.busy) {
-    st.suppress = true;
-    st.agent?.cancel();
-  }
-  st.queued = null; // сообщение, ждавшее своей очереди, в закрытую сессию не отправляем
+  abortTurn(st); // сообщение, ждавшее своей очереди, в закрытую сессию не отправляем
   dropPermissions(st);
   dropXRequests(st);
   endAgent(st, reason);
@@ -444,28 +443,12 @@ export function applyAuthChange(userId, engineId, { sync = false, reason = 'auth
     // идущий запрос списка моделей под прежним входом устарел; закрывается внутри синхронного окна, как и сессии
     bumpAuthEpoch(userId, engineId);
     for (const st of statesOf(userId)) {
-      if (st.login?.engineId === engineId) dropLogin(st, userId);
+      if (loginSlot.get(st)?.engineId === engineId) loginSlot.drop(st);
       if (st.agent?.engine?.id === engineId) stopUser(st, reason);
     }
   } finally {
     if (sync) setSyncKill(wasSync);
   }
-}
-
-/** Отменяет начатый вход сотрудника (ожидание кода, ключа или процесс CLI), не дожидаясь тайм-аута. */
-function dropLogin(st, userId) {
-  const login = st.login;
-  if (!login) return;
-  st.login = null;
-  if (login.timer) clearTimeout(login.timer);
-  try {
-    login.decide?.({ action: 'cancel' });
-    login.cancel?.();
-    login.agent?.close();
-  } catch {
-    /* процесс мог завершиться сам */
-  }
-  log('начатый вход отменён: режим входа или доступ изменились | пользователь', userId, '| движок', login.engineId);
 }
 
 /**
@@ -479,7 +462,7 @@ export function stopAllUserSessions(userId, reason, { sync = false } = {}) {
   try {
     bumpAuthEpoch(userId); // запросы списка моделей закрываются в том же синхронном окне, что и сессии
     for (const st of statesOf(userId)) {
-      dropLogin(st, userId);
+      dropDialogData(st);
       stopUser(st, reason);
     }
   } finally {
@@ -802,6 +785,7 @@ export function startIdleReaper() {
 
 export function shutdownAll(reason = 'shutdown') {
   for (const st of states.values()) {
+    dropDialogData(st);
     dropPermissions(st);
     endAgent(st, reason);
   }

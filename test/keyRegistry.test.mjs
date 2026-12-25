@@ -26,7 +26,7 @@ const press = (id, data) => ({ id: 'cb', data, message: { chat: { id }, message_
 const ctx = await import('../src/ctx.mjs');
 const S = await import('../src/state.mjs');
 const { pathToken, tokenPath, onNavCallback } = await import('../src/projectsUi.mjs');
-const { remember, recall } = await import('../src/gitKeys.mjs');
+const { remember, recall, keyCount } = await import('../src/gitKeys.mjs');
 
 const ADMIN = ctx.ADMIN_ID;
 const ANN = 7101 === ADMIN ? 7201 : 7101;
@@ -124,7 +124,7 @@ test('gitKeys: 600 clear и никогда не повторяющийся кл�
   assert.notEqual(remember(st, { id: 1 }), first);
   for (let i = 0; i < 600; i++) remember(st, { id: i });
   assert.equal(recall(st, first), null);
-  assert.ok(st.gitKeys.size <= 600);
+  assert.ok(keyCount(st) <= 600);
 });
 
 test('потребитель path-token всё равно проверяет insideRoot(rootOf(userId))', async () => {

@@ -1,5 +1,6 @@
 // Частые запросы приложения (этап 4.1): разбор конфига, языки, шаблоны {поле}, версия списка;
 // кнопки в /start и в новой теме, нажатие → сообщение агенту, ввод полей, устаревшая кнопка.
+import { release } from '../src/dialogTurn.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -126,7 +127,7 @@ const cb = (userId, data) => ({ id: 'cb1', data, from: { id: userId }, message: 
 const sent = (from) => calls.slice(from).filter((c) => /^send/.test(c.method)).map((c) => String(c.body.text ?? JSON.stringify(c.body.rich_message ?? '')));
 /** Подменяет запуск агента: ответ записывается, какие запросы дошли — в seen. */
 const stub = (st, seen) => {
-  st.busy = false;
+  release(st);
   st.agent = {
     engine: getEngine('claude'), cwd: cfg.appRoot(), sessionId: 's', mode: 'default', caps: {}, applied: {}, promptCount: 0, closed: false,
     request: () => Promise.resolve({}), cancel() {}, close() {}, onPermission: () => ({ outcome: 'cancelled' }),

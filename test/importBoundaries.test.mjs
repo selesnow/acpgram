@@ -101,3 +101,42 @@ test('внутри src/i18n и src/git/advanced нет циклов относи
   };
   for (const file of files) if (!state.get(file)) visit(file);
 });
+
+// Группы модулей src/, связанных циклом импортов (компоненты сильной связности графа). Новые циклы запрещены:
+// список может только сокращаться.
+const KNOWN_CYCLES = [['agentMarks.mjs', 'files.mjs']];
+
+function cyclesIn(list) {
+  const known = new Set(list);
+  const edges = new Map(list.map((file) => [file, importsOf(file)
+    .filter((spec) => !isExternal(spec) && !spec.startsWith('node:'))
+    .map((spec) => resolved(file, spec))
+    .filter((target) => known.has(target))]));
+  const index = new Map();
+  const low = new Map();
+  const stack = [];
+  const onStack = new Set();
+  const groups = [];
+  const visit = (file) => {
+    index.set(file, index.size);
+    low.set(file, index.get(file));
+    stack.push(file);
+    onStack.add(file);
+    for (const target of edges.get(file)) {
+      if (!index.has(target)) {
+        visit(target);
+        low.set(file, Math.min(low.get(file), low.get(target)));
+      } else if (onStack.has(target)) low.set(file, Math.min(low.get(file), index.get(target)));
+    }
+    if (low.get(file) !== index.get(file)) return;
+    const group = stack.splice(stack.indexOf(file));
+    for (const member of group) onStack.delete(member);
+    if (group.length > 1) groups.push(group.map(shown).sort());
+  };
+  for (const file of list) if (!index.has(file)) visit(file);
+  return groups.sort((a, b) => a[0].localeCompare(b[0]));
+}
+
+test('во всём src/ нет новых циклов импортов', () => {
+  assert.deepEqual(cyclesIn(walk(SRC)), KNOWN_CYCLES);
+});

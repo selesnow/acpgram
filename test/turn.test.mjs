@@ -15,7 +15,8 @@ const { getEngine } = await import('../src/engines.mjs');
 const { setGitAvailable } = await import('../src/git.mjs');
 const { askPermission } = await import('../src/permission.mjs');
 const { getState, stopUser, topicsSupport } = await import('../src/state.mjs');
-const { onPermissionCallback, runTurn } = await import('../src/turn.mjs');
+const { abortTurn, occupy, putQueued, release, takeQueued } = await import('../src/dialogTurn.mjs');
+const { onPermissionCallback, runTurn, submitRequest } = await import('../src/turn.mjs');
 
 const USER_ID = 1;
 const CHAT_ID = 1;
@@ -37,13 +38,6 @@ function state(topic) {
   st.agent = null;
   st.engine = 'claude';
   st.project = project;
-  st.busy = false;
-  st.suppress = false;
-  st.queued = null;
-  st.onUpdate = null;
-  st.requestId = null;
-  st.stopTimer = null;
-  st.turnId = null;
   st.perms = new Map();
   st.asks = new Map();
   return st;
@@ -363,6 +357,7 @@ test('runTurn: типичная ошибка агента доходит до п
     await runTurn(st, 'упади');
     const rich = finalMarkdown(tg.calls);
     assert.match(rich, /⚠️ Error: boom/);
+    assert.deepEqual(db.unfinishedRequests(), [], 'запрос закрыт в базе');
     assert.equal(st.busy, false);
     assert.equal(st.requestId, null);
   } finally {
@@ -373,7 +368,7 @@ test('runTurn: типичная ошибка агента доходит до п
 
 test('runTurn: остановка во время хода гасит финальный ответ и очищает очередь', async () => {
   const st = state(null);
-  st.queued = { text: 'следующий запрос', quote: null, messageId: 1 };
+  putQueued(st, { text: 'следующий запрос', quote: null, messageId: 1 });
   const tg = telegram();
   let promptCount = 0;
   const a = agent(st, 's-suppressed', async (_a, _blocks, turnState) => {
@@ -390,6 +385,36 @@ test('runTurn: остановка во время хода гасит финал
     assert.equal(st.busy, false);
     assert.ok(tg.calls.some((c) => c.method === 'sendMessageDraft'), 'черновик до остановки отправлен');
     assert.equal(tg.calls.some((c) => c.method === 'sendRichMessage' && c.body.rich_message), false, 'финальный ответ подавлен');
+    assert.deepEqual(db.unfinishedRequests(), [], 'запрос закрыт в базе');
+  } finally {
+    a.close();
+    tg.restore();
+  }
+});
+
+test('runTurn: сообщение, поставленное в очередь после остановки, уходит агенту следующим', async () => {
+  const st = state(null);
+  const tg = telegram();
+  const prompts = [];
+  const a = agent(st, 's-after-stop', async (_a, blocks, turnState) => {
+    prompts.push(JSON.stringify(blocks));
+    const first = prompts.length === 1;
+    if (first) {
+      abortTurn(turnState); // прерывание без закрытия подставного агента
+      putQueued(turnState, { text: 'написал после остановки', quote: null, messageId: null });
+    }
+    turnState.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: first ? 'Ответ не нужен' : 'Новый ответ' } });
+    return { stopReason: 'end_turn' };
+  });
+  try {
+    await runTurn(st, 'прервать');
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[1], /написал после остановки/);
+    const finals = tg.calls.filter((c) => c.method === 'sendRichMessage' && c.body.rich_message).map((c) => JSON.stringify(c.body.rich_message));
+    assert.equal(finals.some((m) => m.includes('Ответ не нужен')), false, 'прерванный ответ не показан');
+    assert.ok(finals.some((m) => m.includes('Новый ответ')));
+    assert.equal(st.queued, null);
+    assert.equal(st.busy, false);
   } finally {
     a.close();
     tg.restore();
@@ -444,6 +469,20 @@ test('runTurn занимает диалог синхронно: второе с�
     assert.equal(st.busy, false);
   } finally {
     a.close();
+    tg.restore();
+  }
+});
+
+test('запрос с кнопки экрана занятому агенту уходит в очередь, а не запускает второй ход', async () => {
+  const st = state(900);
+  const tg = telegram();
+  try {
+    occupy(st);
+    await submitRequest(st, 'посмотри issue');
+    assert.equal(st.queued.text, 'посмотри issue');
+    release(st);
+    takeQueued(st);
+  } finally {
     tg.restore();
   }
 });

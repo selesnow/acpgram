@@ -72,15 +72,15 @@ async function sendPrivateFiles(st, files, lang) {
   await say(st.to, t('group.filesPrivate', lang, { n: files.length }));
 }
 
-export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, stopReason, error, usage, agent, startedAt, steps, sent, asked, gitted, titled, topical = { topics: [] }, schedules = [], answerText, limited, truncated, requestId, masker = null, timedOut = false, budgetStopped = false, prevTurnAt = null }) {
-  db.finishRequest(requestId, { stopReason, answer: answerText, error: masker && error ? masker.mask(error) : error, usage: usage ?? {} });
-  if (st.suppress) {
-    // ответ прерванного запроса не показываем. Очередь на момент остановки уже очистил stopUser:
-    // всё, что в ней сейчас, пришло после остановки и отправляется как обычно
-    st.suppress = false;
-    return Boolean(st.queued);
-  }
-  let final = answerText ? sent.text.trim() : sent.paths.length && !limited ? `${t('turn.files', lang)}\n\n${sent.text.trim()}` : t('turn.empty', lang);
+/**
+ * Отправляет разобранный ответ хода в чат: текст, подвал, файлы, кнопки и предложения агента. Нужно ли показывать ответ
+ * и что записать в журнал, решает сам ход (turn.mjs). namingFrom — текст запроса, если тему ещё надо назвать.
+ */
+export async function deliverTurn(turn, answer, outcome) {
+  const { st, to, lang, engine, namingFrom = null, requestId, masker = null, startedAt, prevTurnAt = null } = turn;
+  const { stopReason, usage, agent, limited, steps, truncated, timedOut = false, budgetStopped = false } = outcome;
+  const { answerText, paths, asks, gitActions, title, topics, schedules } = answer;
+  let final = answerText ? answer.text.trim() : paths.length && !limited ? `${t('turn.files', lang)}\n\n${answer.text.trim()}` : t('turn.empty', lang);
   if (budgetStopped) final += `\n\n${t('limit.turnBudget', lang)}`;
   else if (timedOut) final += `\n\n${t('limit.turnTimeout', lang)}`;
   else if (stopReason === 'cancelled') final += `\n\n${t('turn.stopped', lang)}`;
@@ -91,14 +91,14 @@ export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, 
   // проверка файлов на секреты — заранее и в отдельном потоке: распаковка xlsx/zip не должна останавливать бота.
   // При отправке attachFiles сверяет отпечаток: файл, изменённый после проверки, не уходит
   let scan = null;
-  if (masker && !limited && sent.paths.length) {
-    const files = sent.paths.slice(0, MAX_FILES_PER_TURN).map((p) => resolveSendable(p, { cwd, outbox, deny })).filter((r) => r.ok);
+  if (masker && !limited && paths.length) {
+    const files = paths.slice(0, MAX_FILES_PER_TURN).map((p) => resolveSendable(p, { cwd, outbox, deny })).filter((r) => r.ok);
     const results = await prescanFiles(files, masker.entries);
     scan = prescannedScanner(results, (names, f) => noteBlockedFile(st, names, f.name, requestId));
   }
   const placedFull = limited
     ? { text: final.replace(FILE_PLACEHOLDER, ''), media: {}, extra: [] }
-    : attachFiles(final, sent.paths, {
+    : attachFiles(final, paths, {
         cwd,
         outbox,
         failText: (name, reason) => t('file.sendFail', lang, { name, why: t(`file.why.${reason}`, lang) }),
@@ -116,10 +116,10 @@ export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, 
   const auth = engine?.authNoteKey ? (engine.authStatus?.({ userId: st.userId }) ?? null) : null;
   const extras = limited ? '' : finalExtras({ steps, elapsedMs: Date.now() - startedAt, project: isAppUser(st.userId) ? null : userPath(st.userId, st.project, lang), engine: engine.short, auth, authKey: engine.authNoteKey, usage, lang, ui: uiForTurn(st) });
   const loose = [];
-  const hasAsks = !limited && asked.asks.length > 0;
+  const hasAsks = !limited && asks.length > 0;
   const kbMarkup = replyKeyboardFor(st, hasAsks, lang);
   const extra = answerExtras({ st, lang, kbMarkup, usage, prevTurnAt, stopReason, answerText, limited, hasAsks, requestId });
-  const body = placeAsks(st, placed.text, limited ? [] : asked.asks) + extra.note;
+  const body = placeAsks(st, placed.text, limited ? [] : asks) + extra.note;
   const parts = finalMessages(body, extras);
   let kbAttached = false;
   for (let i = 0; i < parts.length; i++) {
@@ -142,9 +142,8 @@ export async function deliverTurn({ st, to, text, dbText, lang, engine, naming, 
   if (inAnswer.length) log('файлы в ответе:', inAnswer.join(', '), '| пользователь', st.userId);
   if (loose.length || placed.extra.length) await sendLooseFiles(st, [...loose, ...placed.extra], lang);
   if (privateFiles.length) await sendPrivateFiles(st, privateFiles, lang);
-  if (!limited && gitted.actions.length) await offerGitActions(st, gitted.actions).catch((e) => log('git: предложение агента:', e.message));
-  if (!limited && stopReason !== 'error' && topical.topics.length && topicsAllowed(st)) await offerAgentTopics(st, topical.topics, lang).catch((e) => log('topics: предложение агента:', e.message));
+  if (!limited && gitActions.length) await offerGitActions(st, gitActions).catch((e) => log('git: предложение агента:', e.message));
+  if (!limited && stopReason !== 'error' && topics.length && topicsAllowed(st)) await offerAgentTopics(st, topics, lang).catch((e) => log('topics: предложение агента:', e.message));
   if (!limited && stopReason !== 'error' && schedules.length) await offerScheduleCards(st, schedules).catch((e) => log('расписание: карточка подписки:', e.message));
-  if (naming && !limited && stopReason !== 'error') await nameTopic(st, titled.title || titleFromRequest(text || dbText));
-  return true;
+  if (namingFrom !== null && !limited && stopReason !== 'error') await nameTopic(st, title || titleFromRequest(namingFrom));
 }

@@ -5,9 +5,9 @@
 import { basename } from 'node:path';
 import { log, say } from './ctx.mjs';
 import { isSecretName, safeFileName } from './files.mjs';
-import { canManageFiles } from './filesUi.mjs';
+import { canModifyProject } from './abilities.mjs';
 import { fetchRepo } from './git.mjs';
-import { GIT_BUSY, acquireGitLock, failText, gitNetOpts, gitOpts, releaseGitLock, repoOf, withGitLock } from './gitCtx.mjs';
+import { GIT_BUSY, acquireGitLock, failText, gitNetOpts, gitOpts, releaseGitLock, repoOf, withGitLock, isGitBusy } from './gitCtx.mjs';
 import { recall, remember } from './gitKeys.mjs';
 import { branchName, changedFiles, commitList, createBranch, discardFiles, fileDiff, listBranches, switchBranch } from './gitInspect.mjs';
 import { t } from './i18n.mjs';
@@ -47,7 +47,7 @@ async function changesView(st, project, repo, opts, page, lang) {
   if (s.upstream && s.ahead) commits.push({ text: t('git.ch.out', lang, { n: s.ahead }), callback_data: 'gt:cm:o' });
   if (s.upstream && s.behind) commits.push({ text: t('git.ch.in', lang, { n: s.behind }), callback_data: 'gt:cm:i' });
   if (commits.length) rows.push(commits);
-  if (files.length && canManageFiles(st.userId)) rows.push([{ text: t('git.da.btn', lang), callback_data: 'gt:da' }]);
+  if (files.length && canModifyProject(st.userId)) rows.push([{ text: t('git.da.btn', lang), callback_data: 'gt:da' }]);
   rows.push([{ text: t('git.adv.commitBtn', lang), callback_data: 'gt:adv:c' }]);
   rows.push([{ text: t('btn.back', lang), callback_data: 'gt:v' }]);
   return { text: `${head}\n\n${body}`, markup: { inline_keyboard: rows } };
@@ -59,7 +59,7 @@ const isSecretFile = (f) => isSecretName(`/${f.path}`);
 /** Экран «Ветки»: текущая отмечена, ветки только с сервера помечены облаком; нажатие переключает. */
 async function branchesView(st, project, repo, opts, net, page, lang, { sync = false } = {}) {
   // ветки сервера узнаём сверкой с ним — нужен подключённый аккаунт; не вышло — показываем то, что известно
-  if (sync && repo.account && net && !st.busy && !st.gitBusy) {
+  if (sync && repo.account && net && !st.busy && !isGitBusy(st)) {
     const lock = acquireGitLock(st, project);
     if (lock) {
       try {
@@ -75,7 +75,7 @@ async function branchesView(st, project, repo, opts, net, page, lang, { sync = f
   const { page: current, pages } = pageInfo(branches.length, PAGE, page);
   const rows = branches.slice(current * PAGE, (current + 1) * PAGE).map((b) => [{ text: btnText(`${b.current ? '✓' : b.local ? '🌿' : '☁️'} ${b.name}`), callback_data: `gt:bs:${remember(st, { branch: b.name })}` }]);
   rows.push(...pageNav(current, pages, (p) => `gt:br:${p}`));
-  if (canManageFiles(st.userId)) rows.push([{ text: t('git.br.new', lang), callback_data: 'gt:bn' }]);
+  if (canModifyProject(st.userId)) rows.push([{ text: t('git.br.new', lang), callback_data: 'gt:bn' }]);
   rows.push([{ text: t('git.br.manage', lang), callback_data: 'gt:adv:b' }]);
   rows.push([{ text: t('btn.back', lang), callback_data: 'gt:v' }]);
   return { text: th('git.br.head', lang, { branch: hCode(currentBranch ?? '—') }), markup: { inline_keyboard: rows } };
@@ -87,7 +87,7 @@ async function showDiff(st, project, file, index, opts, lang, edit) {
   const title = `${MARK[file.kind] ?? '✏️'} ${hCode(file.path).html}`;
   if (isSecretFile(file)) return edit({ text: th('git.diff.secret', lang, { path: hCode(file.path) }), markup: { inline_keyboard: [toList] } });
   // «Вернуть как было» — отмена изменений этого файла (с подтверждением)
-  const back = { inline_keyboard: [...(canManageFiles(st.userId) ? [[{ text: t('git.dx.btn', lang), callback_data: `gt:dx:${index}` }]] : []), toList] };
+  const back = { inline_keyboard: [...(canModifyProject(st.userId) ? [[{ text: t('git.dx.btn', lang), callback_data: `gt:dx:${index}` }]] : []), toList] };
   const diff = await fileDiff(project, file, opts);
   if (!diff) return edit({ text: `${title}\n\n${th('git.diff.empty', lang)}`, markup: back });
   const code = `<pre><code class="language-diff">${escHtml(diff)}</code></pre>`;
@@ -140,8 +140,8 @@ export async function onRepoCallback(st, h) {
       }
       if (action === 'br') return (await ack(), edit(await branchesView(st, project, repo, opts, net, Number(arg) || 0, lang, { sync: true })));
       // ---- переключение и создание ветки меняют проект ----
-      if (!canManageFiles(st.userId)) return ack(t('files.noRights', lang));
-      if (!mutating && st.gitBusy) return ack(t('git.busy', lang));
+      if (!canModifyProject(st.userId)) return ack(t('files.noRights', lang));
+      if (!mutating && isGitBusy(st)) return ack(t('git.busy', lang));
       if (st.busy) return ack(t('git.agentBusy', lang));
       if (action === 'bn') {
         await ack();
@@ -220,8 +220,8 @@ export async function onRepoCallback(st, h) {
 export async function onBranchInput(st, text, h) {
   const { wait, now, lang, project } = h;
   const html = { parse_mode: 'HTML' };
-  if (!project || !canManageFiles(st.userId)) return false;
-  if (st.gitBusy || st.busy) return (await say(st.to, t(st.busy ? 'git.agentBusy' : 'git.busy', lang)), true);
+  if (!project || !canModifyProject(st.userId)) return false;
+  if (isGitBusy(st) || st.busy) return (await say(st.to, t(st.busy ? 'git.agentBusy' : 'git.busy', lang)), true);
   const result = await withGitLock(st, async () => {
     try {
       const repo = await repoOf(st, project);

@@ -87,13 +87,6 @@ test('защита приложения: секрет, файл с секрет�
   st.agent = null;
   st.engine = 'claude';
   st.project = cfg.appRoot();
-  st.busy = false;
-  st.suppress = false;
-  st.queued = null;
-  st.onUpdate = null;
-  st.requestId = null;
-  st.stopTimer = null;
-  st.turnId = null;
   st.perms = new Map();
   st.asks = new Map();
   const mine = `work/${APP}`;

@@ -11,7 +11,7 @@ import { th } from '../../../ui.mjs';
 import {
   commitHistory, listRemotes, listTags, lfsStatus, protectedBranches, repoSecurityInfo, stashList, submoduleStatus,
 } from '../domain/index.mjs';
-import { advOf, backRow, branchLabel, BRANCH_PAGE, code, esc, mark, short } from './shared.mjs';
+import { advOf, backRow, branchLabel, BRANCH_PAGE, code, esc, mark, short, advSlot } from './shared.mjs';
 
 function menuView(lang) {
   return {
@@ -54,7 +54,7 @@ async function historyView(st, project, opts, lang) {
 }
 
 function historyItemView(st, hash, lang) {
-  const canUndo = st.gitAdv?.headHash === hash;
+  const canUndo = advSlot.get(st)?.headHash === hash;
   return {
     text: th('git.adv.historyItem', lang, { hash: code(hash) }),
     markup: { inline_keyboard: [
