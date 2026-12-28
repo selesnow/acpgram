@@ -19,7 +19,7 @@ Then follow the branch that matches the request:
 
 | Request | Read |
 |---|---|
-| A new application, or a new ability of an existing one | [references/create.md](references/create.md) |
+| A new application, or a new ability of an existing one | [references/interview.md](references/interview.md), then [references/create.md](references/create.md) |
 | Make it work in Telegram: bot, service, users | [references/connect.md](references/connect.md) |
 | Change settings: engines, models, limits, schedules, buttons | [references/change.md](references/change.md) and [references/app-json.md](references/app-json.md) |
 | Something does not work | [references/troubleshoot.md](references/troubleshoot.md) |

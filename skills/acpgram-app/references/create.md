@@ -2,17 +2,7 @@
 
 ## 1. Interview
 
-Ask a few short questions at a time and propose a default for each:
-
-- What will users ask for? Collect three to five real example requests.
-- Who are the users, and in what language do they write?
-- Which data and systems are needed (databases, APIs, spreadsheets, files)? How does the developer get access to them today?
-- What is the result: an answer in chat, a file, a row in a spreadsheet? Is anything changed in external systems?
-- May users see each other's results? If not, the app needs personal folders.
-- Which coding agent (engine) is already installed and signed in on the server?
-- Should anything run on a schedule?
-
-Done when you can restate the application in a few sentences and the user agrees.
+Follow [interview.md](interview.md) and continue only after the user confirms its summary. For a new ability of an existing application, cover only the topics the ability touches.
 
 ## 2. Scaffold
 
@@ -25,6 +15,20 @@ It creates only missing files: `.acpgram/app.json`, `AGENTS.md`, `welcome.md`, `
 For personal folders add `"userFolders": true` to app.json (`app init` has no option for it). Each user then gets `<folder>/<user id>/` inside every writable folder, and `ACPGRAM_WORKDIR` holds the path of the one in the **first** writable folder, so list the results folder first.
 
 Choose a folder outside AcpGram's own data folder, holding nothing but this application. Avoid your home folder: `CLAUDE.md`, `AGENTS.md` and `GEMINI.md` in parent folders reach the users' agents.
+
+If the application gets its own bot, propose one folder named after the application with two sibling folders in it, and use another layout if the user prefers:
+
+```
+<apps folder>/<app name>/
+  app/   the application project: the <folder> of `app init`
+  bot/   the data folder of the instance (`--home`): .env, data/
+```
+
+- Keep `app` and `bot` side by side. A project placed inside the instance folder would sit right under `.env` with the bot token.
+- Keep the common folder to these two: no instruction files (they reach the users' agents) and no git repository (inside one, `app init` creates none for the project).
+- When developing the application, open `app` as the agent's folder, not the common one.
+
+If the application joins an existing bot, only the project folder is needed. Leave applications that already work where they are.
 
 ## 3. Fill it in
 

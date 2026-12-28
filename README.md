@@ -195,7 +195,7 @@ In the container the agent sees only the mounted projects folder (`PROJECTS_DIR`
 You need this when one server hosts several applications (application mode: "one installation — one application") or a working and a test bot. An **instance** is one bot: its own Telegram token, its own data folder (`.env`, `data/`: database, outbox, logs, personal sign-ins) and its own service. The code can be installed once (npm `-g` or a single clone): instances differ only by the data folder.
 
 ```bash
-acpgram --home C:\bots\sales setup                 # the wizard asks for an instance name (sales) and writes ACPGRAM_INSTANCE to .env
+acpgram --home C:\bots\sales\bot setup              # the wizard asks for an instance name (sales) and writes ACPGRAM_INSTANCE to .env
 acpgram --instance sales service install            # service acpgram-sales, display name "AcpGram (sales)"
 acpgram --instance sales service restart | stop | status | uninstall
 acpgram instances                                   # all instances, their data folders, services, state and application folder (APP_PROJECT)
@@ -445,6 +445,8 @@ Application engines can be managed without editing JSON by hand: in `/settings` 
 2. Create `.acpgram/app.json` (described below).
 3. Set the folder: `acpgram app link [folder]` checks the project and writes `APP_PROJECT` to `.env` of the selected instance with a backup in `data/.env.app-link.bak` (the change takes effect after a restart; `--dry-run`, `--yes`; to remove it — `acpgram app unlink`). Or set `APP_PROJECT=<path>` in `.env` / `/settings` → "🧩 Application" → "Set application folder" — through `/settings` it applies immediately, no restart. The bot checks that the folder is not inside the bot data (`.env`, database) and does not contain it.
 4. Grant access: `/invite`, the access request and the `/users` card now offer the **"App user"** level. It exists only while `APP_PROJECT` is set.
+
+**Folder layout.** If the application has its own bot, it is convenient to keep everything in one folder named after the application: `<apps>/<name>/app` is the project (`APP_PROJECT`), `<apps>/<name>/bot` is the data folder of the instance (`--home`). This is a recommendation, not a requirement. Keep the two side by side, not one inside the other. Put no agent instruction files into the common folder (they would reach the users' agents) and do not make it a git repository (git belongs inside `app`).
 
 **`.acpgram/app.json`**
 

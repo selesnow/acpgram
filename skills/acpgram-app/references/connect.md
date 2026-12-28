@@ -4,7 +4,7 @@
 
 Run `acpgram instances`.
 
-- The application gets **its own bot** (usual when the developer already uses AcpGram for development): the user creates a bot in @BotFather (`/newbot`), then runs in their terminal `acpgram --home <data folder> setup`. The wizard asks for the token and a name of the instance. The data folder is separate from the application folder.
+- The application gets **its own bot** (usual when the developer already uses AcpGram for development): the user creates a bot in @BotFather (`/newbot`), then runs in their terminal `acpgram --home <data folder> setup`. The wizard asks for the token and a name of the instance. The data folder is separate from the application folder: by default the `bot` folder next to the project (see [create.md](create.md)).
 - The only bot becomes the application bot: use the existing instance. The developer keeps full access as the administrator.
 
 One token serves one running bot, and one application folder serves one instance.
