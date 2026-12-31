@@ -50,7 +50,7 @@ export function parseTool(u, engine = getEngine(DEFAULT_ENGINE)) {
     toolCallId,
     tool,
     kind: u.kind ?? null,
-    title: u.title ?? null,
+    title: (engine.toolTitle ? engine.toolTitle(u) : u.title) ?? null,
     description: own || (isDescription ? describe(text) : ''),
     output: isDescription || (own && text.trim() === own) ? '' : text,
     status: u.status ?? null,

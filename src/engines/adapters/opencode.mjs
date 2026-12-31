@@ -2,6 +2,21 @@ import { defineEngine, envMode } from '../contract.mjs';
 import { nonEmptyFile } from '../helpers/auth.mjs';
 import { opencodeAuthPath, opencodeAuthSig, opencodeConfig, opencodeGoogleKey, opencodeHasLogin, opencodeKeysToAsk, opencodeLoginMarker, opencodeLoginSig, opencodeModelsPath, opencodePersonalEnv, opencodePersonalHasLogin, opencodePersonalLogout, opencodePersonalMarker, opencodePersonalWipe, parseOpencodeModels, parseOpencodeModelsJson } from '../helpers/opencode.mjs';
 
+// Пока подробностей нет (и всегда — у навыка и файловых инструментов), в title обновлений стоит само имя инструмента:
+// название навыка и путь к файлу берутся из rawInput (проверено на OpenCode 2.4.5; filePath — поле версий 1.x).
+const BARE_TITLES = new Set(['skill', 'read', 'edit', 'write', 'patch']);
+const PATH_SHOWN = 70;
+
+function toolTitle(u) {
+  if (!BARE_TITLES.has(u.title)) return u.title ?? null;
+  const input = u.rawInput ?? {};
+  if (u.title === 'skill') return input.id ?? input.name ?? null;
+  const path = input.path ?? input.filePath;
+  if (typeof path !== 'string' || !path) return null;
+  // строка хода работы обрезается с конца: у длинного пути отрезаем начало, чтобы имя файла оставалось видно
+  return path.length > PATH_SHOWN ? `…${path.slice(1 - PATH_SHOWN)}` : path;
+}
+
 const OPENCODE_LOGIN = ['auth', 'login', 'github-copilot', '--method', 'device', '--answer', 'deploymentType=github.com'];
 // Личный вход — своим сервером OpenCode (`--standalone`): без него команда идёт в общую фоновую службу OpenCode,
 // которая работает с каталогами её владельца (или занимает порт для всех) — вход сотрудника туда не попадёт.
@@ -88,7 +103,8 @@ export default defineEngine({
   }),
   cleanText: (s) => s,
   // имя инструмента (bash, todowrite, webfetch…) — в title начального tool_call; в обновлениях и запросах разрешения
-  // title — уже путь к файлу или команда, там — вид действия
+  // берётся вид действия
   toolName: (u) => (u.sessionUpdate === 'tool_call' && u.title) || u.kind || u.toolCallId || 'tool',
   toolDescription: (u) => u.rawInput?.description || '',
+  toolTitle,
 });

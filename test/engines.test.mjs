@@ -160,6 +160,19 @@ test('cleanText: служебная строка Gemini убирается, у �
   assert.equal(ENGINES.claude.cleanText('[MODE_UPDATE] plan'), '[MODE_UPDATE] plan');
 });
 
+test('parseTool: OpenCode берёт название навыка и путь к файлу из rawInput, а не повторяет имя инструмента', () => {
+  const title = (u) => parseTool(u, ENGINES.opencode).title;
+  const update = (name, rawInput) => ({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'in_progress', title: name, rawInput });
+  assert.equal(title({ sessionUpdate: 'tool_call', toolCallId: 'c1', name: 'skill', title: 'skill', kind: 'other', status: 'pending', rawInput: {} }), null);
+  assert.equal(title(update('skill', { id: 'probe-skill' })), 'probe-skill');
+  for (const tool of ['read', 'edit', 'write']) assert.equal(title(update(tool, { path: 'src/a.mjs' })), 'src/a.mjs');
+  assert.equal(title(update('read', { filePath: 'src/b.mjs' })), 'src/b.mjs');
+  assert.equal(title(update('echo ok', { command: 'echo ok' })), 'echo ok');
+  const long = title(update('read', { path: `/srv/${'dir/'.repeat(30)}note.txt` }));
+  assert.equal(long.length, 70);
+  assert.ok(long.startsWith('…') && long.endsWith('/note.txt'));
+});
+
 test('parseTool: имя инструмента по правилам движка', () => {
   const gem = { toolCallId: 'read_file__call_123', kind: 'read', title: 'a.txt', status: 'completed' };
   assert.equal(parseTool(gem).tool, 'read_file'); // по умолчанию — Gemini, как раньше

@@ -1,4 +1,5 @@
 <!-- Accumulated release notes: keep the most user-important changes first, skip minor internal fixes, clear only after a public release and successful Telegram/Facebook announcements. -->
+- [normal] OpenCode: the work log now shows the skill name and file path instead of repeating the tool name
 - [normal] The `acpgram-app` skill now interviews you thoroughly before creating an application (tasks, data, agent instructions, skills and MCP, settings) and builds nothing until you confirm the summary
 - [low] For an application with its own bot the skill suggests one folder with `app` (project) and `bot` (instance data) side by side
 - [skip] internal: project write permissions moved to one module, import cycle removed, pending input registry completed

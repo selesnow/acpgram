@@ -40,7 +40,7 @@ const REQUIRED_STRINGS = ['id', 'label', 'short', 'envVar', 'defaultCommand', 'i
 const OPTIONAL_STRINGS = ['installKey', 'chatNoteKey', 'authNoteKey', 'levelI18nPrefix', 'minVersion', 'testedVersion', 'skillInstallDir', 'skillHomeEnv'];
 const HOOK_FUNCTIONS = [
   'launch', 'processArgs', 'processEnv', 'sessionParams', 'permanentOption', 'optionMode',
-  'toolDescription', 'formatError', 'modelFilter', 'proxyProvider', 'proxyEnv', 'authStatus', 'catalogEnvSig',
+  'toolDescription', 'toolTitle', 'formatError', 'modelFilter', 'proxyProvider', 'proxyEnv', 'authStatus', 'catalogEnvSig',
   'canFallbackToLogin',
 ];
 
